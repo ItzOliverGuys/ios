@@ -308,6 +308,7 @@
     <string name="installations_size_only">Size checked (upstream publishes no checksum)</string>
     <string name="installations_detail_required_dotnet">Requires .NET</string>
     <string name="installations_detail_skipped_special">%1$d device or FIFO entries in the archive were skipped (an app cannot create them).</string>
+    <string name="installations_detail_hardlinks_copied">%1$d hard links were stored as identical copies because Android app storage does not allow hard links.</string>
     <string name="installations_detail_source">Source</string>
     <string name="installations_detail_source_named">Source: %1$s</string>
     <string name="installations_available_header">Available versions</string>

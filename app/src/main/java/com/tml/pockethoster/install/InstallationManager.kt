@@ -308,6 +308,7 @@ class InstallationManager(
                 requiredDotnet = requiredDotnet,
                 channel = job.channel,
                 skippedSpecialFiles = extraction.skippedSpecial,
+                hardlinksCopied = extraction.hardlinksCopied,
             ),
         )
         FileTreeOps.deleteRecursively(replaced)

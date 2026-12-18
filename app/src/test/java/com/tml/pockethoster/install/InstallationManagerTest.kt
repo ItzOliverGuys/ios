@@ -72,6 +72,7 @@ class InstallationManagerTest {
         assertEquals("linux/distros/debian-13", installed.relativePath)
         assertTrue(installed.checksumVerified)
         assertTrue(installed.sizeBytes > 0)
+        assertEquals(0, installed.hardlinksCopied)
         assertEquals("13.8+20261123\n", File(filesDir, "linux/distros/debian-13/etc/debian_version").readText())
         assertTrue(Files.isSymbolicLink(File(filesDir, "linux/distros/debian-13/bin").toPath()))
         assertTrue("temporary files cleaned", temporaryFiles().isEmpty())

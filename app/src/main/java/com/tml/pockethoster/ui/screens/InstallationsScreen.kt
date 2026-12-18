@@ -484,6 +484,9 @@ private fun DetailsSheet(
             if (installed.skippedSpecialFiles > 0) {
                 DetailText(stringResource(R.string.installations_detail_skipped_special, installed.skippedSpecialFiles))
             }
+            if (installed.hardlinksCopied > 0) {
+                DetailText(stringResource(R.string.installations_detail_hardlinks_copied, installed.hardlinksCopied))
+            }
             KeyValue(stringResource(R.string.installations_detail_source), installed.sourceUrl, mono = true)
             if (line.canRemove) {
                 OutlinedButton(onClick = { onRemove(installed) }) { Text(stringResource(R.string.installations_remove)) }

@@ -120,6 +120,8 @@ data class InstalledComponent(
     val requiredDotnet: String? = null,
     val channel: String? = null,
     val skippedSpecialFiles: Int = 0,
+    /** Hard links stored as copies because the storage refused link(). */
+    val hardlinksCopied: Int = 0,
 ) {
     val installKey: String get() = installKey(component, version)
 }

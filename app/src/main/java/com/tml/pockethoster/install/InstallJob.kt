@@ -147,6 +147,7 @@ class ManifestStore(private val layout: InstallLayout) {
             installed.requiredDotnet?.let { setProperty("requiredDotnet", it) }
             installed.channel?.let { setProperty("channel", it) }
             setProperty("skippedSpecialFiles", installed.skippedSpecialFiles.toString())
+            setProperty("hardlinksCopied", installed.hardlinksCopied.toString())
         }
         PropertiesFiles.writeAtomically(layout.manifestFile(installed.installKey), p)
     }
@@ -178,6 +179,7 @@ class ManifestStore(private val layout: InstallLayout) {
             requiredDotnet = p.getProperty("requiredDotnet"),
             channel = p.getProperty("channel"),
             skippedSpecialFiles = p.getProperty("skippedSpecialFiles")?.toIntOrNull() ?: 0,
+            hardlinksCopied = p.getProperty("hardlinksCopied")?.toIntOrNull() ?: 0,
         )
     }.getOrNull()
 }
