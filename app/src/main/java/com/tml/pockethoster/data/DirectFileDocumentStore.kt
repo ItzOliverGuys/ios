@@ -9,11 +9,24 @@ import java.io.OutputStream
 import java.nio.file.Files
 
 /**
- * Shared storage store backed by direct filesystem access (All files access on Android 11+).
- * Every document ID is validated to stay inside [root].
+ * Document store backed by plain files under one directory. It is the backend of the in-app
+ * Files screen (rooted at the app's private `filesDir`, see [PrivateServerStorage]) and the
+ * store the JVM unit tests run the repository against.
+ *
+ * Every document ID is validated to stay inside [root]. When [onlyChild] is set, nothing but
+ * [root] itself and that one child directory (and its descendants) can be reached, so a store
+ * rooted at `filesDir` with `onlyChild = "servers"` cannot read or change profiles or settings.
+ * Symbolic links are never followed out of the allowed tree.
  */
-internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStore {
+internal class DirectFileDocumentStore(
+    baseDirectory: File,
+    onlyChild: String? = null,
+) : SharedDocumentStore {
     private val root = baseDirectory.canonicalFile
+    private val allowed: File? = onlyChild?.let {
+        require(SharedStorageRepository.isSafeSegment(it)) { "Invalid storage name" }
+        File(root, it)
+    }
 
     override fun findChild(parentId: String, name: String): SharedDocument? {
         requireSafeName(name)
@@ -28,6 +41,8 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         requireSafeName(name)
         val parent = resolveDirectory(parentId)
         val target = File(parent, name)
+        requireAllowed(target)
+        if (target.exists()) throw NameConflictException(name)
         if (!target.mkdir()) throw IOException("Unable to create directory: $name")
         return target.toDocument()
     }
@@ -36,6 +51,8 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         requireSafeName(name)
         val parent = resolveDirectory(parentId)
         val target = File(parent, name)
+        requireAllowed(target)
+        if (target.exists()) throw NameConflictException(name)
         if (!target.createNewFile()) throw IOException("Unable to create file: $name")
         return target.toDocument()
     }
@@ -70,21 +87,30 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         val canonical = runCatching { target.canonicalFile }.getOrNull()
             ?: throw IOException("Unable to resolve destination")
         if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
-        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
+        if (canonical.exists()) throw NameConflictException(newName)
+        if (source == root) throw IOException("Cannot rename the managed directory")
         if (!source.renameTo(target)) throw IOException("Unable to rename item: $newName")
         return canonical.toDocument()
     }
 
-    override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
-        requireSafeName(newName)
-        val parent = resolveDirectory(newParentId)
+    override fun moveDocument(
+        documentId: String,
+        sourceParentId: String,
+        targetParentId: String,
+    ): SharedDocument? {
+        val parent = resolveDirectory(targetParentId)
         val source = resolveExisting(documentId)
-        val target = File(parent, newName)
+        if (source == root) throw IOException("Cannot move the managed directory")
+        val target = File(parent, source.name)
         val canonical = runCatching { target.canonicalFile }.getOrNull()
             ?: throw IOException("Unable to resolve destination")
         if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
-        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
-        if (!source.renameTo(target)) throw IOException("Unable to move item: $newName")
+        if (canonical.exists()) throw NameConflictException(source.name)
+        if (source.isDirectory && canonical.toPath().startsWith(source.toPath())) {
+            throw InvalidDestinationException("Cannot move a folder into itself")
+        }
+        // A failed rename (e.g. across mount points) lets the caller fall back to copy+delete.
+        if (!source.renameTo(canonical)) return null
         return canonical.toDocument()
     }
 
@@ -92,6 +118,14 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         val file = runCatching { resolveExisting(documentId) }.getOrNull() ?: return false
         if (file == root) return false
         return deleteSafely(file)
+    }
+
+    private fun requireAllowed(target: File) {
+        val canonical = runCatching { target.canonicalFile }.getOrNull()
+            ?: throw IOException("Unable to resolve destination")
+        if (!canonical.isInsideRoot() || canonical == root) {
+            throw IOException("Storage path outside managed directory")
+        }
     }
 
     private fun resolveDirectory(id: String): File {
@@ -124,13 +158,18 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         return file.delete()
     }
 
-    private fun File.isInsideRoot(): Boolean = toPath().startsWith(root.toPath())
+    private fun File.isInsideRoot(): Boolean {
+        if (!toPath().startsWith(root.toPath())) return false
+        val only = allowed ?: return true
+        return this == root || toPath().startsWith(only.toPath())
+    }
 
     private fun File.toDocument() = SharedDocument(
         id = absolutePath,
         name = name,
         isDirectory = isDirectory,
         sizeBytes = if (isFile) length() else null,
+        lastModified = lastModified().takeIf { it > 0L },
     )
 
     private fun requireSafeName(name: String) {

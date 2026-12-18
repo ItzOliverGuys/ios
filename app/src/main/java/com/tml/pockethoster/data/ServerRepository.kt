@@ -20,38 +20,59 @@ import java.util.UUID
 /**
  * Persistent server profile storage.
  *
- * Layout: `<filesDir>/servers/<serverId>/server.properties`.
- * Each server gets its own app-owned data directory which will hold world and runtime files later.
+ * Layout (see [PrivateServerStorage]):
+ * - `<filesDir>/profiles/<serverId>/server.properties`: the server's profile. Never exposed.
+ * - `<filesDir>/servers/<serverId>/`: the server's files, created empty with the profile. This
+ *   folder is what the in-app Files screen and the system file picker show.
+ *
+ * Earlier versions kept the profile inside the server's folder
+ * (`<filesDir>/servers/<serverId>/server.properties`). It is moved to `profiles/` the first time
+ * this repository is used, so app metadata never shows up among the server's files.
+ *
+ * [onServersChanged] runs after a server is created, renamed or deleted, so the document
+ * provider can tell the system picker that its list of server folders changed.
  */
 class ServerRepository(
     filesDir: File,
-    private val sharedStorage: (() -> SharedStorageRepository?)? = null,
+    private val onServersChanged: () -> Unit = {},
 ) {
-    private val serversDir = File(filesDir, "servers")
+    private val serversDir = PrivateServerStorage.serversDir(filesDir)
+    private val profilesDir = PrivateServerStorage.profilesDir(filesDir)
+    private val migrationLock = Any()
+
+    @Volatile
+    private var profilesMigrated = false
 
     fun loadServers(): List<ServerConfig> {
-        val dirs = serversDir.listFiles() ?: return emptyList()
+        migrateProfilesOutOfServerFolders()
+        val dirs = profilesDir.listFiles() ?: return emptyList()
         return dirs.asSequence()
-            .filter { it.isDirectory }
+            .filter { it.isDirectory && !FileTrees.isSymlink(it) }
             .mapNotNull { dir -> runCatching { readConfig(dir) }.getOrNull() }
             .sortedByDescending { it.createdAt }
             .toList()
     }
 
     fun loadServer(id: String): ServerConfig? {
-        val serverDir = resolveServerDir(id) ?: return null
-        return runCatching { readConfig(serverDir) }.getOrNull()
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: return null
+        return runCatching { readConfig(profileDir) }.getOrNull()
     }
+
+    /** The folder holding [id]'s server files, or null for an unsafe ID. Never creates it. */
+    fun serverFilesDir(id: String): File? = resolveChildDir(serversDir, id)
 
     fun createServer(draft: ServerDraft): ServerConfig {
         val issues = ServerConfigValidator.validate(draft)
         if (issues.isNotEmpty()) {
             throw IllegalArgumentException("Invalid server configuration: ${issues.joinToString()}")
         }
+        migrateProfilesOutOfServerFolders()
 
         val id = UUID.randomUUID().toString()
-        val serverDir = File(serversDir, id)
-        if (!serverDir.mkdirs()) {
+        val profileDir = File(profilesDir, id)
+        val filesDir = File(serversDir, id)
+        if (!profileDir.mkdirs()) {
             throw IOException("Unable to create server data directory")
         }
 
@@ -71,12 +92,16 @@ class ServerRepository(
                 ),
                 createdAt = System.currentTimeMillis(),
             )
-            writeConfig(serverDir, server)
-            sharedStorage?.invoke()?.ensureServerDirectory(id)
+            writeConfig(profileDir, server)
+            // The server's own files folder starts empty; nothing is created inside it.
+            if (!filesDir.isDirectory && !filesDir.mkdirs()) {
+                throw IOException("Unable to create server files directory")
+            }
+            notifyChanged()
             return server
         } catch (error: Exception) {
-            runCatching { sharedStorage?.invoke()?.deleteServerDirectory(id) }
-            serverDir.deleteRecursively()
+            FileTrees.deleteSafely(filesDir)
+            FileTrees.deleteSafely(profileDir)
             throw if (error is IOException) error else IOException("Unable to save server configuration", error)
         }
     }
@@ -86,9 +111,10 @@ class ServerRepository(
         if (issues.isNotEmpty()) {
             throw IllegalArgumentException("Invalid server configuration: ${issues.joinToString()}")
         }
+        migrateProfilesOutOfServerFolders()
 
-        val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
-        val existing = runCatching { readConfig(serverDir) }.getOrNull()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         if (draft.software != existing.software) {
             throw IllegalArgumentException("Server software cannot be changed after profile creation")
@@ -110,29 +136,82 @@ class ServerRepository(
         )
 
         try {
-            writeConfig(serverDir, updated)
+            writeConfig(profileDir, updated)
         } catch (error: Exception) {
             throw if (error is IOException) error else IOException("Unable to update server configuration", error)
         }
+        if (updated.name != existing.name) notifyChanged()
         return updated
     }
 
+    /**
+     * Deletes the server's files and then its profile. When the files cannot all be removed
+     * the profile is kept, so the server stays listed and the delete can be retried.
+     */
     fun deleteServer(id: String) {
-        val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
-        sharedStorage?.invoke()?.deleteServerDirectory(id)
-        if (!serverDir.exists()) return
-        if (!serverDir.deleteRecursively() || serverDir.exists()) {
-            throw IOException("Unable to delete server data directory")
+        val filesDir = resolveChildDir(serversDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val hadAnything = filesDir.exists() || profileDir.exists()
+        if (!FileTrees.deleteSafely(filesDir) || filesDir.exists()) {
+            throw IOException("Unable to delete server files directory")
+        }
+        if (!FileTrees.deleteSafely(profileDir) || profileDir.exists()) {
+            throw IOException("Unable to delete server profile")
+        }
+        if (hadAnything) notifyChanged()
+    }
+
+    /**
+     * Moves profiles that earlier versions stored at `servers/<id>/server.properties` to
+     * `profiles/<id>/server.properties`, so the server folder holds only server files.
+     *
+     * Only a file that reads as this app's own profile for that folder's ID is moved; a
+     * `server.properties` that belongs to the server software itself is left alone. The new
+     * copy is written atomically and read back before the old one is removed, and a run that
+     * was interrupted is finished the next time (it is safe to repeat). Returns how many
+     * profiles were moved by this call.
+     */
+    fun migrateProfilesOutOfServerFolders(): Int {
+        if (profilesMigrated) return 0
+        synchronized(migrationLock) {
+            if (profilesMigrated) return 0
+            var moved = 0
+            serversDir.listFiles()?.forEach { dir ->
+                if (!dir.isDirectory || FileTrees.isSymlink(dir)) return@forEach
+                if (!SharedStorageRepository.isValidServerId(dir.name)) return@forEach
+                runCatching { if (migrateProfile(dir)) moved++ }
+            }
+            profilesMigrated = true
+            if (moved > 0) notifyChanged()
+            return moved
         }
     }
 
-    fun syncSharedServerDirectories() {
-        val storage = sharedStorage?.invoke() ?: return
-        storage.ensureBaseDirectories()
-        loadServers().forEach { server ->
-            storage.ensureServerDirectory(server.id)
-            storage.migrateLegacyFiles(server.id, File(serversDir, server.id))
+    private fun migrateProfile(serverFilesDir: File): Boolean {
+        val legacy = File(serverFilesDir, CONFIG_FILE_NAME)
+        val legacyTemp = File(serverFilesDir, "$CONFIG_FILE_NAME.tmp")
+        if (!legacy.isFile || FileTrees.isSymlink(legacy)) return false
+        val legacyConfig = runCatching { readConfig(serverFilesDir) }.getOrNull() ?: return false
+        val profileDir = File(profilesDir, legacyConfig.id)
+        val current = runCatching { readConfig(profileDir) }.getOrNull()
+        if (current == null) {
+            if (File(profileDir, CONFIG_FILE_NAME).exists()) {
+                // An unreadable profile already sits in profiles/; never overwrite it.
+                return false
+            }
+            if (!profileDir.isDirectory && !profileDir.mkdirs()) return false
+            writeConfig(profileDir, legacyConfig)
+            val written = runCatching { readConfig(profileDir) }.getOrNull()
+            if (written != legacyConfig) return false
         }
+        // profiles/ now holds a readable profile for this server; the old copy can go.
+        legacy.delete()
+        if (legacyTemp.isFile && !FileTrees.isSymlink(legacyTemp)) legacyTemp.delete()
+        return current == null
+    }
+
+    private fun notifyChanged() {
+        runCatching { onServersChanged() }
     }
 
     private fun writeConfig(serverDir: File, server: ServerConfig) {
@@ -174,21 +253,22 @@ class ServerRepository(
         }
     }
 
-    private fun resolveServerDir(id: String): File? {
+    private fun resolveChildDir(parent: File, id: String): File? {
         if (id.isBlank() || id == "." || id == ".." ||
             id.contains('/') || id.contains('\\') || id.any { it.isISOControl() }
         ) {
             return null
         }
-        val canonicalServersDir = runCatching { serversDir.canonicalFile }.getOrNull() ?: return null
-        val serverDir = File(canonicalServersDir, id)
-        val canonicalServerDir = runCatching { serverDir.canonicalFile }.getOrNull() ?: return null
-        return canonicalServerDir.takeIf { it.parentFile == canonicalServersDir }
+        val canonicalParent = runCatching { parent.canonicalFile }.getOrNull() ?: return null
+        val child = File(canonicalParent, id)
+        if (FileTrees.isSymlink(child)) return null
+        val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: return null
+        return canonicalChild.takeIf { it.parentFile == canonicalParent }
     }
 
     private fun readConfig(serverDir: File): ServerConfig? {
         val file = File(serverDir, CONFIG_FILE_NAME)
-        if (!file.isFile) return null
+        if (!file.isFile || FileTrees.isSymlink(file)) return null
 
         val properties = Properties()
         FileInputStream(file).use { properties.load(it) }

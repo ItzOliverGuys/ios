@@ -45,8 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.data.SharedStorageManager
+import com.tml.pockethoster.data.LegacyStorageMigration
+import com.tml.pockethoster.data.PrivateServerStorage
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
@@ -60,20 +62,23 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
-    val storageManager = remember(context) { SharedStorageManager(context) }
-    val repository = remember(context, storageManager) {
-        ServerRepository(
-            filesDir = context.filesDir,
-            sharedStorage = { storageManager.repositoryOrNull() },
-        )
+    val repository = remember(context) {
+        // Server changes (new, renamed, deleted) also change the folders the system file
+        // picker shows, so they are announced to it.
+        ServerRepository(context.filesDir) { ServerDocumentsProvider.notifyAll(context) }
     }
-    var storageRevision by remember { mutableStateOf(0) }
+    // Server files live in private storage; the Files tab and the document provider share them.
+    val storage = remember(context) { PrivateServerStorage.repository(context.filesDir) }
+    val migration = remember(context) { LegacyStorageMigration(context) }
+    var migrationRevision by remember { mutableStateOf(0) }
     var servers by remember { mutableStateOf<List<ServerConfig>?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var selectedServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSettingsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    // The server whose files are open in the Files tab; null shows the server list.
+    var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     val stateHolder = rememberSaveableStateHolder()
 
     LaunchedEffect(repository) {
@@ -83,11 +88,18 @@ fun MainScreen(modifier: Modifier = Modifier) {
         result.onSuccess { servers = it }.onFailure { loadFailed = true }
     }
 
-    LaunchedEffect(storageRevision, servers) {
-        if (storageManager.repositoryOrNull() == null) return@LaunchedEffect
-        if (servers == null) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            runCatching { repository.syncSharedServerDirectories() }
+    // Once the profiles are loaded, move server files left in the shared folder that earlier
+    // versions used (when the app can still read it) into private storage. Retry-safe and a
+    // no-op when there is nothing to move.
+    val serversLoaded = servers != null
+    LaunchedEffect(serversLoaded) {
+        val loaded = servers ?: return@LaunchedEffect
+        val report = withContext(Dispatchers.IO) {
+            runCatching { migration.migratePersisted(loaded.map { it.id }.toSet()) }.getOrNull()
+        }
+        if (report != null) {
+            if (report.movedAnything) ServerDocumentsProvider.notifyAll(context)
+            migrationRevision += 1
         }
     }
 
@@ -180,14 +192,21 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     servers = servers,
                     loadFailed = loadFailed,
                     onOpenServer = { selectedServerId = it.id },
-                    onOpenFiles = { selectedTab = MainTab.Files },
+                    onOpenFiles = { server ->
+                        filesServerId = server.id
+                        selectedTab = MainTab.Files
+                    },
                     onOpenServerSettings = { selectedSettingsServerId = it.id },
                     modifier = screenModifier,
                 )
                 MainTab.Console -> ConsoleScreen(modifier = screenModifier)
                 MainTab.Files -> FilesScreen(
-                    storageManager = storageManager,
-                    onStorageChanged = { storageRevision += 1 },
+                    storage = storage,
+                    migration = migration,
+                    servers = servers,
+                    openServerId = filesServerId,
+                    onOpenServer = { filesServerId = it },
+                    migrationRevision = migrationRevision,
                     modifier = screenModifier,
                 )
                 MainTab.Settings -> SettingsScreen(modifier = screenModifier)

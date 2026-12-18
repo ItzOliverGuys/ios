@@ -46,7 +46,7 @@ fun HomeScreen(
     servers: List<ServerConfig>?,
     loadFailed: Boolean,
     onOpenServer: (ServerConfig) -> Unit,
-    onOpenFiles: () -> Unit,
+    onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,7 +74,7 @@ fun HomeScreen(
                     ServerCard(
                         server = server,
                         onClick = { onOpenServer(server) },
-                        onOpenFiles = onOpenFiles,
+                        onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
                     )
                 }

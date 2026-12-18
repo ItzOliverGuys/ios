@@ -1,18 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
+    <!-- No storage permissions. Server files live in private app storage and are shared with
+         the system file picker through the document provider below, which exposes only the
+         private "servers" folder. The Storage Access Framework pickers used for import, export
+         and moving files from the old shared folder grant access per pick. -->
 
     <application
         android:allowBackup="true"
         android:label="@string/app_name"
-        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.TMLPocketHoster">
         <activity
@@ -24,6 +20,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- One provider with one root ("tML Pocket Hoster — Servers"). Only the system
+             (holding MANAGE_DOCUMENTS) can query it directly; other apps reach it through the
+             system picker and get per-document grants. -->
+        <provider
+            android:name=".provider.ServerDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 
 </manifest>
