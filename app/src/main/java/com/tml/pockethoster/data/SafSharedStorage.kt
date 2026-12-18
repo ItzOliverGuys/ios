@@ -5,10 +5,12 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -121,139 +123,87 @@ private class SafDocumentStore(
         listChildren(parentId).firstOrNull { it.name == name }
 
     override fun createDirectory(parentId: String, name: String): SharedDocument {
-        val created = DocumentsContract.createDocument(
-            resolver,
-            documentUri(parentId),
-            DocumentsContract.Document.MIME_TYPE_DIR,
-            name,
-        ) ?: throw IOException("Unable to create directory: $name")
-        return SharedDocument(
-            id = DocumentsContract.getDocumentId(created),
-            name = name,
-            isDirectory = true,
-            sizeBytes = null,
-        )
+        if (findChild(parentId, name) != null) throw NameConflictException(name)
+        val created = safCall("Unable to create folder: $name") {
+            DocumentsContract.createDocument(
+                resolver,
+                documentUri(parentId),
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name,
+            )
+        } ?: throw IOException("Unable to create folder: $name")
+        return readDocument(created, name, isDirectoryFallback = true)
     }
 
     override fun createFile(parentId: String, name: String): SharedDocument {
-        val created = DocumentsContract.createDocument(
-            resolver,
-            documentUri(parentId),
-            "application/octet-stream",
-            name,
-        ) ?: throw IOException("Unable to create file: $name")
-        return SharedDocument(
-            id = DocumentsContract.getDocumentId(created),
-            name = name,
-            isDirectory = false,
-            sizeBytes = 0L,
-        )
+        if (findChild(parentId, name) != null) throw NameConflictException(name)
+        val created = safCall("Unable to create file: $name") {
+            DocumentsContract.createDocument(
+                resolver,
+                documentUri(parentId),
+                GENERIC_MIME_TYPE,
+                name,
+            )
+        } ?: throw IOException("Unable to create file: $name")
+        return readDocument(created, name, isDirectoryFallback = false)
     }
 
     override fun listChildren(parentId: String): List<SharedDocument> {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE,
-        )
-        val cursor = resolver.query(childrenUri, projection, null, null, null)
-            ?: throw IOException("Unable to list folder")
+        val cursor = safCall("Unable to list folder") {
+            resolver.query(childrenUri, DOCUMENT_PROJECTION, null, null, null)
+        } ?: throw IOException("Unable to list folder")
         cursor.use {
-            val idIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            val sizeIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
             val result = ArrayList<SharedDocument>(it.count)
             while (it.moveToNext()) {
-                val id = it.getString(idIndex) ?: continue
-                val name = it.getString(nameIndex) ?: continue
-                val mimeType = it.getString(mimeIndex)
-                val size = if (it.isNull(sizeIndex)) {
-                    null
-                } else {
-                    it.getLong(sizeIndex).takeIf { value -> value >= 0 }
-                }
-                result += SharedDocument(
-                    id = id,
-                    name = name,
-                    isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR,
-                    sizeBytes = size,
-                )
+                result += it.toSharedDocument() ?: continue
             }
             return result
         }
     }
 
     override fun openInputStream(documentId: String): InputStream {
-        return resolver.openInputStream(documentUri(documentId))
+        return safCall("Unable to read file") { resolver.openInputStream(documentUri(documentId)) }
             ?: throw IOException("Unable to read file")
     }
 
     override fun openOutputStream(documentId: String): OutputStream {
-        return resolver.openOutputStream(documentUri(documentId), "w")
-            ?: throw IOException("Unable to write file")
+        return safCall("Unable to write file") {
+            resolver.openOutputStream(documentUri(documentId), "wt")
+        } ?: throw IOException("Unable to write file")
     }
 
     override fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument {
-        if (parentId != DocumentsContract.getDocumentId(documentUri(documentId))) {
-            throw IOException("Unable to rename item: $newName")
-        }
-        val renamedUri = DocumentsContract.renameDocument(
-            resolver,
-            documentUri(documentId),
-            newName,
-        ) ?: throw IOException("Unable to rename item: $newName")
-        return readDocument(renamedUri, newName)
+        if (findChild(parentId, newName) != null) throw NameConflictException(newName)
+        val renamedUri = safCall("This storage provider cannot rename items") {
+            DocumentsContract.renameDocument(resolver, documentUri(documentId), newName)
+        } ?: documentUri(documentId)
+        return readDocument(renamedUri, newName, isDirectoryFallback = false)
     }
 
-    override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
-        val sourceUri = documentUri(documentId)
-        val destinationUri = documentUri(newParentId)
-        val sourceId = DocumentsContract.getDocumentId(sourceUri)
-        if (sourceId == newParentId) {
-            throw IOException("Cannot move an item into itself")
-        }
-        val name = newName ?: displayName(documentId)
-        val existing = resolver.query(
-            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, newParentId),
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME + " = ?",
-            arrayOf(name),
-            null,
-        )?.use { cursor -> cursor.moveToFirst() } ?: false
-        if (existing) {
-            throw IOException("An item with that name already exists: $name")
-        }
-        val mime = resolver.query(
-            sourceUri,
-            arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE),
-            null,
-            null,
-            null,
-        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            ?: return throw IOException("Unable to move item")
-        val destination = DocumentsContract.createDocument(
-            resolver,
-            destinationUri,
-            mime,
-            name,
-        ) ?: throw IOException("Unable to move item")
-        val copiedId = DocumentsContract.getDocumentId(destination)
-        resolver.openInputStream(sourceUri)?.use { input ->
-            resolver.openOutputStream(destination)?.use { output ->
-                input.copyTo(output)
-            }
-        } ?: run {
-            deleteDocument(copiedId)
-            throw IOException("Unable to move item")
-        }
-        if (!deleteDocument(documentId)) {
-            deleteDocument(copiedId)
-            throw IOException("Unable to move item")
-        }
-        return readDocument(destination, name)
+    override fun moveDocument(
+        documentId: String,
+        sourceParentId: String,
+        targetParentId: String,
+    ): SharedDocument? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
+        val flags = queryFlags(documentId)
+        if ((flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE) == 0) return null
+        val moved = try {
+            DocumentsContract.moveDocument(
+                resolver,
+                documentUri(documentId),
+                documentUri(sourceParentId),
+                documentUri(targetParentId),
+            )
+        } catch (_: UnsupportedOperationException) {
+            return null
+        } catch (error: SecurityException) {
+            throw error
+        } catch (error: Exception) {
+            throw IOException("Unable to move item", error)
+        } ?: return null
+        return readDocument(moved, displayName(DocumentsContract.getDocumentId(moved)), false)
     }
 
     override fun deleteDocument(documentId: String): Boolean {
@@ -262,48 +212,43 @@ private class SafDocumentStore(
         }.getOrDefault(false)
     }
 
-    private fun readDocument(uri: Uri, fallbackName: String): SharedDocument {
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE,
-        )
-        resolver.query(uri, projection, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val sizeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
-                val id = cursor.getString(idIndex) ?: DocumentsContract.getDocumentId(uri)
-                val name = cursor.getString(nameIndex) ?: fallbackName
-                val mime = cursor.getString(mimeIndex)
-                val size = if (cursor.isNull(sizeIndex)) null else cursor.getLong(sizeIndex).takeIf { it >= 0 }
-                return SharedDocument(
-                    id = id,
-                    name = name,
-                    isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR,
-                    sizeBytes = size,
-                )
+    private fun queryFlags(documentId: String): Int {
+        return runCatching {
+            resolver.query(
+                documentUri(documentId),
+                arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+                null,
+                null,
+                null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 } ?: 0
+        }.getOrDefault(0)
+    }
+
+    private fun readDocument(uri: Uri, fallbackName: String, isDirectoryFallback: Boolean): SharedDocument {
+        runCatching {
+            resolver.query(uri, DOCUMENT_PROJECTION, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.toSharedDocument() else null
             }
-        }
+        }.getOrNull()?.let { return it }
         return SharedDocument(
             id = DocumentsContract.getDocumentId(uri),
             name = fallbackName,
-            isDirectory = false,
+            isDirectory = isDirectoryFallback,
             sizeBytes = null,
         )
     }
 
     fun displayName(documentId: String): String {
         val uri = documentUri(documentId)
-        val cursor = resolver.query(
-            uri,
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null,
-            null,
-            null,
-        ) ?: throw IOException("Unable to read selected folder")
+        val cursor = safCall("Unable to read selected folder") {
+            resolver.query(
+                uri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )
+        } ?: throw IOException("Unable to read selected folder")
         cursor.use {
             if (!it.moveToFirst()) throw IOException("Unable to read selected folder")
             return it.getString(0) ?: throw IOException("Unable to read selected folder")
@@ -312,6 +257,190 @@ private class SafDocumentStore(
 
     private fun documentUri(documentId: String): Uri =
         DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+}
 
-    private fun documentIdFromUri(uri: Uri): String = DocumentsContract.getDocumentId(uri)
+private val DOCUMENT_PROJECTION = arrayOf(
+    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+    DocumentsContract.Document.COLUMN_MIME_TYPE,
+    DocumentsContract.Document.COLUMN_SIZE,
+    DocumentsContract.Document.COLUMN_FLAGS,
+)
+
+private const val GENERIC_MIME_TYPE = "application/octet-stream"
+
+private fun Cursor.toSharedDocument(): SharedDocument? {
+    val id = getString(getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)) ?: return null
+    val name = getString(getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)) ?: return null
+    val mimeType = getString(getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE))
+    val sizeIndex = getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+    val size = if (isNull(sizeIndex)) null else getLong(sizeIndex).takeIf { it >= 0 }
+    val flagsIndex = getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+    val flags = if (flagsIndex >= 0 && !isNull(flagsIndex)) getInt(flagsIndex) else null
+    return SharedDocument(
+        id = id,
+        name = name,
+        isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR,
+        sizeBytes = size,
+        canRename = flags == null || (flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0,
+        canDelete = flags == null || (flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0,
+    )
+}
+
+/**
+ * Runs a SAF call, keeping [SecurityException] (revoked permission) distinct and turning
+ * provider failures into [IOException] with a readable message.
+ */
+private inline fun <T> safCall(message: String, block: () -> T): T {
+    return try {
+        block()
+    } catch (error: SecurityException) {
+        throw error
+    } catch (error: IOException) {
+        throw error
+    } catch (error: Exception) {
+        throw IOException(message, error)
+    }
+}
+
+/** A file picked with the system document picker (ACTION_OPEN_DOCUMENT). */
+class UriImportSource(
+    private val resolver: ContentResolver,
+    private val uri: Uri,
+) : ImportSource {
+    override val name: String by lazy {
+        val queried = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        sanitizeImportedName(queried ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file")
+    }
+    override val isDirectory: Boolean = false
+    override fun children(): List<ImportSource> = emptyList()
+    override fun openInputStream(): InputStream =
+        safCall("Unable to read $name") { resolver.openInputStream(uri) }
+            ?: throw IOException("Unable to read $name")
+}
+
+/** A folder (or a file inside it) picked with the system folder picker (ACTION_OPEN_DOCUMENT_TREE). */
+class TreeImportSource private constructor(
+    private val resolver: ContentResolver,
+    private val treeUri: Uri,
+    private val documentId: String,
+    override val name: String,
+    override val isDirectory: Boolean,
+) : ImportSource {
+    override fun children(): List<ImportSource> {
+        if (!isDirectory) return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        val cursor = safCall("Unable to read folder $name") {
+            resolver.query(childrenUri, DOCUMENT_PROJECTION, null, null, null)
+        } ?: throw IOException("Unable to read folder $name")
+        return cursor.use {
+            val result = ArrayList<ImportSource>()
+            while (it.moveToNext()) {
+                val document = it.toSharedDocument() ?: continue
+                result += TreeImportSource(
+                    resolver,
+                    treeUri,
+                    document.id,
+                    sanitizeImportedName(document.name),
+                    document.isDirectory,
+                )
+            }
+            result
+        }
+    }
+
+    override fun openInputStream(): InputStream =
+        safCall("Unable to read $name") {
+            resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId))
+        } ?: throw IOException("Unable to read $name")
+
+    companion object {
+        fun fromTree(resolver: ContentResolver, treeUri: Uri): TreeImportSource {
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+            val name = safCall("Unable to read the selected folder") {
+                resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            } ?: throw IOException("Unable to read the selected folder")
+            return TreeImportSource(resolver, treeUri, rootId, sanitizeImportedName(name), true)
+        }
+    }
+}
+
+/** An export destination folder chosen with the system folder picker. */
+class TreeExportFolder private constructor(
+    private val resolver: ContentResolver,
+    private val treeUri: Uri,
+    private val documentId: String,
+) : ExportFolder {
+    private val names: MutableSet<String> by lazy { loadNames() }
+
+    private fun loadNames(): MutableSet<String> {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        val cursor = safCall("Unable to read the export folder") {
+            resolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )
+        } ?: throw IOException("Unable to read the export folder")
+        return cursor.use {
+            val result = HashSet<String>()
+            while (it.moveToNext()) it.getString(0)?.let { name -> result += name }
+            result
+        }
+    }
+
+    override fun exists(name: String): Boolean = name in names
+
+    override fun createFolder(name: String): ExportFolder {
+        if (exists(name)) throw NameConflictException(name)
+        val created = safCall("Unable to create folder $name") {
+            DocumentsContract.createDocument(
+                resolver,
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name,
+            )
+        } ?: throw IOException("Unable to create folder $name")
+        names += name
+        return TreeExportFolder(resolver, treeUri, DocumentsContract.getDocumentId(created))
+    }
+
+    override fun createFile(name: String): OutputStream {
+        if (exists(name)) throw NameConflictException(name)
+        val created = safCall("Unable to create file $name") {
+            DocumentsContract.createDocument(
+                resolver,
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
+                GENERIC_MIME_TYPE,
+                name,
+            )
+        } ?: throw IOException("Unable to create file $name")
+        names += name
+        return safCall("Unable to write $name") { resolver.openOutputStream(created, "w") }
+            ?: throw IOException("Unable to write $name")
+    }
+
+    companion object {
+        fun fromTree(resolver: ContentResolver, treeUri: Uri): TreeExportFolder =
+            TreeExportFolder(resolver, treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+    }
+}
+
+/** Replaces characters that are unsafe in a single path segment. */
+internal fun sanitizeImportedName(name: String): String {
+    val cleaned = name
+        .map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
+        .joinToString("")
+        .trim()
+    return when (cleaned) {
+        "", ".", ".." -> "imported"
+        else -> cleaned
+    }
 }

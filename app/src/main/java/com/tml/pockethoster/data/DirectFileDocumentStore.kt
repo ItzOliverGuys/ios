@@ -28,6 +28,7 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         requireSafeName(name)
         val parent = resolveDirectory(parentId)
         val target = File(parent, name)
+        if (target.exists()) throw NameConflictException(name)
         if (!target.mkdir()) throw IOException("Unable to create directory: $name")
         return target.toDocument()
     }
@@ -36,6 +37,7 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         requireSafeName(name)
         val parent = resolveDirectory(parentId)
         val target = File(parent, name)
+        if (target.exists()) throw NameConflictException(name)
         if (!target.createNewFile()) throw IOException("Unable to create file: $name")
         return target.toDocument()
     }
@@ -70,21 +72,30 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         val canonical = runCatching { target.canonicalFile }.getOrNull()
             ?: throw IOException("Unable to resolve destination")
         if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
-        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
+        if (canonical.exists()) throw NameConflictException(newName)
+        if (source == root) throw IOException("Cannot rename the managed directory")
         if (!source.renameTo(target)) throw IOException("Unable to rename item: $newName")
         return canonical.toDocument()
     }
 
-    override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
-        requireSafeName(newName)
-        val parent = resolveDirectory(newParentId)
+    override fun moveDocument(
+        documentId: String,
+        sourceParentId: String,
+        targetParentId: String,
+    ): SharedDocument? {
+        val parent = resolveDirectory(targetParentId)
         val source = resolveExisting(documentId)
-        val target = File(parent, newName)
+        if (source == root) throw IOException("Cannot move the managed directory")
+        val target = File(parent, source.name)
         val canonical = runCatching { target.canonicalFile }.getOrNull()
             ?: throw IOException("Unable to resolve destination")
         if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
-        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
-        if (!source.renameTo(target)) throw IOException("Unable to move item: $newName")
+        if (canonical.exists()) throw NameConflictException(source.name)
+        if (source.isDirectory && canonical.toPath().startsWith(source.toPath())) {
+            throw InvalidDestinationException("Cannot move a folder into itself")
+        }
+        // A failed rename (e.g. across mount points) lets the caller fall back to copy+delete.
+        if (!source.renameTo(canonical)) return null
         return canonical.toDocument()
     }
 

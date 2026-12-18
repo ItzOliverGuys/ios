@@ -2,14 +2,21 @@ package com.tml.pockethoster.data
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class SharedDocument(
     val id: String,
     val name: String,
     val isDirectory: Boolean,
     val sizeBytes: Long?,
+    /** Whether the storage provider reports that this item can be renamed. */
+    val canRename: Boolean = true,
+    /** Whether the storage provider reports that this item can be deleted. */
+    val canDelete: Boolean = true,
 )
 
 interface SharedDocumentStore {
@@ -17,18 +24,59 @@ interface SharedDocumentStore {
     fun createDirectory(parentId: String, name: String): SharedDocument
     fun createFile(parentId: String, name: String): SharedDocument
     fun listChildren(parentId: String): List<SharedDocument>
-    fun openInputStream(documentId: String): java.io.InputStream
+    fun openInputStream(documentId: String): InputStream
     fun openOutputStream(documentId: String): OutputStream
-    /** Renames [documentId] within [parentId] to [newName]. */
+
+    /** Renames [documentId] (a child of [parentId]) to [newName]. Never overwrites. */
     fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument
-    /** Moves [documentId] into [newParentId] with [newName]. */
-    fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument
+
+    /**
+     * Moves [documentId] from [sourceParentId] into [targetParentId] keeping its name, using the
+     * provider's native move. Returns null when the provider does not support native moves, in
+     * which case the caller falls back to copy-then-delete. Never overwrites.
+     */
+    fun moveDocument(documentId: String, sourceParentId: String, targetParentId: String): SharedDocument?
+
     fun deleteDocument(documentId: String): Boolean
 }
+
+/** Thrown when an operation would overwrite an existing item. */
+class NameConflictException(name: String) :
+    IOException("An item with that name already exists: $name")
+
+/** Thrown when a destination is not valid for an operation (e.g. a folder into itself). */
+class InvalidDestinationException(message: String) : IOException(message)
+
+/** Thrown when an item belongs to the managed storage structure and must not be changed. */
+class ProtectedItemException(name: String) :
+    IOException("$name is part of the managed storage structure and cannot be changed")
+
+/** A file or folder outside the managed directory that can be imported (e.g. picked via SAF). */
+interface ImportSource {
+    val name: String
+    val isDirectory: Boolean
+    fun children(): List<ImportSource>
+    fun openInputStream(): InputStream
+}
+
+/** A writable folder outside the managed directory used as an export destination. */
+interface ExportFolder {
+    fun exists(name: String): Boolean
+    fun createFolder(name: String): ExportFolder
+    fun createFile(name: String): OutputStream
+}
+
+data class SearchResult(
+    val path: List<String>,
+    val document: SharedDocument,
+)
 
 /**
  * Manages user-visible server files inside the app-chosen shared-storage directory.
  * Metadata is never stored here; it remains in private app storage.
+ *
+ * All paths are lists of segments relative to the managed root ("tML Pocket Hoster").
+ * Every segment is validated, so path traversal outside the managed root is rejected.
  */
 class SharedStorageRepository(
     private val store: SharedDocumentStore,
@@ -50,12 +98,7 @@ class SharedStorageRepository(
 
     fun listDirectory(path: List<String>): List<SharedDocument> {
         val directory = resolveDirectory(path)
-        return store.listChildren(directory.id)
-            .filter { it.name != "." && it.name != ".." }
-            .sortedWith(
-                compareByDescending<SharedDocument> { it.isDirectory }
-                    .thenBy { it.name.lowercase() },
-            )
+        return sorted(store.listChildren(directory.id))
     }
 
     fun migrateLegacyFiles(serverId: String, legacyDir: File) {
@@ -119,126 +162,143 @@ class SharedStorageRepository(
         }
     }
 
-    /**
-     * Creates a real directory. Existing names are rejected rather than overwritten.
-     */
+    /** Creates a real directory. Existing names are rejected rather than overwritten. */
     fun createDirectory(parentPath: List<String>, name: String): SharedDocument {
         validateFileName(name)
-        val parent = resolveDirectory(parentPath)
-        if (store.findChild(parent.id, name) != null) {
-            throw IOException("An item with that name already exists: $name")
-        }
+        val parent = resolveWritableDirectory(parentPath)
+        if (store.findChild(parent.id, name) != null) throw NameConflictException(name)
         return store.createDirectory(parent.id, name)
     }
 
-    /**
-     * Creates a real empty text file. Existing names are rejected rather than overwritten.
-     */
+    /** Creates a real empty text file. Existing names are rejected rather than overwritten. */
     fun createTextFile(parentPath: List<String>, name: String): SharedDocument {
         validateFileName(name)
-        val parent = resolveDirectory(parentPath)
-        if (store.findChild(parent.id, name) != null) {
-            throw IOException("An item with that name already exists: $name")
-        }
+        val parent = resolveWritableDirectory(parentPath)
+        if (store.findChild(parent.id, name) != null) throw NameConflictException(name)
         return store.createFile(parent.id, name)
     }
 
     /**
-     * Renames the item at [sourcePath] (parent is its last segment's parent) to
-     * [newName] within the same directory. Duplicate names are rejected, never
-     * overwritten. Path traversal is rejected by [resolveDocument].
+     * Renames the item at [sourcePath] to [newName] within the same directory. Duplicate names
+     * are rejected, never overwritten.
      */
     fun renameItem(sourcePath: List<String>, newName: String): SharedDocument {
         validateFileName(newName)
+        requireModifiable(sourcePath)
         val (parentPath, currentName) = splitParent(sourcePath)
         val parent = resolveDirectory(parentPath)
-        if (store.findChild(parent.id, newName) != null) {
-            throw IOException("An item with that name already exists: $newName")
-        }
         val current = findChildOrThrow(parent, currentName)
+        if (newName == currentName) return current
+        if (store.findChild(parent.id, newName) != null) throw NameConflictException(newName)
         return store.renameDocument(current.id, parent.id, newName)
     }
 
     /**
-     * Copies the item at [sourcePath] into the directory [targetPath]. Folders are
-     * copied with their contents. If the target name is taken, a ` (1)` suffix is
-     * used so nothing is overwritten. On failure any partial destination is removed.
+     * Copies the item at [sourcePath] into the directory [targetPath]. Folders are copied with
+     * their contents. If the name is taken a " (1)" style suffix is used so nothing is
+     * overwritten. On failure any partial destination is removed and the source is untouched.
      */
     fun copyItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
-        val target = resolveDirectory(targetPath)
         val (sourceParentPath, sourceName) = splitParent(sourcePath)
         val source = resolveDocument(sourceParentPath, sourceName)
-        val uniqueName = allocateUniqueName(target, source.name)
-        val destination = store.findChild(target.id, uniqueName)
-            ?: throw IOException("Unable to allocate a destination name")
-        try {
-            copyEntry(source, destination.id)
-        } catch (error: Exception) {
-            runCatching { store.deleteDocument(destination.id) }
-            throw error
+        val target = resolveWritableDirectory(targetPath)
+        if (source.isDirectory && isPathInside(targetPath, sourcePath)) {
+            throw InvalidDestinationException("Cannot copy a folder into itself or one of its subfolders")
         }
-        return destination
+        val name = allocateUniqueName(target.id, source.name)
+        return copyInto(source, target.id, name)
     }
 
+    fun copyItems(sourcePaths: List<List<String>>, targetPath: List<String>): List<SharedDocument> =
+        sourcePaths.map { copyItem(it, targetPath) }
+
     /**
-     * Moves the item at [sourcePath] into the directory [targetPath]. Moving a folder
-     * into itself or one of its descendants is rejected. The source is removed only
-     * after a successful move. Name conflicts are resolved with a ` (1)` suffix
-     * rather than overwriting.
+     * Moves the item at [sourcePath] into the directory [targetPath]. Moving a folder into
+     * itself or one of its descendants is rejected. Name conflicts get a unique suffix rather
+     * than overwriting. When the provider cannot move natively the item is copied and the
+     * original is deleted only after the copy succeeded.
      */
     fun moveItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
-        val target = resolveDirectory(targetPath)
+        requireModifiable(sourcePath)
         val (sourceParentPath, sourceName) = splitParent(sourcePath)
         val sourceParent = resolveDirectory(sourceParentPath)
         val source = findChildOrThrow(sourceParent, sourceName)
-        if (source.id == target.id) throw IOException("Cannot move an item into itself")
-        // Reject moving a folder into itself or a descendant by checking the target
-        // path is not inside the source path.
-        if (source.isDirectory && isPathInside(targetPath, sourcePath)) {
-            throw IOException("Cannot move a folder into itself or one of its descendants")
+        val target = resolveWritableDirectory(targetPath)
+        if (source.id == target.id ||
+            (source.isDirectory && isPathInside(targetPath, sourcePath))
+        ) {
+            throw InvalidDestinationException("Cannot move a folder into itself or one of its subfolders")
         }
-        val uniqueName = allocateUniqueName(target, source.name)
-        return store.moveDocument(source.id, target.id, uniqueName)
+        if (sourceParent.id == target.id) {
+            throw InvalidDestinationException("The item is already in this folder")
+        }
+        val name = allocateUniqueName(target.id, source.name)
+        if (name == source.name) {
+            store.moveDocument(source.id, sourceParent.id, target.id)?.let { return it }
+        }
+        val copy = copyInto(source, target.id, name)
+        if (!store.deleteDocument(source.id)) {
+            // Keep the original: remove the copy so the move is not half applied.
+            runCatching { store.deleteDocument(copy.id) }
+            throw IOException("Unable to remove the original after copying: ${source.name}")
+        }
+        return copy
     }
 
+    fun moveItems(sourcePaths: List<List<String>>, targetPath: List<String>): List<SharedDocument> =
+        sourcePaths.map { moveItem(it, targetPath) }
+
     /**
-     * Deletes the item(s) at the given paths. Missing entries are skipped. The root
-     * managed directory is never deleted.
+     * Deletes the items at the given paths. The managed root and the managed server structure
+     * are never deleted. Missing items raise an error.
      */
     fun deleteItems(paths: List<List<String>>) {
+        paths.forEach { requireModifiable(it) }
         paths.forEach { path ->
-            if (path.isEmpty() || path == listOf(SERVERS_DIR_NAME)) return@forEach
             val (parentPath, name) = splitParent(path)
             val parent = resolveDirectory(parentPath)
             val entry = findChildOrThrow(parent, name)
-            if (entry.id == rootDocumentId) throw IOException("Cannot delete the managed root")
+            if (entry.id == rootDocumentId) throw ProtectedItemException(name)
             if (!store.deleteDocument(entry.id)) throw IOException("Unable to delete item: $name")
         }
     }
 
+    /** Creates a real ZIP archive of a single item. See [zipItems]. */
+    fun zipItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument =
+        zipItems(listOf(sourcePath), targetPath)
+
     /**
-     * Creates a real ZIP archive of the item at [sourcePath] inside [targetPath],
-     * preserving directory structure. Returns the archive document. If an archive
-     * with the generated name exists, a unique name is used.
+     * Creates a real ZIP archive containing [sourcePaths] inside [targetPath], preserving
+     * directory structure. A single item is named after itself; several items produce
+     * "Archive.zip". Duplicate archive names get a unique suffix. A failed archive is removed.
      */
-    fun zipItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
-        val target = resolveDirectory(targetPath)
-        val (sourceParentPath, sourceName) = splitParent(sourcePath)
-        val source = resolveDocument(sourceParentPath, sourceName)
-        if (source.isDirectory && isPathInside(targetPath, sourcePath)) {
-            throw IOException("Cannot archive a folder into itself")
+    fun zipItems(sourcePaths: List<List<String>>, targetPath: List<String>): SharedDocument {
+        require(sourcePaths.isNotEmpty()) { "Nothing to archive" }
+        val target = resolveWritableDirectory(targetPath)
+        val sources = sourcePaths.map { path ->
+            val (parentPath, name) = splitParent(path)
+            val document = resolveDocument(parentPath, name)
+            if (document.isDirectory && isPathInside(targetPath, path)) {
+                throw InvalidDestinationException("Cannot archive a folder into itself")
+            }
+            document
         }
-        val baseName = if (source.isDirectory) {
-            sourceName
+        val baseName = if (sources.size == 1) {
+            val single = sources.single()
+            if (single.isDirectory) single.name else single.name.substringBeforeLast('.', single.name)
         } else {
-            sourceName.substringBeforeLast('.', sourceName)
+            DEFAULT_ARCHIVE_NAME
         }
-        val archiveName = allocateUniqueName(target, "$baseName.zip")
+        val archiveName = allocateUniqueName(target.id, "$baseName.zip")
         val archive = store.createFile(target.id, archiveName)
         try {
             store.openOutputStream(archive.id).use { output ->
-                java.util.zip.ZipOutputStream(output).use { zip ->
-                    addEntry(zip, source, sourceName)
+                ZipOutputStream(output).use { zip ->
+                    val used = HashSet<String>()
+                    sources.forEach { source ->
+                        if (!used.add(source.name)) return@forEach
+                        addZipEntry(zip, source, source.name, archive.id)
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -248,60 +308,244 @@ class SharedStorageRepository(
         return archive
     }
 
-    private fun copyEntry(source: SharedDocument, destinationId: String) {
-        if (source.isDirectory) {
-            val sourceChildren = store.listChildren(source.id)
-            for (child in sourceChildren) {
-                val newChild = store.createDirectory(destinationId, child.name)
-                copyEntry(child, newChild.id)
-            }
-        } else {
-            store.openInputStream(source.id).use { input ->
-                store.openOutputStream(destinationId).use { output ->
-                    input.copyTo(output)
+    /**
+     * Imports [sources] (files or whole folders) into [targetPath], preserving folder
+     * structure. Name conflicts at the top level get a unique suffix; nothing is overwritten.
+     * The whole source tree is read before anything is written, so importing a folder that
+     * contains the destination cannot recurse forever. Returns the created top-level items.
+     */
+    fun importItems(
+        sources: List<ImportSource>,
+        targetPath: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<SharedDocument> {
+        val target = resolveWritableDirectory(targetPath)
+        val plans = sources.map { snapshotImport(it, 0) }
+        val total = plans.sumOf { it.count() }
+        var done = 0
+        val created = ArrayList<SharedDocument>()
+        for (plan in plans) {
+            val name = allocateUniqueName(target.id, plan.name)
+            val document = try {
+                writeImport(plan, target.id, name) {
+                    done++
+                    onProgress(done, total)
+                }
+            } catch (error: Exception) {
+                throw if (error is IOException || error is SecurityException) {
+                    error
+                } else {
+                    IOException("Unable to import ${plan.name}", error)
                 }
             }
+            created += document
+        }
+        return created
+    }
+
+    /** Writes the single file at [path] to [output]. Used for exporting through the system picker. */
+    fun exportFile(path: List<String>, output: OutputStream) {
+        val (parentPath, name) = splitParent(path)
+        val document = resolveDocument(parentPath, name)
+        if (document.isDirectory) throw IOException("Not a file: $name")
+        store.openInputStream(document.id).use { input -> input.copyTo(output) }
+    }
+
+    /**
+     * Exports the items at [paths] (files and folders) into [destination], a folder chosen with
+     * the system picker. Existing names at the destination get a unique suffix.
+     */
+    fun exportItems(paths: List<List<String>>, destination: ExportFolder) {
+        val documents = paths.map { path ->
+            val (parentPath, name) = splitParent(path)
+            resolveDocument(parentPath, name)
+        }
+        documents.forEach { document ->
+            exportInto(document, destination, uniqueExportName(destination, document.name))
         }
     }
 
-    private fun addEntry(
-        zip: java.util.zip.ZipOutputStream,
-        source: SharedDocument,
-        archiveName: String,
-    ) {
-        val normalized = archiveName.trim('/')
-        if (source.isDirectory) {
-            if (normalized.isNotEmpty()) {
-                zip.putNextEntry(java.util.zip.ZipEntry("$normalized/"))
-                zip.closeEntry()
+    /**
+     * Searches names below [path] (recursively) for [query], case-insensitively. Results are
+     * capped at [limit] and the walk at [maxDepth] levels.
+     */
+    fun search(
+        path: List<String>,
+        query: String,
+        limit: Int = 200,
+        maxDepth: Int = 12,
+    ): List<SearchResult> {
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return emptyList()
+        val start = resolveDirectory(path)
+        val results = ArrayList<SearchResult>()
+        val queue = ArrayDeque<Pair<SharedDocument, List<String>>>()
+        queue += start to path
+        while (queue.isNotEmpty() && results.size < limit) {
+            val (directory, directoryPath) = queue.removeFirst()
+            val children = runCatching { sorted(store.listChildren(directory.id)) }.getOrNull()
+                ?: continue
+            for (child in children) {
+                if (!isSafeSegment(child.name)) continue
+                val childPath = directoryPath + child.name
+                if (child.name.lowercase().contains(needle)) {
+                    results += SearchResult(childPath, child)
+                    if (results.size >= limit) break
+                }
+                if (child.isDirectory && childPath.size - path.size < maxDepth) {
+                    queue += child to childPath
+                }
             }
-            store.listChildren(source.id).forEach { child ->
-                addEntry(zip, child, "$normalized/${child.name}")
+        }
+        return results
+    }
+
+    private fun copyInto(source: SharedDocument, targetParentId: String, name: String): SharedDocument {
+        return if (source.isDirectory) {
+            val children = store.listChildren(source.id)
+            val directory = store.createDirectory(targetParentId, name)
+            try {
+                children.forEach { child ->
+                    if (!isSafeSegment(child.name)) return@forEach
+                    copyInto(child, directory.id, child.name)
+                }
+            } catch (error: Exception) {
+                runCatching { store.deleteDocument(directory.id) }
+                throw error
+            }
+            directory
+        } else {
+            val file = store.createFile(targetParentId, name)
+            try {
+                store.openInputStream(source.id).use { input ->
+                    store.openOutputStream(file.id).use { output -> input.copyTo(output) }
+                }
+            } catch (error: Exception) {
+                runCatching { store.deleteDocument(file.id) }
+                throw error
+            }
+            file
+        }
+    }
+
+    private fun addZipEntry(
+        zip: ZipOutputStream,
+        source: SharedDocument,
+        entryName: String,
+        archiveId: String,
+    ) {
+        if (source.id == archiveId) return
+        val normalized = entryName.trim('/')
+        if (source.isDirectory) {
+            zip.putNextEntry(ZipEntry("$normalized/"))
+            zip.closeEntry()
+            sorted(store.listChildren(source.id)).forEach { child ->
+                if (!isSafeSegment(child.name)) return@forEach
+                addZipEntry(zip, child, "$normalized/${child.name}", archiveId)
             }
         } else {
-            zip.putNextEntry(java.util.zip.ZipEntry(normalized))
-            store.openInputStream(source.id).use { input ->
-                input.copyTo(zip)
-            }
+            zip.putNextEntry(ZipEntry(normalized))
+            store.openInputStream(source.id).use { input -> input.copyTo(zip) }
             zip.closeEntry()
         }
     }
 
-    private fun allocateUniqueName(parent: SharedDocument, name: String): String {
-        if (store.findChild(parent.id, name) == null) return name
-        val base = name.substringBeforeLast('.', name)
-        val extension = name.substringAfter('.', "")
-        var suffix = 1
-        while (true) {
-            val candidate = if (extension.isEmpty()) "$base ($suffix)" else "$base ($suffix).$extension"
-            if (store.findChild(parent.id, candidate) == null) return candidate
-            suffix++
+    private class ImportPlan(
+        val name: String,
+        val source: ImportSource,
+        val children: List<ImportPlan>?,
+    ) {
+        fun count(): Int = 1 + (children?.sumOf { it.count() } ?: 0)
+    }
+
+    private fun snapshotImport(source: ImportSource, depth: Int): ImportPlan {
+        val name = source.name
+        if (!isSafeSegment(name)) throw IllegalArgumentException("Invalid filename: $name")
+        if (depth > MAX_IMPORT_DEPTH) throw IOException("Folder structure is too deep to import")
+        if (!source.isDirectory) return ImportPlan(name, source, null)
+        val children = source.children().map { snapshotImport(it, depth + 1) }
+        return ImportPlan(name, source, children)
+    }
+
+    private fun writeImport(
+        plan: ImportPlan,
+        parentId: String,
+        name: String,
+        onItem: () -> Unit,
+    ): SharedDocument {
+        val children = plan.children
+        return if (children != null) {
+            val directory = store.createDirectory(parentId, name)
+            try {
+                onItem()
+                val used = HashSet<String>()
+                children.forEach { child ->
+                    if (!used.add(child.name)) return@forEach
+                    writeImport(child, directory.id, child.name, onItem)
+                }
+            } catch (error: Exception) {
+                runCatching { store.deleteDocument(directory.id) }
+                throw error
+            }
+            directory
+        } else {
+            val file = store.createFile(parentId, name)
+            try {
+                plan.source.openInputStream().use { input ->
+                    store.openOutputStream(file.id).use { output -> input.copyTo(output) }
+                }
+                onItem()
+            } catch (error: Exception) {
+                runCatching { store.deleteDocument(file.id) }
+                throw error
+            }
+            file
         }
+    }
+
+    private fun exportInto(source: SharedDocument, destination: ExportFolder, name: String) {
+        if (source.isDirectory) {
+            val folder = destination.createFolder(name)
+            sorted(store.listChildren(source.id)).forEach { child ->
+                if (!isSafeSegment(child.name)) return@forEach
+                exportInto(child, folder, uniqueExportName(folder, child.name))
+            }
+        } else {
+            store.openInputStream(source.id).use { input ->
+                destination.createFile(name).use { output -> input.copyTo(output) }
+            }
+        }
+    }
+
+    private fun uniqueExportName(folder: ExportFolder, name: String): String =
+        uniqueName(name) { !folder.exists(it) }
+
+    private fun allocateUniqueName(parentId: String, name: String): String =
+        uniqueName(name) { store.findChild(parentId, it) == null }
+
+    private fun sorted(children: List<SharedDocument>): List<SharedDocument> =
+        children
+            .filter { it.name != "." && it.name != ".." }
+            .sortedWith(
+                compareByDescending<SharedDocument> { it.isDirectory }
+                    .thenBy { it.name.lowercase() },
+            )
+
+    private fun resolveWritableDirectory(path: List<String>): SharedDocument {
+        if (!canCreateIn(path)) {
+            throw InvalidDestinationException("Items cannot be added to the servers folder")
+        }
+        return resolveDirectory(path)
+    }
+
+    private fun requireModifiable(path: List<String>) {
+        splitParent(path)
+        if (isProtectedPath(path)) throw ProtectedItemException(path.last())
     }
 
     private fun splitParent(path: List<String>): Pair<List<String>, String> {
         require(path.isNotEmpty()) { "Invalid path" }
-        require(path.dropLast(1).all { isSafeSegment(it) }) { "Invalid path" }
+        require(path.all { isSafeSegment(it) }) { "Invalid path segment" }
         return path.dropLast(1) to path.last()
     }
 
@@ -316,11 +560,6 @@ class SharedStorageRepository(
             ?: throw IOException("Item not found: $name")
     }
 
-    private fun isPathInside(outer: List<String>, inner: List<String>): Boolean {
-        if (inner.size > outer.size) return false
-        return inner.indices.all { outer[it] == inner[it] }
-    }
-
     private fun resolveDirectory(path: List<String>): SharedDocument {
         if (path.any { !isSafeSegment(it) }) {
             throw IllegalArgumentException("Invalid path segment")
@@ -332,16 +571,14 @@ class SharedStorageRepository(
             throw IllegalArgumentException("Invalid server ID")
         }
 
-        var currentId = rootDocumentId
         var current = SharedDocument(rootDocumentId, APP_DIR_NAME, true, null)
         for (segment in path) {
-            val child = store.findChild(currentId, segment)
+            val child = store.findChild(current.id, segment)
                 ?: throw IOException("Folder not found: $segment")
             if (!child.isDirectory) {
                 throw IOException("Not a folder: $segment")
             }
             current = child
-            currentId = child.id
         }
         return current
     }
@@ -363,7 +600,9 @@ class SharedStorageRepository(
     companion object {
         const val APP_DIR_NAME = "tML Pocket Hoster"
         const val SERVERS_DIR_NAME = "servers"
+        const val DEFAULT_ARCHIVE_NAME = "Archive"
         val SERVER_SUBDIRECTORIES = listOf("world", "config", "mods", "logs")
+        private const val MAX_IMPORT_DEPTH = 64
 
         fun isValidServerId(serverId: String): Boolean {
             if (serverId.length != 36) return false
@@ -376,7 +615,28 @@ class SharedStorageRepository(
             return serverId
         }
 
-        private fun isSafeSegment(segment: String): Boolean {
+        /**
+         * True for items that make up the managed layout: `servers/`, each `servers/<uuid>/`
+         * and its standard subfolders. They may be browsed, copied, zipped and exported but
+         * never renamed, moved or deleted from the Files screen.
+         */
+        /**
+         * Whether new items may be created directly in [path]. The `servers/` folder only holds
+         * server directories managed by the app, so nothing else may be added there.
+         */
+        fun canCreateIn(path: List<String>): Boolean = path != listOf(SERVERS_DIR_NAME)
+
+        fun isProtectedPath(path: List<String>): Boolean {
+            if (path.isEmpty()) return true
+            if (path.first() != SERVERS_DIR_NAME) return false
+            return when (path.size) {
+                1, 2 -> true
+                3 -> path[2] in SERVER_SUBDIRECTORIES
+                else -> false
+            }
+        }
+
+        internal fun isSafeSegment(segment: String): Boolean {
             return segment.isNotBlank() &&
                 segment != "." &&
                 segment != ".." &&
@@ -385,18 +645,46 @@ class SharedStorageRepository(
                 segment.none { it.isISOControl() }
         }
 
+        /** Returns true when [inner] equals [outer] or is one of its ancestors. */
+        fun isPathInside(outer: List<String>, inner: List<String>): Boolean {
+            if (inner.size > outer.size) return false
+            return inner.indices.all { outer[it] == inner[it] }
+        }
+
+        /** Returns [name] or the first free "name (n).ext" variant according to [isFree]. */
+        internal fun uniqueName(name: String, isFree: (String) -> Boolean): String {
+            if (isFree(name)) return name
+            val dot = name.lastIndexOf('.')
+            val hasExtension = dot > 0 && dot < name.length - 1
+            val base = if (hasExtension) name.substring(0, dot) else name
+            val extension = if (hasExtension) name.substring(dot) else ""
+            var suffix = 1
+            while (suffix < 10_000) {
+                val candidate = "$base ($suffix)$extension"
+                if (isFree(candidate)) return candidate
+                suffix++
+            }
+            throw NameConflictException(name)
+        }
+
+        /** Returns a user-facing reason [name] is invalid, or null when it is a valid filename. */
+        fun fileNameProblem(name: String): String? = when {
+            name.isBlank() -> "Enter a name"
+            name == "." || name == ".." -> "That name is reserved"
+            name.contains('/') || name.contains('\\') -> "Names cannot contain / or \\"
+            name.any { it.isISOControl() } -> "Names cannot contain control characters"
+            name.any { it in INVALID_NAME_CHARS } -> "Names cannot contain : * ? \" < > |"
+            name.endsWith('.') || name.endsWith(' ') -> "Names cannot end with a dot or space"
+            name.startsWith(' ') -> "Names cannot start with a space"
+            name.toByteArray(Charsets.UTF_8).size > 255 -> "That name is too long"
+            else -> null
+        }
+
+        private const val INVALID_NAME_CHARS = ":*?\"<>|"
+
         fun validateFileName(name: String) {
-            require(
-                name.isNotBlank() &&
-                    name != "." &&
-                    name != ".." &&
-                    !name.contains('/') &&
-                    !name.contains('\\') &&
-                    name.none { it.isISOControl() } &&
-                    !name.endsWith('.') &&
-                    !name.endsWith(' ') &&
-                    name.length <= 255,
-            ) { "Invalid filename" }
+            val problem = fileNameProblem(name)
+            require(problem == null) { problem ?: "Invalid filename" }
         }
     }
 }

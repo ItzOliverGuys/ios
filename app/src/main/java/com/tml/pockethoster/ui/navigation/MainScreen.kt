@@ -187,6 +187,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 MainTab.Console -> ConsoleScreen(modifier = screenModifier)
                 MainTab.Files -> FilesScreen(
                     storageManager = storageManager,
+                    servers = servers,
                     onStorageChanged = { storageRevision += 1 },
                     modifier = screenModifier,
                 )

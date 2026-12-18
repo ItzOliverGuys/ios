@@ -74,7 +74,28 @@ Server files use the layout `tML Pocket Hoster/servers/<server-uuid>/{world,conf
 
 Existing profiles keep their private metadata. When shared access is granted, non-metadata files from legacy `filesDir/servers/<serverId>/` directories are copied into the matching shared server directory without overwriting existing shared files or deleting the originals.
 
-The Files tab browses the managed shared directory, supports opening folders and navigating back to parents, and displays real names and file sizes where the storage provider reports them.
+### Files screen
+
+The Files tab browses the managed shared directory with a search bar, tappable breadcrumbs (server folders are shown by server name), and folders and files as rounded cards with type-specific icons. Real names and sizes are shown where the storage provider reports them. Android back closes the selection, then clears the search, then goes up one folder; open sheets close first.
+
+- **Add (+):** opens the "Add to {server name}" sheet with Import files (system file picker, multiple selection), Import a folder (system folder picker, structure preserved), New folder and New text file. The last two open a "New file or folder" sheet with name validation, Create and Cancel.
+- **Selection:** long-press an item (or tap a file) to select it, tap to add or remove items, Select all and Clear selection, with the selected count and green-outlined cards.
+- **Selection toolbar:** Copy, Cut (paste in another folder), Move to… (folder picker limited to the managed directory), ZIP, Export, Rename (single item) and Delete (with confirmation). Cut, Move, Rename and Delete are hidden when the provider reports the item cannot be renamed or deleted, and for the managed structure (`servers/`, each server folder and its `world`, `config`, `mods`, `logs` folders).
+- **Search:** recursive, case-insensitive name search under the current folder that updates as you type; opening a folder result navigates into it and a file result opens its folder with the file selected.
+- **Feedback:** long operations show a progress bar (determinate for imports), results and errors appear as snackbars, and the listing refreshes after every operation.
+
+### File operations and safety
+
+All operations go through `SharedStorageRepository` on top of either direct file access or the persisted SAF tree:
+
+- Every path segment is validated, so `..`, separators and control characters are rejected and nothing outside `tML Pocket Hoster/` can be reached. File names are also checked for reserved characters, trailing dots or spaces and length.
+- Nothing is overwritten: creating or renaming onto an existing name fails, while copy, move, ZIP, import and export pick a free `name (1).ext` style name.
+- Copy is recursive. A failed copy, ZIP or import removes its partial output and leaves the source untouched.
+- Move uses the provider's native move when supported and otherwise copies and then deletes. The original is deleted only after the copy succeeded, and if it cannot be deleted the copy is removed instead. Folders cannot be copied or moved into themselves or their subfolders.
+- ZIP writes a real archive that preserves the folder structure (one item is named after itself, several become `Archive.zip`).
+- Export uses the system document picker: a single file is saved with "Create document", anything else is written into a folder you choose. No broad storage access is assumed.
+- Nothing can be added directly to `servers/`, which only holds app-managed server folders.
+- Revoked permissions are reported as such and return the screen to the storage access prompt.
 
 ## Runtime compatibility
 
@@ -87,8 +108,8 @@ Creating a profile therefore succeeds and persists, but the app reports "Runtime
 
 ## Scope
 
-Server profile creation, details, editing, deletion, persistence, shared storage layout and read-only file browsing only: no downloads, networking, file editing/deletion UI, console output or server runtime yet.
+Server profile creation, details, editing, deletion, persistence, shared storage layout, and file management in the Files tab (browse, search, create folders and empty text files, import, export, copy, cut/move, ZIP, rename, delete). Not yet: editing file contents, opening files in other apps, extracting ZIPs, downloads, networking, console output or a server runtime.
 
 ## Tests
 
-Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation, UUID/path-traversal rejection, missing directories, safe legacy-file migration and shared-storage profile integration (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-then-delete fallback, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
