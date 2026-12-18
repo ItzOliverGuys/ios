@@ -215,7 +215,7 @@ private class SafDocumentStore(
         if (sourceId == newParentId) {
             throw IOException("Cannot move an item into itself")
         }
-        val name = newName ?: DocumentsContract.getDisplayName(sourceUri)
+        val name = newName ?: displayName(documentId)
         val existing = resolver.query(
             DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, newParentId),
             arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
