@@ -120,6 +120,30 @@ class SharedStorageRepository(
     }
 
     /**
+     * Creates a real directory. Existing names are rejected rather than overwritten.
+     */
+    fun createDirectory(parentPath: List<String>, name: String): SharedDocument {
+        validateFileName(name)
+        val parent = resolveDirectory(parentPath)
+        if (store.findChild(parent.id, name) != null) {
+            throw IOException("An item with that name already exists: $name")
+        }
+        return store.createDirectory(parent.id, name)
+    }
+
+    /**
+     * Creates a real empty text file. Existing names are rejected rather than overwritten.
+     */
+    fun createTextFile(parentPath: List<String>, name: String): SharedDocument {
+        validateFileName(name)
+        val parent = resolveDirectory(parentPath)
+        if (store.findChild(parent.id, name) != null) {
+            throw IOException("An item with that name already exists: $name")
+        }
+        return store.createFile(parent.id, name)
+    }
+
+    /**
      * Renames the item at [sourcePath] (parent is its last segment's parent) to
      * [newName] within the same directory. Duplicate names are rejected, never
      * overwritten. Path traversal is rejected by [resolveDocument].
