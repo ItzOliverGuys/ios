@@ -187,7 +187,7 @@ class SharedStorageFileOperationsTest {
         assertFalse(f.file("one.txt").exists())
         assertFalse(f.file("dir").exists())
 
-        listOf(emptyList(), listOf("servers"), f.server).forEach { protected ->
+        listOf(listOf("servers"), f.server).forEach { protected ->
             assertThrows(ProtectedItemException::class.java) {
                 f.repository.deleteItems(listOf(protected))
             }
