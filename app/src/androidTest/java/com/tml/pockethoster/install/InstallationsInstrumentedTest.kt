@@ -70,7 +70,12 @@ class InstallationsInstrumentedTest {
         assertTrue(tool.canExecute())
         assertEquals("usr/bin", Os.readlink(File(dest, "bin").path))
         assertTrue(OsConstants.S_ISLNK(Os.lstat(File(dest, "bin").path).st_mode))
-        assertEquals(Os.stat(tool.path).st_ino, Os.stat(File(dest, "usr/bin/tool2").path).st_ino)
+        // A real hard link where the storage allows link(); otherwise an identical copy.
+        val tool2 = File(dest, "usr/bin/tool2")
+        assertEquals(tool.readText(), tool2.readText())
+        assertTrue(tool2.canExecute())
+        assertEquals(Os.stat(tool.path).st_mode, Os.stat(tool2.path).st_mode)
+        if (result.hardlinksCopied == 0) assertEquals(Os.stat(tool.path).st_ino, Os.stat(tool2.path).st_ino)
         assertTrue(FileTreeOps.deleteRecursively(dest))
         assertFalse(dest.exists())
     }

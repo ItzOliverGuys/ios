@@ -41,6 +41,21 @@ class ArchiveExtractorTest {
     }
 
     @Test
+    fun refusedHardLinkBecomesIdenticalCopy() {
+        val noLinks = object : FileSystemOps by JvmFileSystemOps {
+            override fun hardlink(existing: File, link: File) = throw IOException("EACCES (link refused)")
+        }
+        val dest = temp.newFolder("out")
+        val result = ArchiveExtractor(noLinks).extract(archive(Fixtures.rootfs()), ArchiveFormat.TAR_GZ, dest)
+        assertEquals(1, result.hardlinks)
+        assertEquals(1, result.hardlinksCopied)
+        val tool = File(dest, "usr/bin/tool").toPath()
+        val copy = File(dest, "usr/bin/tool-link").toPath()
+        assertEquals(tool.toFile().readText(), copy.toFile().readText())
+        assertEquals(Files.getPosixFilePermissions(tool), Files.getPosixFilePermissions(copy))
+    }
+
+    @Test
     fun absoluteSymlinkTargetsAreKeptButNeverFollowed() {
         val dest = temp.newFolder("out")
         val outside = temp.newFolder("outside")

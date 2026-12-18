@@ -22,6 +22,9 @@ interface FileSystemOps {
     fun symlink(target: String, link: File)
     fun hardlink(existing: File, link: File)
     fun chmod(file: File, mode: Int)
+
+    /** Permission bits (0..0777) of a file, not following links. */
+    fun modeOf(file: File): Int
 }
 
 /** java.nio implementation, used by JVM tests. */
@@ -46,6 +49,9 @@ object JvmFileSystemOps : FileSystemOps {
         all.forEach { (bit, perm) -> if (mode and bit != 0) perms += perm }
         Files.setPosixFilePermissions(file.toPath(), perms)
     }
+
+    override fun modeOf(file: File): Int =
+        (Files.getAttribute(file.toPath(), "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int) and 0x1FF
 }
 
 data class ExtractionResult(
@@ -53,6 +59,8 @@ data class ExtractionResult(
     val directories: Int,
     val symlinks: Int,
     val hardlinks: Int,
+    /** Hard links the storage refused (Android 9+ app storage usually does), stored as copies. */
+    val hardlinksCopied: Int,
     /** Device nodes and FIFOs: an app cannot create them, so they are counted and skipped. */
     val skippedSpecial: Int,
     val bytesWritten: Long,
@@ -89,9 +97,10 @@ class ArchiveExtractor(
         var dirs = 0
         var symlinks = 0
         var hardlinks = 0
+        var hardlinksCopied = 0
         var special = 0
         var bytes = 0L
-        fun result() = ExtractionResult(files, dirs, symlinks, hardlinks, special, bytes)
+        fun result() = ExtractionResult(files, dirs, symlinks, hardlinks, hardlinksCopied, special, bytes)
     }
 
     private fun extractTarGz(archive: File, root: File, control: JobControl, onProgress: (Double) -> Unit): ExtractionResult {
@@ -233,8 +242,11 @@ class ArchiveExtractor(
         try {
             ops.hardlink(source, target)
         } catch (_: Exception) {
-            // Some storage refuses link(); a copy keeps the content and mode identical.
+            // SELinux refuses link() in app storage on Android 9+; a copy keeps the content and
+            // permission bits identical (the two names just no longer share an inode).
             Files.copy(sourcePath, target.toPath())
+            ops.chmod(target, ops.modeOf(source))
+            counters.hardlinksCopied++
         }
         counters.hardlinks++
     }

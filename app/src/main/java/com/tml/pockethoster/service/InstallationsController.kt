@@ -30,6 +30,8 @@ object AndroidFileSystemOps : FileSystemOps {
     override fun hardlink(existing: File, link: File) = Os.link(existing.path, link.path)
 
     override fun chmod(file: File, mode: Int) = Os.chmod(file.path, mode)
+
+    override fun modeOf(file: File): Int = Os.lstat(file.path).st_mode and 0x1FF
 }
 
 data class InstallationsSnapshot(
