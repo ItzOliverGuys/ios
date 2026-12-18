@@ -18,8 +18,10 @@ app/src/main/java/com/tml/pockethoster/
 ├── domain/        # planned: business logic
 ├── service/       # planned: hosting services
 └── ui/
-    ├── screens/   # Compose screens
-    └── theme/     # Material 3 theme and colors
+    ├── components/  # reusable Compose components
+    ├── navigation/  # bottom navigation tabs and MainScreen
+    ├── screens/     # Home, Servers, Downloads, Files, Settings
+    └── theme/       # Material 3 theme and colors
 ```
 
 ## Building
