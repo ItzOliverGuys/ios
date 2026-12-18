@@ -115,15 +115,19 @@ class SharedStorageRepository(
     }
 
     private fun resolveDirectory(path: List<String>): SharedDocument {
+        if (path.any { !isSafeSegment(it) }) {
+            throw IllegalArgumentException("Invalid path segment")
+        }
+        if (path.firstOrNull() == SERVERS_DIR_NAME &&
+            path.size >= 2 &&
+            !isValidServerId(path[1])
+        ) {
+            throw IllegalArgumentException("Invalid server ID")
+        }
+
         var currentId = rootDocumentId
         var current = SharedDocument(rootDocumentId, APP_DIR_NAME, true, null)
-        path.forEachIndexed { index, segment ->
-            if (!isSafeSegment(segment)) {
-                throw IllegalArgumentException("Invalid path segment")
-            }
-            if (index == 1 && path.firstOrNull() == SERVERS_DIR_NAME && !isValidServerId(segment)) {
-                throw IllegalArgumentException("Invalid server ID")
-            }
+        for (segment in path) {
             val child = store.findChild(currentId, segment)
                 ?: throw IOException("Folder not found: $segment")
             if (!child.isDirectory) {
