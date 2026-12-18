@@ -6,7 +6,8 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 
 - **Application ID:** `com.tml.pockethoster`
 - **Minimum SDK:** 26
-- **UI:** Jetpack Compose + Material 3, system light/dark theme with a lime accent
+- **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
+- **Navigation:** Floating bottom bar with Home, Servers, Create (+), Files and Profile
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -18,9 +19,10 @@ app/src/main/java/com/tml/pockethoster/
 ├── domain/        # planned: business logic
 ├── service/       # planned: hosting services
 └── ui/
-    ├── components/  # reusable Compose components
-    ├── navigation/  # bottom navigation tabs and MainScreen
-    ├── screens/     # Home, Servers, Downloads, Files, Settings
+    ├── components/  # reusable Compose components (cards, grid, empty state)
+    ├── model/       # UI models such as server types
+    ├── navigation/  # floating bottom navigation and MainScreen
+    ├── screens/     # Home, Servers, Create, Files, Profile & Settings
     └── theme/       # Material 3 theme and colors
 ```
 
@@ -42,4 +44,4 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Scope
 
-Initial scaffold only: no server, networking, file manager or download features yet.
+UI foundation only: no server backend, networking, file manager, downloads or runtime features yet. Server cards use clearly labeled sample data and non-functional preview controls.

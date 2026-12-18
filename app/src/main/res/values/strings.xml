@@ -1,20 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tML Pocket Hoster</string>
-    <string name="home_subtitle">Pocket-sized hosting, coming soon.</string>
+    <string name="home_tagline">POCKET SERVER CONSOLE</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_servers">Servers</string>
-    <string name="nav_downloads">Downloads</string>
+    <string name="nav_create">Create</string>
     <string name="nav_files">Files</string>
-    <string name="nav_settings">Settings</string>
+    <string name="nav_profile">Profile</string>
 
-    <string name="servers_title">Servers</string>
-    <string name="servers_empty">No servers yet. Server hosting will be added in a later phase.</string>
-    <string name="downloads_title">Downloads</string>
-    <string name="downloads_empty">No downloads yet. Download management will be added in a later phase.</string>
+    <string name="connection_label">CONNECTION</string>
+    <string name="connection_placeholder">Connection selector coming soon</string>
+    <string name="community">Community</string>
+    <string name="coming_soon">Coming soon</string>
+
+    <string name="servers_section">Servers</string>
+    <string name="sample_preview">SAMPLE PREVIEW</string>
+    <string name="sample_preview_note">Preview data only. Start and management controls are not active yet.</string>
+    <string name="sample_badge">SAMPLE</string>
+    <string name="more_options">More options</string>
+    <string name="more_options_coming_soon">More options coming soon</string>
+    <string name="player_limit">%1$d / %2$d players</string>
+    <string name="start">Start</string>
+    <string name="files_shortcut">Open files</string>
+    <string name="settings_shortcut">Open settings</string>
+
+    <string name="create_title">Create a server</string>
+    <string name="create_subtitle">Choose the dedicated server type you want to host.</string>
+    <string name="server_type_terraria">Terraria Dedicated Server</string>
+    <string name="server_type_terraria_description">Classic Terraria dedicated server for a small group of players.</string>
+    <string name="server_type_tmodloader">tModLoader Dedicated Server</string>
+    <string name="server_type_tmodloader_description">Modded Terraria server powered by tModLoader.</string>
+    <string name="open_setup">Open setup</string>
+    <string name="create_footnote">Choosing a type opens its setup destination. Server setup is not implemented yet.</string>
+    <string name="setup_title">Server setup</string>
+    <string name="back">Back</string>
+    <string name="setup_placeholder">Setup for %1$s will be added in a later phase. No server has been created.</string>
+
+    <string name="servers_screen_title">Servers</string>
+    <string name="servers_screen_subtitle">Your hosted worlds will appear here.</string>
+    <string name="servers_empty_title">No servers yet</string>
+    <string name="servers_empty_description">Use the Create button to pick a server type. Your servers will be listed here once hosting is available.</string>
+
     <string name="files_title">Files</string>
-    <string name="files_empty">No files yet. File management will be added in a later phase.</string>
-    <string name="settings_title">Settings</string>
-    <string name="settings_empty">Settings will be added in a later phase.</string>
+    <string name="files_subtitle">Browse worlds and server files.</string>
+    <string name="files_empty_title">No files to show</string>
+    <string name="files_empty_description">Files will appear here after a server is created.</string>
+
+    <string name="settings_title">Profile &amp; Settings</string>
+    <string name="settings_subtitle">App preferences and profile options.</string>
+    <string name="settings_empty_title">Nothing to configure yet</string>
+    <string name="settings_empty_description">Profile and settings will be added in a later phase.</string>
 </resources>
