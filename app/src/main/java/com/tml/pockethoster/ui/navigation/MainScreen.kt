@@ -141,17 +141,23 @@ fun MainScreen(
     }
 
     if (showCreate) {
-        CreateServerScreen(
-            repository = repository,
-            onServerCreated = { created ->
-                servers = listOf(created) + (servers ?: emptyList())
-            },
-            onDone = {
-                showCreate = false
-                selectedTab = MainTab.Home
-            },
-            modifier = modifier,
-        )
+        // Kept in the state holder so the wizard's choices survive a trip to Installations
+        // (opened from its first step) and back; cleared when the wizard closes.
+        stateHolder.SaveableStateProvider(CREATE_STATE_KEY) {
+            CreateServerScreen(
+                repository = repository,
+                onServerCreated = { created ->
+                    servers = listOf(created) + (servers ?: emptyList())
+                },
+                onDone = {
+                    stateHolder.removeState(CREATE_STATE_KEY)
+                    showCreate = false
+                    selectedTab = MainTab.Home
+                },
+                onOpenInstallations = { showInstallations = true },
+                modifier = modifier,
+            )
+        }
         return
     }
 
@@ -237,6 +243,8 @@ fun MainScreen(
         }
     }
 }
+
+private const val CREATE_STATE_KEY = "create-server-wizard"
 
 @Composable
 private fun FloatingBottomNav(

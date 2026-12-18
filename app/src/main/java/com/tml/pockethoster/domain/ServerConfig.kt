@@ -42,6 +42,10 @@ data class ServerConfig(
     val version: String?,
     val world: WorldSettings,
     val createdAt: Long,
+    /** Null for profiles created before the Linux environment was chosen at creation. */
+    val linuxEnvironment: LinuxEnvironment? = null,
+    /** The .NET runtime version chosen at creation (e.g. "8.0.34"); null for older profiles. */
+    val dotnetRuntime: String? = null,
 )
 
 data class ServerDraft(
@@ -54,6 +58,8 @@ data class ServerDraft(
     val seed: String = "",
     val maxPlayers: Int = 8,
     val port: Int = 7777,
+    val linuxEnvironment: LinuxEnvironment? = null,
+    val dotnetRuntime: String? = null,
 )
 
 object ServerConfigValidator {

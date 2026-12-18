@@ -310,13 +310,13 @@ class InstallationManagerTest {
     fun versionedComponentsInstallSideBySide() {
         val m = manager()
         val a = Fixtures.tarGz(TarItem.FileItem("dotnet", "8".toByteArray(), 0b111_101_101))
-        val b = Fixtures.tarGz(TarItem.FileItem("dotnet", "10".toByteArray(), 0b111_101_101))
+        val b = Fixtures.tarGz(TarItem.FileItem("dotnet", "8.0.33".toByteArray(), 0b111_101_101))
         m.run(enqueue(m, Fixtures.artifact(ComponentId.DOTNET_RUNTIME, "8.0.34", server.put("/a", a), a)).id)
-        m.run(enqueue(m, Fixtures.artifact(ComponentId.DOTNET_RUNTIME, "10.0.16", server.put("/b", b), b)).id)
-        assertEquals(setOf("8.0.34", "10.0.16"), m.installed().map { it.version }.toSet())
+        m.run(enqueue(m, Fixtures.artifact(ComponentId.DOTNET_RUNTIME, "8.0.33", server.put("/b", b), b)).id)
+        assertEquals(setOf("8.0.34", "8.0.33"), m.installed().map { it.version }.toSet())
         assertTrue(Files.isExecutable(File(filesDir, "runtimes/dotnet/8.0.34/dotnet").toPath()))
         assertEquals(RemoveResult.Removed, m.remove("dotnet-runtime@8.0.34"))
-        assertEquals(listOf("10.0.16"), m.installed().map { it.version })
+        assertEquals(listOf("8.0.33"), m.installed().map { it.version })
     }
 
     @Test

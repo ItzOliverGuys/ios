@@ -26,7 +26,7 @@ class InstallationsOverviewTest {
     private val catalog = listOf(
         CatalogEntry(ComponentId.DEBIAN_13, listOf(artifact(ComponentId.DEBIAN_13, "13.9+20261201"))),
         CatalogEntry(ComponentId.UBUNTU_24_04, emptyList(), error = "HTTP 503 from cdimage.ubuntu.com"),
-        CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(artifact(ComponentId.DOTNET_RUNTIME, "8.0.34", "8.0", eol = true), artifact(ComponentId.DOTNET_RUNTIME, "10.0.16", "10.0"))),
+        CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(artifact(ComponentId.DOTNET_RUNTIME, "8.0.34", "8.0", eol = true))),
         CatalogEntry(ComponentId.TERRARIA_SERVER, TerrariaSource.parseNames("""["terraria-server-1462.zip"]""")),
         CatalogEntry(
             ComponentId.TMODLOADER_SERVER,
@@ -46,7 +46,18 @@ class InstallationsOverviewTest {
         val sections = InstallationsOverview.build(catalog, emptyList(), emptyList(), ARM64_DEVICE)
         assertEquals(ComponentCategory.entries.toList(), sections.map { it.category })
         assertEquals(listOf("debian-13", "ubuntu-24.04"), sections[0].lines.map { it.key })
-        assertEquals(listOf("dotnet-8.0", "dotnet-10.0"), sections[1].lines.map { it.key })
+        assertEquals(listOf("dotnet-8.0"), sections[1].lines.map { it.key })
+    }
+
+    @Test
+    fun dotnet10InstalledEarlierStaysVisibleAndRemovableButIsNotOffered() {
+        val all = lines(installed = listOf(installed(ComponentId.DOTNET_RUNTIME, "10.0.16", channel = "10.0")))
+        val dotnet10 = all["dotnet-10.0"]!!
+        assertEquals(LineStatus.INSTALLED, dotnet10.status)
+        assertTrue(dotnet10.canRemove)
+        assertEquals(null, dotnet10.latest)
+        assertTrue(dotnet10.actions.isEmpty())
+        assertEquals(LineStatus.NOT_INSTALLED, all["dotnet-8.0"]!!.status)
     }
 
     @Test

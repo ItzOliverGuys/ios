@@ -1,5 +1,6 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -91,6 +92,8 @@ class ServerRepository(
                     port = draft.port,
                 ),
                 createdAt = System.currentTimeMillis(),
+                linuxEnvironment = draft.linuxEnvironment,
+                dotnetRuntime = draft.dotnetRuntime?.trim()?.takeIf { it.isNotEmpty() },
             )
             writeConfig(profileDir, server)
             // The server's own files folder starts empty; nothing is created inside it.
@@ -133,6 +136,9 @@ class ServerRepository(
                 port = draft.port,
             ),
             createdAt = existing.createdAt,
+            // Editing never changes the environment; an older profile without one keeps none.
+            linuxEnvironment = existing.linuxEnvironment,
+            dotnetRuntime = existing.dotnetRuntime,
         )
 
         try {
@@ -227,6 +233,9 @@ class ServerRepository(
             setProperty(KEY_SEED, server.world.seed)
             setProperty(KEY_MAX_PLAYERS, server.world.maxPlayers.toString())
             setProperty(KEY_PORT, server.world.port.toString())
+            // Written only when set, so a profile saved without one reads back unchanged.
+            server.linuxEnvironment?.let { setProperty(KEY_LINUX_ENVIRONMENT, it.storageKey) }
+            server.dotnetRuntime?.let { setProperty(KEY_DOTNET_RUNTIME, it) }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -285,6 +294,10 @@ class ServerRepository(
         val seed = properties.getProperty(KEY_SEED).orEmpty()
         val maxPlayers = properties.getProperty(KEY_MAX_PLAYERS)?.toIntOrNull() ?: return null
         val port = properties.getProperty(KEY_PORT)?.toIntOrNull() ?: return null
+        // Optional: absent in profiles created before it existed. An unknown value (from a
+        // newer app version) is read as "not set" rather than hiding the whole profile.
+        val linuxEnvironment = LinuxEnvironment.fromStorageKey(properties.getProperty(KEY_LINUX_ENVIRONMENT))
+        val dotnetRuntime = properties.getProperty(KEY_DOTNET_RUNTIME)?.trim()?.takeIf { it.isNotEmpty() }
 
         if (ServerConfigValidator.validateName(name) != null ||
             ServerConfigValidator.validateWorldName(worldName) != null ||
@@ -309,6 +322,8 @@ class ServerRepository(
                 port = port,
             ),
             createdAt = createdAt,
+            linuxEnvironment = linuxEnvironment,
+            dotnetRuntime = dotnetRuntime,
         )
     }
 
@@ -328,5 +343,7 @@ class ServerRepository(
         const val KEY_SEED = "seed"
         const val KEY_MAX_PLAYERS = "maxPlayers"
         const val KEY_PORT = "port"
+        const val KEY_LINUX_ENVIRONMENT = "linuxEnvironment"
+        const val KEY_DOTNET_RUNTIME = "dotnetRuntime"
     }
 }

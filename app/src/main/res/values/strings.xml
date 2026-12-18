@@ -72,6 +72,16 @@
     <string name="field_server_name">Server name</string>
     <string name="name_length_hint">Up to %1$d characters</string>
     <string name="software_section">Server software</string>
+    <string name="linux_environment_section">Linux environment</string>
+    <string name="linux_debian_13">Debian 13 ARM64</string>
+    <string name="linux_debian_13_description">Debian 13 (trixie) ARM64 root filesystem. Default.</string>
+    <string name="linux_ubuntu_24_04">Ubuntu 24.04 ARM64</string>
+    <string name="linux_ubuntu_24_04_description">Ubuntu 24.04 LTS (Noble) ARM64 root filesystem.</string>
+    <string name="dotnet_runtime_section">.NET runtime</string>
+    <string name="dotnet_runtime_8">.NET 8.0 ARM64</string>
+    <string name="dotnet_runtime_8_description">Microsoft .NET 8.0 runtime (linux-arm64), the version tModLoader targets.</string>
+    <string name="create_open_installations">Open Installations</string>
+    <string name="create_checking_installations">Checking installations…</string>
     <string name="error_name_required">Server name is required</string>
     <string name="error_name_too_long">Server name is too long (max %1$d characters)</string>
     <string name="error_name_invalid">Server name contains unsupported characters</string>
@@ -84,12 +94,9 @@
     <string name="error_port">Port must be between %1$d and %2$d</string>
 
     <string name="step_version_title">Version</string>
-    <string name="step_version_description">Choose a server version when verified versions are available.</string>
-    <string name="version_unavailable_title">Version selection is not available yet</string>
-    <string name="version_unavailable_description">Version discovery is not implemented for %1$s, so no verified versions can be shown. You can continue; the profile will be saved without a version.</string>
-    <string name="version_installed">Installed versions</string>
-    <string name="version_downloadable">Downloadable versions</string>
-    <string name="version_none_verified">None verified</string>
+    <string name="step_version_description">Choose which installed version of %1$s this server uses.</string>
+    <string name="version_latest_installed">Newest installed</string>
+    <string name="version_none_installed">No installed version of %1$s was found. Go back and install it first.</string>
 
     <string name="step_memory_title">Memory</string>
     <string name="step_memory_description">Memory limits are only offered where the runtime supports them.</string>
@@ -119,6 +126,8 @@
     <string name="step_review_description">Check the configuration before creating the server profile.</string>
     <string name="review_software">Software</string>
     <string name="review_version">Version</string>
+    <string name="review_linux_environment">Linux environment</string>
+    <string name="review_dotnet_runtime">.NET runtime</string>
     <string name="review_memory">Memory limit</string>
     <string name="review_not_configured">Not configured</string>
     <string name="review_random_seed">Random</string>

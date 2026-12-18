@@ -37,6 +37,8 @@ object AndroidFileSystemOps : FileSystemOps {
 data class InstallationsSnapshot(
     val jobs: List<InstallJob> = emptyList(),
     val installed: List<InstalledComponent> = emptyList(),
+    /** False until jobs and manifests have been read from disk at least once. */
+    val loaded: Boolean = false,
 )
 
 data class CatalogState(
@@ -88,7 +90,7 @@ object InstallationsController {
     }
 
     private fun refreshNow(manager: InstallationManager) {
-        runCatching { InstallationsSnapshot(manager.jobs(), manager.installed()) }.onSuccess { _state.value = it }
+        runCatching { InstallationsSnapshot(manager.jobs(), manager.installed(), loaded = true) }.onSuccess { _state.value = it }
     }
 
     fun loadCatalog(force: Boolean = false) {

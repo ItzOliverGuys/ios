@@ -57,7 +57,8 @@ class CatalogSourcesTest {
             {"channel-version":"10.0","latest-runtime":"10.0.16","support-phase":"active","eol-date":"2028-11-14","releases.json":"https://x/10.0/releases.json"},
             {"channel-version":"8.0","latest-runtime":"8.0.34","support-phase":"eol","eol-date":"2026-11-10","releases.json":"https://x/8.0/releases.json"}]}"""
         val channels = DotnetSource.parseIndex(index)
-        assertEquals(listOf("8.0", "10.0"), channels.map { it.version })
+        // Only .NET 8.0 is offered; 10.0 and 11.0 in the index are ignored.
+        assertEquals(listOf("8.0"), channels.map { it.version })
         val hash = "55a87aaf098481bc73082422a6bbbea0f796347076cfb74c8992685cb75d9a1d334313c9b013d726886086c22be11a234596edc43ecbb5057f585042acbc621d"
         val releases = """{"releases":[{"release-date":"2026-11-10","runtime":{"version":"8.0.34","files":[
             {"name":"dotnet-apphost-pack-linux-arm64.tar.gz","rid":"linux-arm64","url":"https://x/apphost.tar.gz","hash":"$hash"},

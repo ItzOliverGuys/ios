@@ -1,5 +1,6 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
@@ -447,5 +448,89 @@ class ServerRepositoryTest {
 
         assertFalse(File(filesDir, "servers/${created.id}").exists())
         if (linked) assertEquals("keep", keep.readText())
+    }
+
+    @Test
+    fun linuxEnvironmentRuntimeAndVersionRoundTrip() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(
+            draft(software = ServerSoftware.TMODLOADER).copy(
+                version = "2026.10.3.1",
+                linuxEnvironment = LinuxEnvironment.UBUNTU_24_04,
+                dotnetRuntime = "8.0.34",
+            ),
+        )
+        val text = File(filesDir, "profiles/${created.id}/server.properties").readText()
+        assertTrue(text.contains("linuxEnvironment=ubuntu-24.04"))
+        assertTrue(text.contains("dotnetRuntime=8.0.34"))
+        val reloaded = ServerRepository(filesDir).loadServer(created.id)!!
+        assertEquals("2026.10.3.1", reloaded.version)
+        assertEquals(LinuxEnvironment.UBUNTU_24_04, reloaded.linuxEnvironment)
+        assertEquals("8.0.34", reloaded.dotnetRuntime)
+        assertEquals(created, reloaded)
+    }
+
+    @Test
+    fun profileWithoutNewKeysStillLoadsAndIsNotRewritten() {
+        val filesDir = tempFolder.newFolder("files")
+        val id = "11111111-2222-3333-4444-555555555555"
+        val profile = File(filesDir, "profiles/$id/server.properties")
+        profile.parentFile!!.mkdirs()
+        File(filesDir, "servers/$id").mkdirs()
+        // A profile written before the Linux environment and .NET runtime were saved.
+        val legacy = """
+            id=$id
+            name=Old Server
+            software=tmodloader
+            version=
+            createdAt=1700000000000
+            worldName=Old World
+            worldSize=MEDIUM
+            difficulty=EXPERT
+            seed=
+            maxPlayers=8
+            port=7777
+        """.trimIndent() + "\n"
+        profile.writeText(legacy)
+        val loaded = ServerRepository(filesDir).loadServers().single()
+        assertEquals("Old Server", loaded.name)
+        assertNull(loaded.version)
+        assertNull(loaded.linuxEnvironment)
+        assertNull(loaded.dotnetRuntime)
+        // Loading never rewrites an existing profile.
+        assertEquals(legacy, profile.readText())
+    }
+
+    @Test
+    fun unknownLinuxEnvironmentReadsAsUnsetInsteadOfHidingTheProfile() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val created = repository.createServer(draft().copy(linuxEnvironment = LinuxEnvironment.DEBIAN_13))
+        val profile = File(filesDir, "profiles/${created.id}/server.properties")
+        profile.writeText(profile.readText().replace("linuxEnvironment=debian-13", "linuxEnvironment=alpine-99"))
+        val loaded = ServerRepository(filesDir).loadServer(created.id)!!
+        assertNull(loaded.linuxEnvironment)
+    }
+
+    @Test
+    fun profileWithoutEnvironmentDoesNotWriteTheKeys() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(draft())
+        val text = File(filesDir, "profiles/${created.id}/server.properties").readText()
+        assertFalse(text.contains("linuxEnvironment"))
+        assertFalse(text.contains("dotnetRuntime"))
+    }
+
+    @Test
+    fun editingKeepsLinuxEnvironmentAndRuntime() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val created = repository.createServer(
+            draft().copy(linuxEnvironment = LinuxEnvironment.DEBIAN_13, dotnetRuntime = "8.0.34"),
+        )
+        val updated = repository.updateServer(created.id, draft(name = "Renamed"))
+        assertEquals(LinuxEnvironment.DEBIAN_13, updated.linuxEnvironment)
+        assertEquals("8.0.34", updated.dotnetRuntime)
+        assertEquals(updated, ServerRepository(filesDir).loadServer(created.id))
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -41,6 +42,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -64,6 +69,12 @@ import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.install.CreateServerGate
+import com.tml.pockethoster.install.CreateServerRequirements
+import com.tml.pockethoster.install.RequirementState
+import com.tml.pockethoster.install.RequirementStatus
+import com.tml.pockethoster.install.component
+import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
@@ -79,11 +90,20 @@ fun CreateServerScreen(
     repository: ServerRepository,
     onServerCreated: (ServerConfig) -> Unit,
     onDone: () -> Unit,
+    /** Opens Profile → Installations so a missing install can be added. */
+    onOpenInstallations: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var step by rememberSaveable { mutableStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var software by rememberSaveable { mutableStateOf(ServerSoftware.TERRARIA) }
+    var linux by rememberSaveable { mutableStateOf(LinuxEnvironment.DEFAULT) }
+    // A version picked on the Version step; null means the newest installed one.
+    var pickedVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    // Preselection from the install state happens once, and never overrides a user's pick.
+    var softwarePicked by rememberSaveable { mutableStateOf(false) }
+    var linuxPicked by rememberSaveable { mutableStateOf(false) }
+    var defaultsApplied by rememberSaveable { mutableStateOf(false) }
     var worldName by rememberSaveable { mutableStateOf("") }
     var worldSize by rememberSaveable { mutableStateOf(WorldSize.SMALL) }
     var difficulty by rememberSaveable { mutableStateOf(WorldDifficulty.NORMAL) }
@@ -97,6 +117,29 @@ fun CreateServerScreen(
     var createdServer by remember { mutableStateOf<ServerConfig?>(null) }
 
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
+    val installs by InstallationsController.state.collectAsState()
+
+    LaunchedEffect(Unit) {
+        // Reads install manifests and jobs from disk (off the main thread) and keeps them fresh.
+        withContext(Dispatchers.IO) { InstallationsController.manager(context) }
+        InstallationsController.refresh(context)
+    }
+    LaunchedEffect(installs.loaded) {
+        if (!installs.loaded || defaultsApplied) return@LaunchedEffect
+        if (!linuxPicked) linux = CreateServerRequirements.defaultLinux(installs.installed, installs.jobs)
+        if (!softwarePicked) software = CreateServerRequirements.defaultSoftware(software, installs.installed, installs.jobs)
+        defaultsApplied = true
+    }
+
+    val gate = remember(installs, software, linux) {
+        CreateServerRequirements.gate(software, linux, installs.installed, installs.jobs)
+    }
+    val installedVersions = gate.software.installedVersions
+    val version = pickedVersion?.takeIf { it in installedVersions } ?: installedVersions.firstOrNull()
+    val basicsReady = installs.loaded && gate.canContinue
+    // The newest installed .NET 8.0 runtime is saved with the profile.
+    val dotnetRuntime = gate.runtime.installedVersions.firstOrNull()
 
     val successServer = createdServer
     if (successServer != null) {
@@ -115,19 +158,22 @@ fun CreateServerScreen(
         return ServerDraft(
             name = name,
             software = software,
-            version = null,
+            version = version,
             worldName = worldName,
             worldSize = worldSize,
             difficulty = difficulty,
             seed = seed,
             maxPlayers = maxPlayers,
             port = port,
+            linuxEnvironment = linux,
+            dotnetRuntime = dotnetRuntime,
         )
     }
 
     fun stepIsValid(currentStep: Int): Boolean = when (currentStep) {
-        0 -> ServerConfigValidator.validateName(name) == null
-        1, 2 -> true
+        0 -> ServerConfigValidator.validateName(name) == null && basicsReady
+        1 -> version != null
+        2 -> true
         3 -> {
             val draft = draftOrNull()
             draft != null && ServerConfigValidator.validateWorldName(draft.worldName) == null &&
@@ -196,11 +242,26 @@ fun CreateServerScreen(
                         software = software,
                         onSoftwareChange = {
                             software = it
+                            softwarePicked = true
+                            pickedVersion = null
                             showErrors = false
                         },
+                        linux = linux,
+                        onLinuxChange = {
+                            linux = it
+                            linuxPicked = true
+                        },
+                        installsLoaded = installs.loaded,
+                        gate = gate,
+                        onOpenInstallations = onOpenInstallations,
                         showErrors = showErrors,
                     )
-                    1 -> VersionStep(software = software)
+                    1 -> VersionStep(
+                        software = software,
+                        versions = installedVersions,
+                        selected = version,
+                        onSelect = { pickedVersion = it },
+                    )
                     2 -> MemoryStep()
                     3 -> WorldStep(
                         worldName = worldName,
@@ -232,6 +293,9 @@ fun CreateServerScreen(
                     else -> ReviewStep(
                         name = name.trim(),
                         software = software,
+                        version = version,
+                        linux = linux,
+                        dotnetRuntime = dotnetRuntime,
                         worldName = worldName.trim(),
                         worldSize = worldSize,
                         difficulty = difficulty,
@@ -280,6 +344,20 @@ fun CreateServerScreen(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (step == 0 && !basicsReady) {
+                Text(
+                    text = if (installs.loaded) {
+                        gate.blockedReason.orEmpty()
+                    } else {
+                        stringResource(R.string.create_checking_installations)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 10.dp),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -299,6 +377,8 @@ fun CreateServerScreen(
                 if (step < STEP_COUNT - 1) {
                     Button(
                         onClick = { goNext() },
+                        // The first step needs the chosen software, Linux environment and .NET 8 installed.
+                        enabled = step != 0 || basicsReady,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(stringResource(R.string.continue_label))
@@ -307,6 +387,12 @@ fun CreateServerScreen(
                     Button(
                         onClick = {
                             val draft = draftOrNull()
+                            if (!basicsReady || version == null || dotnetRuntime == null) {
+                                // An installation was removed while the wizard was open.
+                                showErrors = true
+                                step = 0
+                                return@Button
+                            }
                             if (draft == null || ServerConfigValidator.validate(draft).isNotEmpty()) {
                                 showErrors = true
                                 step = if (ServerConfigValidator.validateName(name) != null) 0 else 3
@@ -470,9 +556,15 @@ private fun BasicInfoStep(
     onNameChange: (String) -> Unit,
     software: ServerSoftware,
     onSoftwareChange: (ServerSoftware) -> Unit,
+    linux: LinuxEnvironment,
+    onLinuxChange: (LinuxEnvironment) -> Unit,
+    installsLoaded: Boolean,
+    gate: CreateServerGate,
+    onOpenInstallations: () -> Unit,
     showErrors: Boolean,
 ) {
     val nameIssue = ServerConfigValidator.validateName(name)
+    val installs by InstallationsController.state.collectAsState()
     StepHeading(
         title = stringResource(R.string.step_basics_title),
         description = stringResource(R.string.step_basics_description),
@@ -490,38 +582,106 @@ private fun BasicInfoStep(
         },
         modifier = Modifier.fillMaxWidth(),
     )
+    SectionTitle(stringResource(R.string.software_section))
+    ServerSoftware.entries.forEach { option ->
+        val selected = option == software
+        // The selected option's state comes from the gate; the others are read the same way.
+        val state = if (selected) {
+            gate.software
+        } else {
+            CreateServerRequirements.state(option.component, installs.installed, installs.jobs)
+        }
+        RequirementOptionCard(
+            icon = option.icon(),
+            title = stringResource(option.labelRes()),
+            description = stringResource(option.descriptionRes()),
+            selected = selected,
+            state = state,
+            installsLoaded = installsLoaded,
+            onSelect = { onSoftwareChange(option) },
+            onOpenInstallations = onOpenInstallations,
+        )
+    }
+    SectionTitle(stringResource(R.string.linux_environment_section))
+    LinuxEnvironment.entries.forEach { option ->
+        val selected = option == linux
+        val state = if (selected) {
+            gate.linux
+        } else {
+            CreateServerRequirements.state(option.component, installs.installed, installs.jobs)
+        }
+        RequirementOptionCard(
+            icon = option.icon(),
+            title = stringResource(option.labelRes()),
+            description = stringResource(option.descriptionRes()),
+            selected = selected,
+            state = state,
+            installsLoaded = installsLoaded,
+            onSelect = { onLinuxChange(option) },
+            onOpenInstallations = onOpenInstallations,
+        )
+    }
+    SectionTitle(stringResource(R.string.dotnet_runtime_section))
+    RequirementOptionCard(
+        icon = Icons.Outlined.Memory,
+        title = stringResource(R.string.dotnet_runtime_8),
+        description = stringResource(R.string.dotnet_runtime_8_description),
+        // The only runtime offered, so it is always the chosen one.
+        selected = true,
+        state = gate.runtime,
+        installsLoaded = installsLoaded,
+        onSelect = {},
+        onOpenInstallations = onOpenInstallations,
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) {
     Text(
-        text = stringResource(R.string.software_section),
+        text = text,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    ServerSoftware.entries.forEach { option ->
-        val selected = option == software
-        Surface(
-            onClick = { onSoftwareChange(option) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+}
+
+/**
+ * A selectable option on the first step (server software or Linux environment) with its real
+ * install state and, when it is not installed, a way to Profile → Installations.
+ */
+@Composable
+private fun RequirementOptionCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    selected: Boolean,
+    state: RequirementState,
+    installsLoaded: Boolean,
+    onSelect: () -> Unit,
+    onOpenInstallations: () -> Unit,
+) {
+    Surface(
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
             color = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
+                MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+                MaterialTheme.colorScheme.outlineVariant
             },
-            border = BorderStroke(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-            ),
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        ),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = option.icon(),
+                    imageVector = icon,
                     contentDescription = null,
                     tint = if (selected) {
                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -532,7 +692,7 @@ private fun BasicInfoStep(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(option.labelRes()),
+                        text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (selected) {
@@ -542,7 +702,7 @@ private fun BasicInfoStep(
                         },
                     )
                     Text(
-                        text = stringResource(option.descriptionRes()),
+                        text = description,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (selected) {
                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -559,70 +719,103 @@ private fun BasicInfoStep(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (installsLoaded) state.statusText else stringResource(R.string.create_checking_installations),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        !installsLoaded -> MaterialTheme.colorScheme.onSurfaceVariant
+                        state.ready -> MaterialTheme.colorScheme.primary
+                        state.status == RequirementStatus.FAILED ||
+                            state.status == RequirementStatus.NOT_AVAILABLE_ARM64 -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (installsLoaded && state.installable) {
+                    TextButton(onClick = onOpenInstallations) {
+                        Text(stringResource(R.string.create_open_installations))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun VersionStep(software: ServerSoftware) {
+private fun VersionStep(
+    software: ServerSoftware,
+    versions: List<String>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+) {
+    val softwareName = stringResource(software.labelRes())
     StepHeading(
         title = stringResource(R.string.step_version_title),
-        description = stringResource(R.string.step_version_description),
+        description = stringResource(R.string.step_version_description, softwareName),
     )
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.version_unavailable_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(
-                    R.string.version_unavailable_description,
-                    stringResource(software.labelRes()),
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            VersionRow(
-                label = stringResource(R.string.version_installed),
-                value = stringResource(R.string.version_none_verified),
-            )
-            VersionRow(
-                label = stringResource(R.string.version_downloadable),
-                value = stringResource(R.string.version_none_verified),
-            )
-        }
-    }
-}
-
-@Composable
-private fun VersionRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    if (versions.isEmpty()) {
         Text(
-            text = label,
+            text = stringResource(R.string.version_none_installed, softwareName),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.error,
         )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        return
+    }
+    versions.forEachIndexed { index, option ->
+        val isSelected = option == selected
+        Surface(
+            onClick = { onSelect(option) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            border = BorderStroke(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = option,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    if (index == 0) {
+                        Text(
+                            text = stringResource(R.string.version_latest_installed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -798,6 +991,9 @@ private fun WorldStep(
 private fun ReviewStep(
     name: String,
     software: ServerSoftware,
+    version: String?,
+    linux: LinuxEnvironment,
+    dotnetRuntime: String?,
     worldName: String,
     worldSize: WorldSize,
     difficulty: WorldDifficulty,
@@ -816,6 +1012,11 @@ private fun ReviewStep(
     ) {
         ReviewRow(stringResource(R.string.field_server_name), name)
         ReviewRow(stringResource(R.string.review_software), stringResource(software.labelRes()))
+        ReviewRow(stringResource(R.string.review_linux_environment), stringResource(linux.labelRes()))
+        ReviewRow(
+            stringResource(R.string.review_dotnet_runtime),
+            dotnetRuntime ?: stringResource(R.string.version_not_selected),
+        )
     }
     ReviewSection(
         title = stringResource(R.string.step_version_title),
@@ -823,7 +1024,7 @@ private fun ReviewStep(
     ) {
         ReviewRow(
             stringResource(R.string.review_version),
-            stringResource(R.string.version_not_selected),
+            version ?: stringResource(R.string.version_not_selected),
         )
     }
     ReviewSection(
@@ -985,6 +1186,11 @@ private fun CreationSuccessScreen(
                         stringResource(R.string.review_software),
                         stringResource(server.software.labelRes()),
                     )
+                    server.version?.let { ReviewRow(stringResource(R.string.review_version), it) }
+                    server.linuxEnvironment?.let {
+                        ReviewRow(stringResource(R.string.review_linux_environment), stringResource(it.labelRes()))
+                    }
+                    server.dotnetRuntime?.let { ReviewRow(stringResource(R.string.review_dotnet_runtime), it) }
                     ReviewRow(stringResource(R.string.field_world_name), server.world.worldName)
                     ReviewRow(
                         stringResource(R.string.world_size_label),

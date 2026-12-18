@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Installations download Linux distributions, runtimes and server software over HTTPS.
+         Without INTERNET every socket and DNS lookup fails with "Permission denied (missing
+         INTERNET permission?)". ManifestPermissionsTest and the instrumented
+         RequestedPermissionsTest keep these from being dropped again. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- InstallService runs downloads as a foreground service of type dataSync (Android 9+
+         needs FOREGROUND_SERVICE, Android 14+ also the type-specific permission) and posts
+         progress notifications (runtime permission on Android 13+). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- No storage permissions. Server files live in private app storage and are shared with
          the system file picker through the document provider below, which exposes only the
          private "servers" folder. The Storage Access Framework pickers used for import, export

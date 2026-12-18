@@ -100,6 +100,9 @@ object InstallationsOverview {
 
         val dotnetEntry = entry(ComponentId.DOTNET_RUNTIME)
         val dotnetInstalled = installed.filter { it.component == ComponentId.DOTNET_RUNTIME }
+        // Only the offered channel (8.0) gets a line by default. A runtime of another channel
+        // installed by an earlier version (e.g. 10.0) still gets its own line, so it stays
+        // visible and can be removed by the user; it is never deleted automatically.
         val channels = (DotnetSource.CHANNELS + dotnetInstalled.map { channelOf(it) }).distinct().sortedWith(VersionOrder)
         for (ch in channels) {
             val artifacts = dotnetEntry?.artifacts.orEmpty().filter { it.channel == ch }

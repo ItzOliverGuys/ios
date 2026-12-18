@@ -107,7 +107,9 @@ object UbuntuSource : CatalogSource {
 object DotnetSource : CatalogSource {
     override val component = ComponentId.DOTNET_RUNTIME
     const val INDEX = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
-    val CHANNELS = listOf("8.0", "10.0")
+    /** tModLoader targets .NET 8, so only the 8.0 channel is offered. */
+    const val CHANNEL = "8.0"
+    val CHANNELS = listOf(CHANNEL)
     const val RUNTIME_FILE = "dotnet-runtime-linux-arm64.tar.gz"
 
     override fun fetch(http: HttpClient): List<RemoteArtifact> {
