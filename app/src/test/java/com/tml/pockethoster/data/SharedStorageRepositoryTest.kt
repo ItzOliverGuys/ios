@@ -34,7 +34,7 @@ class SharedStorageRepositoryTest {
     )
 
     @Test
-    fun createsRecommendedDirectoriesAndListsThem() {
+    fun createsAnEmptyServerDirectoryAndListsIt() {
         val root = tempFolder.newFolder("shared")
         val repository = newSharedRepo(root)
         val serverId = UUID.randomUUID().toString()
@@ -43,18 +43,21 @@ class SharedStorageRepositoryTest {
         repository.ensureServerDirectory(serverId)
 
         assertTrue(File(root, "servers").isDirectory)
-        SharedStorageRepository.SERVER_SUBDIRECTORIES.forEach { subdirectory ->
-            assertTrue(File(root, "servers/$serverId/$subdirectory").isDirectory)
-        }
+        assertTrue(File(root, "servers/$serverId").isDirectory)
+        assertEquals(0, File(root, "servers/$serverId").list()!!.size)
 
         assertEquals(listOf("servers"), repository.listDirectory(emptyList()).map { it.name })
         assertEquals(
             listOf(serverId),
             repository.listDirectory(listOf("servers")).map { it.name },
         )
+        assertEquals(emptyList<SharedDocument>(), repository.listDirectory(listOf("servers", serverId)))
+
+        // Calling it again for an existing folder keeps whatever the user put there.
+        File(root, "servers/$serverId/world").mkdirs()
+        repository.ensureServerDirectory(serverId)
         val serverChildren = repository.listDirectory(listOf("servers", serverId))
-        assertEquals(listOf("config", "logs", "mods", "world"), serverChildren.map { it.name })
-        assertTrue(serverChildren.all { it.isDirectory })
+        assertEquals(listOf("world"), serverChildren.map { it.name })
 
         val worldFile = File(root, "servers/$serverId/world/Example.wld")
         worldFile.writeText("world-data")
@@ -72,6 +75,8 @@ class SharedStorageRepositoryTest {
 
         repository.ensureServerDirectory(firstId)
         repository.ensureServerDirectory(secondId)
+        File(root, "servers/$firstId/world").mkdirs()
+        File(root, "servers/$secondId/world").mkdirs()
         File(root, "servers/$firstId/world/First.wld").writeText("first")
         File(root, "servers/$secondId/world/Second.wld").writeText("second")
 
@@ -168,6 +173,7 @@ class SharedStorageRepositoryTest {
         val repository = newSharedRepo(root)
         repository.ensureServerDirectory(serverId)
         File(root, "servers/$serverId/world.wld").writeText("existing shared world")
+        File(root, "servers/$serverId/config").mkdirs()
         File(root, "servers/$serverId/config/server.cfg").writeText("existing shared config")
 
         repository.migrateLegacyFiles(serverId, legacyDir)
@@ -190,6 +196,11 @@ class SharedStorageRepositoryTest {
         )
         assertFalse(File(root, "servers/$serverId/server.properties").exists())
         assertFalse(File(root, "servers/$serverId/server.properties.tmp").exists())
+        // Migration copies only what the legacy folder holds; it adds no folders of its own.
+        assertEquals(
+            setOf("world.wld", "config", "mods"),
+            File(root, "servers/$serverId").list()!!.toSet(),
+        )
 
         assertEquals("metadata", File(legacyDir, "server.properties").readText())
         assertEquals("legacy world", File(legacyDir, "world.wld").readText())
@@ -212,7 +223,7 @@ class SharedStorageRepositoryTest {
 
         assertEquals(listOf(existing), repository.loadServers())
         assertEquals(existing, repository.loadServer(existing.id))
-        assertTrue(File(root, "servers/${existing.id}/world").isDirectory)
+        assertEquals(setOf("world.wld"), File(root, "servers/${existing.id}").list()!!.toSet())
         assertEquals(
             "old world",
             File(root, "servers/${existing.id}/world.wld").readText(),
@@ -223,7 +234,8 @@ class SharedStorageRepositoryTest {
         val created = repository.createServer(draft(name = "Created"))
         assertTrue(File(filesDir, "servers/${created.id}/server.properties").isFile)
         assertFalse(File(root, "servers/${created.id}/server.properties").exists())
-        assertTrue(File(root, "servers/${created.id}/world").isDirectory)
+        assertTrue(File(root, "servers/${created.id}").isDirectory)
+        assertEquals(0, File(root, "servers/${created.id}").list()!!.size)
 
         repository.deleteServer(created.id)
         assertFalse(File(filesDir, "servers/${created.id}").exists())

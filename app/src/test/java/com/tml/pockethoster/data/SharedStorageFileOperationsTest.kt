@@ -48,6 +48,8 @@ class SharedStorageFileOperationsTest {
             ensureBaseDirectories()
             ensureServerDirectory(serverId)
         }
+        // Ordinary folders, as an older version of the app created them for existing servers.
+        listOf("world", "config", "mods", "logs").forEach { File(root, "servers/$serverId/$it").mkdirs() }
         val repository = SharedStorageRepository(wrap(DirectFileDocumentStore(root)), root.absolutePath)
         return Fixture(repository, root, serverId)
     }
@@ -154,12 +156,26 @@ class SharedStorageFileOperationsTest {
             f.repository.renameItem(f.path("a.txt"), "../evil.txt")
         }
         assertThrows(ProtectedItemException::class.java) {
-            f.repository.renameItem(f.path("world"), "worlds")
-        }
-        assertThrows(ProtectedItemException::class.java) {
             f.repository.renameItem(f.server, "renamed")
         }
-        assertTrue(f.file("world").isDirectory)
+        assertThrows(ProtectedItemException::class.java) {
+            f.repository.renameItem(listOf("servers"), "renamed")
+        }
+        assertTrue(f.file("").isDirectory)
+    }
+
+    @Test
+    fun formerLayoutFoldersCanBeRenamedMovedAndDeleted() {
+        val f = prepare()
+        f.write("world/Main.wld", "w")
+        val renamed = f.repository.renameItem(f.path("world"), "worlds")
+        assertEquals("worlds", renamed.name)
+        assertFalse(f.file("world").exists())
+        assertEquals("w", f.file("worlds/Main.wld").readText())
+        f.repository.moveItem(f.path("mods"), f.path("config"))
+        assertTrue(f.file("config/mods").isDirectory)
+        f.repository.deleteItems(listOf(f.path("logs")))
+        assertFalse(f.file("logs").exists())
     }
 
     @Test
@@ -171,12 +187,12 @@ class SharedStorageFileOperationsTest {
         assertFalse(f.file("one.txt").exists())
         assertFalse(f.file("dir").exists())
 
-        listOf(listOf("servers"), f.server, f.path("mods")).forEach { protected ->
+        listOf(emptyList(), listOf("servers"), f.server).forEach { protected ->
             assertThrows(ProtectedItemException::class.java) {
                 f.repository.deleteItems(listOf(protected))
             }
         }
-        assertTrue(f.file("mods").isDirectory)
+        assertTrue(f.file("").isDirectory)
     }
 
     @Test
@@ -188,7 +204,7 @@ class SharedStorageFileOperationsTest {
         }
         // A batch containing a protected item is rejected before anything is deleted.
         assertThrows(ProtectedItemException::class.java) {
-            f.repository.deleteItems(listOf(f.path("keep.txt"), f.path("logs")))
+            f.repository.deleteItems(listOf(f.path("keep.txt"), f.server))
         }
         assertEquals("keep", f.file("keep.txt").readText())
     }
@@ -325,7 +341,7 @@ class SharedStorageFileOperationsTest {
             f.repository.moveItem(f.path("file.txt"), listOf("servers", "not-a-uuid"))
         }
         assertThrows(ProtectedItemException::class.java) {
-            f.repository.moveItem(f.path("mods"), f.path("world"))
+            f.repository.moveItem(f.server, f.path("world"))
         }
         assertEquals("B", f.file("dir/deep/b.txt").readText())
         assertEquals("x", f.file("file.txt").readText())
@@ -625,7 +641,7 @@ class SharedStorageFileOperationsTest {
         assertTrue(SharedStorageRepository.isProtectedPath(emptyList()))
         assertTrue(SharedStorageRepository.isProtectedPath(listOf("servers")))
         assertTrue(SharedStorageRepository.isProtectedPath(listOf("servers", id)))
-        assertTrue(SharedStorageRepository.isProtectedPath(listOf("servers", id, "world")))
+        assertFalse(SharedStorageRepository.isProtectedPath(listOf("servers", id, "world")))
         assertFalse(SharedStorageRepository.isProtectedPath(listOf("servers", id, "world", "Main.wld")))
         assertFalse(SharedStorageRepository.isProtectedPath(listOf("servers", id, "notes.txt")))
         assertFalse(SharedStorageRepository.canCreateIn(listOf("servers")))

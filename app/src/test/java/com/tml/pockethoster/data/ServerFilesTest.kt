@@ -42,7 +42,23 @@ class ServerFilesTest {
         repository.ensureBaseDirectories()
         repository.ensureServerDirectory(serverA)
         repository.ensureServerDirectory(serverB)
+        // Ordinary folders, as an older version of the app created them for existing servers.
+        listOf(serverA, serverB).forEach { id ->
+            OLD_LAYOUT_FOLDERS.forEach { File(root, "servers/$id/$it").mkdirs() }
+        }
         return Fixture(root, repository, serverA, serverB)
+    }
+
+    @Test
+    fun newServerFolderIsCreatedEmpty() {
+        val root = tempFolder.newFolder("fresh")
+        val repository = SharedStorageRepository(DirectFileDocumentStore(root), root.absolutePath)
+        val id = UUID.randomUUID().toString()
+        repository.ensureServerDirectory(id)
+        assertTrue(File(root, "servers/$id").isDirectory)
+        assertEquals(0, File(root, "servers/$id").list()!!.size)
+        assertEquals(emptyList<DirectoryEntry>(), ServerFiles(repository, id).listEntries(emptyList()))
+        assertEquals(0, repository.serverDirectorySummary(id)?.childCount)
     }
 
     @Test
@@ -195,18 +211,25 @@ class ServerFilesTest {
     }
 
     @Test
-    fun serverStructureIsProtected() {
+    fun onlyTheServerRootIsProtected() {
         val f = prepare()
         assertTrue(ServerFiles.isProtected(emptyList()))
-        listOf("world", "config", "mods", "logs").forEach { name ->
-            assertTrue(ServerFiles.isProtected(listOf(name)))
-            assertThrows(ProtectedItemException::class.java) { f.filesA.rename(listOf(name), "x") }
-            assertThrows(ProtectedItemException::class.java) { f.filesA.move(listOf(listOf(name)), listOf("config")) }
-            assertThrows(ProtectedItemException::class.java) { f.filesA.delete(listOf(listOf(name))) }
-            assertTrue(f.a(name).isDirectory)
-        }
+        OLD_LAYOUT_FOLDERS.forEach { name -> assertFalse(ServerFiles.isProtected(listOf(name))) }
         assertFalse(ServerFiles.isProtected(listOf("world", "Main.wld")))
         assertFalse(ServerFiles.isProtected(listOf("notes.txt")))
+        // Folders named like the old layout are ordinary folders now.
+        f.write(f.a("world/Main.wld"), "w")
+        f.filesA.rename(listOf("world"), "worlds")
+        assertFalse(f.a("world").exists())
+        assertEquals("w", f.a("worlds/Main.wld").readText())
+        f.filesA.move(listOf(listOf("mods")), listOf("config"))
+        assertTrue(f.a("config/mods").isDirectory)
+        f.filesA.delete(listOf(listOf("logs")))
+        assertFalse(f.a("logs").exists())
+        // A user can create a folder called "world" again and remove it.
+        f.filesA.createDirectory(emptyList(), "world")
+        f.filesA.delete(listOf(listOf("world")))
+        assertFalse(f.a("world").exists())
         // The server root itself cannot be removed or treated as an item.
         assertThrows(IllegalArgumentException::class.java) { f.filesA.delete(listOf(emptyList())) }
         assertTrue(f.a("").isDirectory)
@@ -253,5 +276,9 @@ class ServerFilesTest {
             listOf("config", "world", "a.txt", "c.txt", "b.txt"),
             ServerFiles.sort(entries, FileSortMode.Largest).map { it.document.name },
         )
+    }
+
+    private companion object {
+        val OLD_LAYOUT_FOLDERS = listOf("world", "config", "mods", "logs")
     }
 }

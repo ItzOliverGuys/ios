@@ -1617,9 +1617,6 @@ private fun detailRows(
             context.getString(R.string.files_details_location) to
                 (listOf(context.getString(R.string.files_home), serverName) + path.dropLast(1)).joinToString(" › "),
         )
-        if (ServerFiles.isProtected(path)) {
-            add(context.getString(R.string.files_details_protected) to context.getString(R.string.files_details_protected_value))
-        }
     }
 }
 

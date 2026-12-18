@@ -9,7 +9,7 @@ enum class FileSortMode { Name, Newest, Largest }
  * The files of one server, confined to that server's own folder.
  *
  * Every path taken or returned here is relative to the server's folder: an empty list is the
- * server's root (where world, config, mods and logs live). Paths are joined onto
+ * server's own folder. Paths are joined onto
  * `servers/<serverId>` only after each segment is validated, so nothing reached through this
  * class can leave the server: not the shared `servers` folder, not another server's folder and
  * not the managed root. The repository additionally refuses copies and moves between servers.
@@ -105,12 +105,10 @@ class ServerFiles(
 
     companion object {
         /**
-         * True for the server root itself and its standard world, config, mods and logs folders,
-         * which can be opened, copied, zipped and exported but never renamed, moved or deleted.
+         * True only for the server's own folder (the empty path), which can be opened but never
+         * renamed, moved or deleted. Every item inside it can be changed freely.
          */
-        fun isProtected(path: List<String>): Boolean =
-            path.isEmpty() ||
-                (path.size == 1 && path[0] in SharedStorageRepository.SERVER_SUBDIRECTORIES)
+        fun isProtected(path: List<String>): Boolean = path.isEmpty()
 
         /** The folder above [path], or null at the server root: navigation never leaves the server. */
         fun parentOf(path: List<String>): List<String>? =

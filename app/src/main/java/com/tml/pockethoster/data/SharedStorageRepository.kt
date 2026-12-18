@@ -94,14 +94,15 @@ class SharedStorageRepository(
         findOrCreateDirectory(rootDocumentId, SERVERS_DIR_NAME)
     }
 
+    /**
+     * Creates `servers/<serverId>/` when missing and returns it. A new server folder is left
+     * empty: its contents come from the server files themselves, not from the app. Anything
+     * already inside an existing folder is left untouched.
+     */
     fun ensureServerDirectory(serverId: String): SharedDocument {
         val id = requireValidServerId(serverId)
         val serversDir = findOrCreateDirectory(rootDocumentId, SERVERS_DIR_NAME)
-        val serverDir = findOrCreateDirectory(serversDir.id, id)
-        SERVER_SUBDIRECTORIES.forEach { name ->
-            findOrCreateDirectory(serverDir.id, name)
-        }
-        return serverDir
+        return findOrCreateDirectory(serversDir.id, id)
     }
 
     fun listDirectory(path: List<String>): List<SharedDocument> {
@@ -662,7 +663,6 @@ class SharedStorageRepository(
         const val APP_DIR_NAME = "tML Pocket Hoster"
         const val SERVERS_DIR_NAME = "servers"
         const val DEFAULT_ARCHIVE_NAME = "Archive"
-        val SERVER_SUBDIRECTORIES = listOf("world", "config", "mods", "logs")
         private const val MAX_IMPORT_DEPTH = 64
 
         fun isValidServerId(serverId: String): Boolean {
@@ -690,18 +690,15 @@ class SharedStorageRepository(
         fun canCreateIn(path: List<String>): Boolean = serverIdOf(path) != null
 
         /**
-         * True for items that make up the managed layout: `servers/`, each `servers/<uuid>/`
-         * and its standard subfolders. They may be browsed, copied, zipped and exported but
-         * never renamed, moved or deleted from the Files screen.
+         * True for items that make up the managed layout: the managed root, `servers/` and each
+         * `servers/<uuid>/` folder. They may be browsed, copied, zipped and exported but never
+         * renamed, moved or deleted from the Files screen. Everything inside a server's folder
+         * belongs to the user and can be changed freely.
          */
         fun isProtectedPath(path: List<String>): Boolean {
             if (path.isEmpty()) return true
             if (path.first() != SERVERS_DIR_NAME) return false
-            return when (path.size) {
-                1, 2 -> true
-                3 -> path[2] in SERVER_SUBDIRECTORIES
-                else -> false
-            }
+            return path.size <= 2
         }
 
         internal fun isSafeSegment(segment: String): Boolean {

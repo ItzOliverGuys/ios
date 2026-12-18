@@ -210,8 +210,8 @@
     <string name="files_copied">Copied</string>
     <string name="files_deleted">Deleted</string>
     <string name="files_renamed">Renamed</string>
-    <string name="files_new_folder_title">Add new folder</string>
-    <string name="files_new_text_file_title">Add new text file</string>
+    <string name="files_name_sheet_folder_title">Add new folder</string>
+    <string name="files_name_sheet_text_file_title">Add new text file</string>
     <string name="files_rename_hint">Enter a new name for this item.</string>
     <string name="files_move_no_subfolders">No folders here. You can move items into this folder.</string>
     <string name="files_move_here">Move here</string>
@@ -263,8 +263,6 @@
     <string name="files_details_modified">Modified</string>
     <string name="files_details_location">Location</string>
     <string name="files_details_unknown">Unknown</string>
-    <string name="files_details_protected">Server folder</string>
-    <string name="files_details_protected_value">Part of the server layout. It cannot be renamed, moved or deleted.</string>
     <plurals name="files_item_count">
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>

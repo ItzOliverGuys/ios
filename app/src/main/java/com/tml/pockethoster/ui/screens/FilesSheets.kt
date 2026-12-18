@@ -268,8 +268,8 @@ fun NameInputSheet(
     }
 
     val title = when (mode) {
-        NameSheetMode.NewFolder -> stringResource(R.string.files_new_folder_title)
-        NameSheetMode.NewTextFile -> stringResource(R.string.files_new_text_file_title)
+        NameSheetMode.NewFolder -> stringResource(R.string.files_name_sheet_folder_title)
+        NameSheetMode.NewTextFile -> stringResource(R.string.files_name_sheet_text_file_title)
         NameSheetMode.Rename -> stringResource(R.string.files_rename_title)
     }
     val icon = when (mode) {
@@ -365,7 +365,7 @@ fun NameInputSheet(
 /**
  * Per-item sheet opened from a row's ⋮ button (or by tapping a file): the item's header, quick
  * actions (Copy, Cut, Move, ZIP), then Rename, Export, Select, Details and Delete. Actions that
- * do not apply to the item (protected server folders, provider limits) are not shown.
+ * do not apply to the item (provider limits) are not shown.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
