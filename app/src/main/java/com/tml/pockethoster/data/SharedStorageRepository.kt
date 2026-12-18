@@ -251,8 +251,23 @@ class SharedStorageRepository(
         return copyInto(source, target.id, name)
     }
 
-    fun copyItems(sourcePaths: List<List<String>>, targetPath: List<String>): List<SharedDocument> =
-        sourcePaths.map { copyItem(it, targetPath) }
+    /**
+     * Copies several items into [targetPath], one at a time. The request is validated as a whole
+     * first (paths, same server, destination), so an invalid request writes nothing. After that
+     * each item succeeds or fails on its own: a failed item's partial copy is removed and the
+     * other items still complete. Nothing is ever overwritten.
+     */
+    fun copyItems(sourcePaths: List<List<String>>, targetPath: List<String>): BatchResult<SharedDocument> {
+        sourcePaths.forEach { path ->
+            splitParent(path)
+            requireSameServer(path, targetPath)
+            if (isPathInside(targetPath, path)) {
+                throw InvalidDestinationException("Cannot copy a folder into itself or one of its subfolders")
+            }
+        }
+        resolveWritableDirectory(targetPath)
+        return runBatch(sourcePaths) { copyItem(it, targetPath) }
+    }
 
     /**
      * Moves the item at [sourcePath] into the directory [targetPath]. Moving a folder into
@@ -279,56 +294,130 @@ class SharedStorageRepository(
         if (name == source.name) {
             store.moveDocument(source.id, sourceParent.id, target.id)?.let { return it }
         }
+        // Copy, verify the copy against the original, and only then remove the original.
         val copy = copyInto(source, target.id, name)
-        if (!store.deleteDocument(source.id)) {
-            // Keep the original: remove the copy so the move is not half applied.
+        val problem = try {
+            val freshSource = store.findChild(sourceParent.id, source.name)
+                ?: throw IOException("the original disappeared while copying")
+            val freshCopy = store.findChild(target.id, name)
+                ?: throw IOException("the copy could not be found")
+            copyMismatch(freshSource, freshCopy, source.name)
+        } catch (error: Exception) {
+            "the copy could not be verified (${failureMessage(error)})"
+        }
+        if (problem != null) {
             runCatching { store.deleteDocument(copy.id) }
-            throw IOException("Unable to remove the original after copying: ${source.name}")
+            throw IOException("Could not move ${source.name}: $problem. The original was kept.")
+        }
+        val originalRemoved = runCatching { store.deleteDocument(source.id) }.getOrDefault(false)
+        if (!originalRemoved) {
+            // Remove the copy only when the original is still complete, so no data is lost
+            // when a folder was partly deleted before the provider gave up.
+            val originalIntact = runCatching {
+                val remaining = store.findChild(sourceParent.id, source.name)
+                val freshCopy = store.findChild(target.id, name)
+                remaining != null && freshCopy != null && copyMismatch(remaining, freshCopy, source.name) == null
+            }.getOrDefault(false)
+            if (originalIntact) {
+                runCatching { store.deleteDocument(copy.id) }
+                throw IOException("Unable to remove the original after copying: ${source.name}. Nothing was moved.")
+            }
+            throw IOException(
+                "Copied ${source.name} to its new folder as $name, but the original could only be " +
+                    "partly removed. Both are kept.",
+            )
         }
         return copy
     }
 
-    fun moveItems(sourcePaths: List<List<String>>, targetPath: List<String>): List<SharedDocument> =
-        sourcePaths.map { moveItem(it, targetPath) }
+    /**
+     * Moves several items into [targetPath], one at a time. The request is validated as a whole
+     * first, so an invalid request (protected item, other server, bad destination) changes
+     * nothing. Each item is then moved on its own; an original is removed only after its copy
+     * was fully written and verified, and items that fail stay where they were.
+     */
+    fun moveItems(sourcePaths: List<List<String>>, targetPath: List<String>): BatchResult<SharedDocument> {
+        sourcePaths.forEach { path ->
+            requireModifiable(path)
+            requireSameServer(path, targetPath)
+            if (isPathInside(targetPath, path)) {
+                throw InvalidDestinationException("Cannot move a folder into itself or one of its subfolders")
+            }
+        }
+        resolveWritableDirectory(targetPath)
+        return runBatch(sourcePaths) { moveItem(it, targetPath) }
+    }
 
     /**
      * Deletes the items at the given paths. The managed root and the managed server structure
-     * are never deleted. Missing items raise an error.
+     * are never deleted: a request that includes one is rejected before anything is deleted.
+     * Each other item is deleted on its own; missing or undeletable items are reported as
+     * failed while the rest are still deleted. Returns the names of the deleted items.
      */
-    fun deleteItems(paths: List<List<String>>) {
+    fun deleteItems(paths: List<List<String>>): BatchResult<String> {
         paths.forEach { requireModifiable(it) }
-        paths.forEach { path ->
+        return runBatch(paths) { path ->
             val (parentPath, name) = splitParent(path)
             val parent = resolveDirectory(parentPath)
             val entry = findChildOrThrow(parent, name)
             if (entry.id == rootDocumentId) throw ProtectedItemException(name)
             if (!store.deleteDocument(entry.id)) throw IOException("Unable to delete item: $name")
+            name
         }
     }
 
-    /** Creates a real ZIP archive of a single item. See [zipItems]. */
-    fun zipItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument =
-        zipItems(listOf(sourcePath), targetPath)
+    /** Creates a real ZIP archive of a single item, or throws why it could not. See [zipItems]. */
+    fun zipItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
+        val result = zipItems(listOf(sourcePath), targetPath)
+        result.archive?.let { return it }
+        val failure = result.items.failed.firstOrNull()
+        throw failure?.error ?: IOException(failure?.message ?: "Unable to create archive")
+    }
 
     /**
      * Creates a real ZIP archive containing [sourcePaths] inside [targetPath], preserving
      * directory structure. A single item is named after itself; several items produce
-     * "Archive.zip". Duplicate archive names get a unique suffix. A failed archive is removed.
+     * "Archive.zip". Duplicate archive names get a unique suffix.
+     *
+     * Every item is read through before the archive is created: an item that cannot be listed
+     * or read is left out and reported in [ZipResult.items], and the others are archived. When
+     * no item can be read nothing is created. A failure while writing the archive itself
+     * removes the incomplete archive and is thrown.
      */
-    fun zipItems(sourcePaths: List<List<String>>, targetPath: List<String>): SharedDocument {
+    fun zipItems(sourcePaths: List<List<String>>, targetPath: List<String>): ZipResult {
         require(sourcePaths.isNotEmpty()) { "Nothing to archive" }
-        val target = resolveWritableDirectory(targetPath)
-        val sources = sourcePaths.map { path ->
+        sourcePaths.forEach { path ->
+            splitParent(path)
             requireSameServer(path, targetPath)
-            val (parentPath, name) = splitParent(path)
-            val document = resolveDocument(parentPath, name)
-            if (document.isDirectory && isPathInside(targetPath, path)) {
+            if (isPathInside(targetPath, path)) {
                 throw InvalidDestinationException("Cannot archive a folder into itself")
             }
-            document
         }
-        val baseName = if (sources.size == 1) {
-            val single = sources.single()
+        val target = resolveWritableDirectory(targetPath)
+
+        val plans = ArrayList<Pair<SharedDocument, List<ZipPlanEntry>>>()
+        val failed = ArrayList<BatchFailure>()
+        val usedNames = HashSet<String>()
+        for (path in sourcePaths) {
+            val name = path.last()
+            try {
+                if (name in usedNames) {
+                    throw NameConflictException("$name (another selected item has the same name)")
+                }
+                val (parentPath, _) = splitParent(path)
+                val document = resolveDocument(parentPath, name)
+                val entries = ArrayList<ZipPlanEntry>()
+                planZip(document, document.name, entries)
+                usedNames += name
+                plans += document to entries
+            } catch (error: Exception) {
+                failed += BatchFailure(name, failureMessage(error), error)
+            }
+        }
+        if (plans.isEmpty()) return ZipResult(null, BatchResult(emptyList(), failed))
+
+        val baseName = if (sourcePaths.size == 1) {
+            val single = plans.single().first
             if (single.isDirectory) single.name else single.name.substringBeforeLast('.', single.name)
         } else {
             DEFAULT_ARCHIVE_NAME
@@ -338,18 +427,14 @@ class SharedStorageRepository(
         try {
             store.openOutputStream(archive.id).use { output ->
                 ZipOutputStream(output).use { zip ->
-                    val used = HashSet<String>()
-                    sources.forEach { source ->
-                        if (!used.add(source.name)) return@forEach
-                        addZipEntry(zip, source, source.name, archive.id)
-                    }
+                    plans.forEach { (_, entries) -> entries.forEach { writeZipEntry(zip, it, archive.id) } }
                 }
             }
         } catch (error: Exception) {
             runCatching { store.deleteDocument(archive.id) }
             throw error
         }
-        return archive
+        return ZipResult(archive, BatchResult(plans.map { it.first.name }, failed))
     }
 
     /**
@@ -472,26 +557,78 @@ class SharedStorageRepository(
         }
     }
 
-    private fun addZipEntry(
-        zip: ZipOutputStream,
-        source: SharedDocument,
-        entryName: String,
-        archiveId: String,
-    ) {
-        if (source.id == archiveId) return
+    private class ZipPlanEntry(val entryName: String, val document: SharedDocument)
+
+    /** Lists everything [source] would add to an archive and checks each file can be opened. */
+    private fun planZip(source: SharedDocument, entryName: String, out: MutableList<ZipPlanEntry>) {
         val normalized = entryName.trim('/')
         if (source.isDirectory) {
-            zip.putNextEntry(ZipEntry("$normalized/"))
-            zip.closeEntry()
+            out += ZipPlanEntry("$normalized/", source)
             sorted(store.listChildren(source.id)).forEach { child ->
                 if (!isSafeSegment(child.name)) return@forEach
-                addZipEntry(zip, child, "$normalized/${child.name}", archiveId)
+                planZip(child, "$normalized/${child.name}", out)
             }
         } else {
-            zip.putNextEntry(ZipEntry(normalized))
-            store.openInputStream(source.id).use { input -> input.copyTo(zip) }
-            zip.closeEntry()
+            store.openInputStream(source.id).close()
+            out += ZipPlanEntry(normalized, source)
         }
+    }
+
+    private fun writeZipEntry(zip: ZipOutputStream, entry: ZipPlanEntry, archiveId: String) {
+        if (entry.document.id == archiveId) return
+        if (entry.document.isDirectory) {
+            zip.putNextEntry(ZipEntry(entry.entryName))
+            zip.closeEntry()
+        } else {
+            store.openInputStream(entry.document.id).use { input ->
+                zip.putNextEntry(ZipEntry(entry.entryName))
+                input.copyTo(zip)
+                zip.closeEntry()
+            }
+        }
+    }
+
+    /**
+     * Compares a finished copy with its original: same type, same file sizes where the provider
+     * reports them, and the same items in every folder. Returns what differs, or null.
+     */
+    private fun copyMismatch(source: SharedDocument, copy: SharedDocument, label: String): String? {
+        if (source.isDirectory != copy.isDirectory) return "$label was copied as the wrong type"
+        if (!source.isDirectory) {
+            val expected = source.sizeBytes
+            val actual = copy.sizeBytes
+            return if (expected != null && actual != null && expected != actual) {
+                "$label is incomplete ($actual of $expected bytes)"
+            } else {
+                null
+            }
+        }
+        val sourceChildren = store.listChildren(source.id).filter { isSafeSegment(it.name) }.associateBy { it.name }
+        val copyChildren = store.listChildren(copy.id).filter { isSafeSegment(it.name) }.associateBy { it.name }
+        if (sourceChildren.keys != copyChildren.keys) {
+            return "$label has ${copyChildren.size} of ${sourceChildren.size} items"
+        }
+        for ((childName, child) in sourceChildren) {
+            copyMismatch(child, copyChildren.getValue(childName), "$label/$childName")?.let { return it }
+        }
+        return null
+    }
+
+    /** Runs [operation] for each path, collecting each item's success or failure. */
+    private inline fun <T> runBatch(
+        paths: List<List<String>>,
+        operation: (List<String>) -> T,
+    ): BatchResult<T> {
+        val succeeded = ArrayList<T>()
+        val failed = ArrayList<BatchFailure>()
+        for (path in paths) {
+            try {
+                succeeded += operation(path)
+            } catch (error: Exception) {
+                failed += BatchFailure(path.lastOrNull() ?: "item", failureMessage(error), error)
+            }
+        }
+        return BatchResult(succeeded, failed)
     }
 
     private class ImportPlan(

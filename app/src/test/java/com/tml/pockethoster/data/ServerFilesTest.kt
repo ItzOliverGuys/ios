@@ -184,7 +184,7 @@ class ServerFilesTest {
         f.filesA.rename(listOf("backups", "note.txt"), "renamed.txt")
         assertTrue(f.a("backups/renamed.txt").isFile)
         val archive = f.filesA.zip(listOf(listOf("backups")), emptyList())
-        assertEquals("backups.zip", archive.name)
+        assertEquals("backups.zip", archive.archive?.name)
         val out = ByteArrayOutputStream()
         f.filesA.exportFile(listOf("backups", "renamed.txt"), out)
         assertEquals("A", out.toString(Charsets.UTF_8.name()))

@@ -28,7 +28,7 @@ class ServerFiles(
         return base + path
     }
 
-    /** Creates the server's folder and its standard subfolders when they are missing. */
+    /** Creates the server's own folder when it is missing. Nothing is created inside it. */
     fun ensureExists() {
         repository.ensureServerDirectory(serverId)
     }
@@ -50,24 +50,28 @@ class ServerFiles(
         return repository.renameItem(resolve(path), newName)
     }
 
-    fun copy(sources: List<List<String>>, targetPath: List<String>): List<SharedDocument> {
+    /** Copies items one by one; see [SharedStorageRepository.copyItems]. */
+    fun copy(sources: List<List<String>>, targetPath: List<String>): BatchResult<SharedDocument> {
         val target = resolve(targetPath)
         val resolved = sources.map { requireItem(it); resolve(it) }
         return repository.copyItems(resolved, target)
     }
 
-    fun move(sources: List<List<String>>, targetPath: List<String>): List<SharedDocument> {
+    /** Moves items one by one; see [SharedStorageRepository.moveItems]. */
+    fun move(sources: List<List<String>>, targetPath: List<String>): BatchResult<SharedDocument> {
         sources.forEach { requireModifiable(it) }
         val target = resolve(targetPath)
         return repository.moveItems(sources.map { resolve(it) }, target)
     }
 
-    fun delete(paths: List<List<String>>) {
+    /** Deletes items one by one; see [SharedStorageRepository.deleteItems]. */
+    fun delete(paths: List<List<String>>): BatchResult<String> {
         paths.forEach { requireModifiable(it) }
-        repository.deleteItems(paths.map { resolve(it) })
+        return repository.deleteItems(paths.map { resolve(it) })
     }
 
-    fun zip(sources: List<List<String>>, targetPath: List<String>): SharedDocument {
+    /** Archives items, leaving out unreadable ones; see [SharedStorageRepository.zipItems]. */
+    fun zip(sources: List<List<String>>, targetPath: List<String>): ZipResult {
         sources.forEach { requireItem(it) }
         return repository.zipItems(sources.map { resolve(it) }, resolve(targetPath))
     }

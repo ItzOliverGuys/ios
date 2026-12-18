@@ -1,10 +1,8 @@
 package com.tml.pockethoster.data
 
-import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
@@ -16,6 +14,14 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+/**
+ * Gives the app access to its shared-storage folder through the Storage Access Framework.
+ *
+ * The user chooses a folder once with the system folder picker; the app keeps a persisted
+ * read/write grant for it, so access survives restarts without any broad storage permission.
+ * Inside the chosen folder the app uses "tML Pocket Hoster" (adopting an existing one) with
+ * `servers/<uuid>/` below it. Server profiles and settings stay in private app storage.
+ */
 class SharedStorageManager(context: Context) {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
@@ -28,59 +34,45 @@ class SharedStorageManager(context: Context) {
         loadPersistedAccess()
     }
 
-    fun hasDirectAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            appContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                PackageManager.PERMISSION_GRANTED
-        }
-    }
-
+    /** The repository for the chosen folder, or null when no folder is chosen or access was revoked. */
     fun repositoryOrNull(): SharedStorageRepository? {
-        if (hasDirectAccess()) {
-            openDirectRepository()?.let { return it }
-        }
         val treeUri = cachedTreeUri ?: return null
         if (!hasPersistedPermission(treeUri)) return null
         return cachedRepository
     }
 
-    private fun openDirectRepository(): SharedStorageRepository? {
-        return runCatching {
-            val root = File(
-                Environment.getExternalStorageDirectory(),
-                SharedStorageRepository.APP_DIR_NAME,
-            )
-            if (!root.isDirectory && !root.mkdirs()) {
-                throw IOException("Unable to create shared storage folder")
-            }
-            val repository = SharedStorageRepository(DirectFileDocumentStore(root), root.absolutePath)
-            repository.ensureBaseDirectories()
-            repository
-        }.getOrNull()
-    }
+    /** True when a folder was chosen before but its permission is no longer granted. */
+    fun accessWasLost(): Boolean =
+        prefs.getString(KEY_TREE_URI, null) != null && repositoryOrNull() == null
 
-    fun attachTree(treeUri: Uri): Boolean {
-        return runCatching {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            resolver.takePersistableUriPermission(treeUri, flags)
+    /**
+     * Where the folder picker should open: the existing "tML Pocket Hoster" folder at the top of
+     * shared storage when there is one (created by earlier versions of the app), otherwise the
+     * top of shared storage. The picker ignores a location it cannot show.
+     */
+    fun initialPickerUri(): Uri? = runCatching {
+        @Suppress("DEPRECATION")
+        val legacy = File(Environment.getExternalStorageDirectory(), SharedStorageRepository.APP_DIR_NAME)
+        val documentId = if (legacy.isDirectory) {
+            "primary:${SharedStorageRepository.APP_DIR_NAME}"
+        } else {
+            "primary:"
+        }
+        DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, documentId)
+    }.getOrNull()
+
+    /**
+     * Takes a persisted grant for the folder the user chose and sets up the managed folder in
+     * it. An existing "tML Pocket Hoster" folder (the chosen folder itself or a child of it) is
+     * adopted, never duplicated, and nothing in it is changed or deleted.
+     */
+    fun attachTree(treeUri: Uri): Result<Unit> = runCatching {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        resolver.takePersistableUriPermission(treeUri, flags)
+        try {
             val store = SafDocumentStore(resolver, treeUri)
             val treeRootId = DocumentsContract.getTreeDocumentId(treeUri)
-            val rootId = if (store.displayName(treeRootId) == SharedStorageRepository.APP_DIR_NAME) {
-                treeRootId
-            } else {
-                val existing = store.findChild(treeRootId, SharedStorageRepository.APP_DIR_NAME)
-                when {
-                    existing == null -> store.createDirectory(
-                        treeRootId,
-                        SharedStorageRepository.APP_DIR_NAME,
-                    ).id
-                    existing.isDirectory -> existing.id
-                    else -> throw IOException("Storage entry is not a directory")
-                }
-            }
+            val rootId = StorageAccess.adoptManagedRoot(store, treeRootId, store.displayName(treeRootId))
             val repository = SharedStorageRepository(store, rootId)
             repository.ensureBaseDirectories()
             prefs.edit()
@@ -89,29 +81,41 @@ class SharedStorageManager(context: Context) {
                 .apply()
             cachedTreeUri = treeUri
             cachedRepository = repository
-        }.isSuccess
+        } catch (error: Exception) {
+            if (treeUri != cachedTreeUri) {
+                runCatching { resolver.releasePersistableUriPermission(treeUri, flags) }
+            }
+            throw error
+        }
+        // Folders chosen earlier are no longer used; release their grants.
+        StorageAccess.staleGrants(persistedGrants(), treeUri.toString()).forEach { stale ->
+            runCatching { resolver.releasePersistableUriPermission(Uri.parse(stale), flags) }
+        }
     }
 
     private fun loadPersistedAccess() {
         val uriString = prefs.getString(KEY_TREE_URI, null) ?: return
         val rootId = prefs.getString(KEY_ROOT_DOCUMENT_ID, null) ?: return
         val treeUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
-        if (!hasPersistedPermission(treeUri)) return
-        val store = SafDocumentStore(resolver, treeUri)
         cachedTreeUri = treeUri
-        cachedRepository = SharedStorageRepository(store, rootId)
+        cachedRepository = SharedStorageRepository(SafDocumentStore(resolver, treeUri), rootId)
     }
 
-    private fun hasPersistedPermission(uri: Uri): Boolean {
-        return resolver.persistedUriPermissions.any { permission ->
-            permission.uri == uri && permission.isReadPermission && permission.isWritePermission
-        }
-    }
+    private fun persistedGrants(): List<UriGrant> =
+        runCatching {
+            resolver.persistedUriPermissions.map {
+                UriGrant(it.uri.toString(), it.isReadPermission, it.isWritePermission)
+            }
+        }.getOrDefault(emptyList())
+
+    private fun hasPersistedPermission(uri: Uri): Boolean =
+        StorageAccess.hasReadWriteAccess(persistedGrants(), uri.toString())
 
     private companion object {
         const val PREFS_NAME = "shared_storage"
         const val KEY_TREE_URI = "tree_uri"
         const val KEY_ROOT_DOCUMENT_ID = "root_document_id"
+        const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
     }
 }
 
@@ -175,10 +179,18 @@ private class SafDocumentStore(
 
     override fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument {
         if (findChild(parentId, newName) != null) throw NameConflictException(newName)
-        val renamedUri = safCall("This storage provider cannot rename items") {
-            DocumentsContract.renameDocument(resolver, documentUri(documentId), newName)
-        } ?: documentUri(documentId)
-        return readDocument(renamedUri, newName, isDirectoryFallback = false)
+        val oldName = displayName(documentId)
+        return StorageAccess.verifiedRename(
+            documentId = documentId,
+            oldName = oldName,
+            newName = newName,
+            performRename = {
+                DocumentsContract.renameDocument(resolver, documentUri(documentId), newName)
+                    ?.let { DocumentsContract.getDocumentId(it) }
+            },
+            readDocument = { id -> readDocumentOrNull(documentUri(id)) },
+            findInParent = { name -> findChild(parentId, name) },
+        )
     }
 
     override fun moveDocument(
@@ -207,9 +219,14 @@ private class SafDocumentStore(
     }
 
     override fun deleteDocument(documentId: String): Boolean {
-        return runCatching {
+        return try {
             DocumentsContract.deleteDocument(resolver, documentUri(documentId))
-        }.getOrDefault(false)
+        } catch (error: SecurityException) {
+            // A revoked permission must surface as such, not as a quiet "could not delete".
+            throw error
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun queryFlags(documentId: String): Int {
@@ -224,12 +241,15 @@ private class SafDocumentStore(
         }.getOrDefault(0)
     }
 
-    private fun readDocument(uri: Uri, fallbackName: String, isDirectoryFallback: Boolean): SharedDocument {
+    private fun readDocumentOrNull(uri: Uri): SharedDocument? =
         runCatching {
             resolver.query(uri, DOCUMENT_PROJECTION, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.toSharedDocument() else null
             }
-        }.getOrNull()?.let { return it }
+        }.getOrNull()
+
+    private fun readDocument(uri: Uri, fallbackName: String, isDirectoryFallback: Boolean): SharedDocument {
+        readDocumentOrNull(uri)?.let { return it }
         return SharedDocument(
             id = DocumentsContract.getDocumentId(uri),
             name = fallbackName,

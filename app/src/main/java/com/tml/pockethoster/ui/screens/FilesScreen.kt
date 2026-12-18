@@ -1,13 +1,7 @@
 package com.tml.pockethoster.ui.screens
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.DocumentsContract
-import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -77,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -102,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.data.BatchResult
 import com.tml.pockethoster.data.DirectoryEntry
 import com.tml.pockethoster.data.ExportFolder
 import com.tml.pockethoster.data.FileSortMode
@@ -112,6 +108,8 @@ import com.tml.pockethoster.data.SharedStorageManager
 import com.tml.pockethoster.data.TreeExportFolder
 import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.data.UriImportSource
+import com.tml.pockethoster.data.ZipResult
+import com.tml.pockethoster.data.describeFailures
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.ui.components.EmptyState
 import com.tml.pockethoster.ui.components.GridBackground
@@ -162,63 +160,47 @@ fun FilesScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var hasAccess by remember { mutableStateOf(storageManager.repositoryOrNull() != null) }
-    var attachFailed by remember { mutableStateOf(false) }
+    // Why the last folder choice did not work, shown under the prompt; null when there is none.
+    var attachError by remember { mutableStateOf<String?>(null) }
+    var attaching by remember { mutableStateOf(false) }
     var accessRevision by remember { mutableStateOf(0) }
 
-    fun refreshAccess() {
-        if (storageManager.repositoryOrNull() != null) {
-            hasAccess = true
-            attachFailed = false
-            accessRevision += 1
-            onStorageChanged()
-        } else {
-            attachFailed = true
-        }
-    }
-
-    val allFilesAccessLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { refreshAccess() }
-
-    val legacyPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { refreshAccess() }
-
+    // Storage is reached only through a folder the user chooses with the system picker
+    // (Storage Access Framework). The grant is persisted, so this is needed once.
     val storageTreeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-        if (uri != null) {
-            if (storageManager.attachTree(uri)) refreshAccess() else attachFailed = true
-        }
-    }
-
-    fun requestStorageAccess() {
-        attachFailed = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}"),
-            )
-            try {
-                allFilesAccessLauncher.launch(intent)
-            } catch (_: ActivityNotFoundException) {
-                allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        if (uri == null) return@rememberLauncherForActivityResult
+        attaching = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { storageManager.attachTree(uri) }
+            attaching = false
+            result.onSuccess {
+                hasAccess = true
+                attachError = null
+                accessRevision += 1
+                onStorageChanged()
+            }.onFailure { error ->
+                attachError = context.getString(
+                    R.string.files_storage_attach_failed,
+                    if (error is SecurityException) {
+                        context.getString(R.string.files_permission_denied)
+                    } else {
+                        error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.files_operation_error)
+                    },
+                )
             }
-        } else {
-            legacyPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
 
     fun chooseStorage() {
-        attachFailed = false
-        val initial = runCatching {
-            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:")
-        }.getOrNull()
+        attachError = null
         try {
-            storageTreeLauncher.launch(initial)
+            storageTreeLauncher.launch(storageManager.initialPickerUri())
         } catch (_: ActivityNotFoundException) {
-            attachFailed = true
+            attachError = context.getString(R.string.files_picker_unavailable)
         }
     }
 
@@ -247,8 +229,9 @@ fun FilesScreen(
                     subtitle = stringResource(R.string.files_subtitle),
                 )
                 StorageAccessPrompt(
-                    attachFailed = attachFailed,
-                    onGrantAccess = { requestStorageAccess() },
+                    accessLost = storageManager.accessWasLost(),
+                    attachError = attachError,
+                    attaching = attaching,
                     onChooseStorage = { chooseStorage() },
                     modifier = Modifier.weight(1f),
                 )
@@ -489,6 +472,19 @@ private fun ServerFilesBrowser(
             ?: context.getString(R.string.files_operation_error)
     }
 
+    /**
+     * Snackbar text for a multi-item result: the plain success text when every item worked,
+     * "Copied 3 of 5 items. 2 failed: …" when some did, and the failures when none did.
+     */
+    fun batchText(outcome: BatchResult<*>, success: String, partialRes: Int, failedRes: Int): String {
+        val details = describeFailures(outcome.failed)
+        return when {
+            outcome.isComplete -> success
+            outcome.allFailed -> context.getString(failedRes, details)
+            else -> context.getString(partialRes, outcome.succeeded.size, outcome.total, outcome.failed.size, details)
+        }
+    }
+
     /** Runs [block] off the main thread with progress, feedback and a refresh afterwards. */
     fun runOperation(
         successText: (Any?) -> String,
@@ -508,7 +504,20 @@ private fun ServerFilesBrowser(
             busyProgress = null
             refreshKey += 1
             result
-                .onSuccess { snackbarHostState.showSnackbar(successText(it)) }
+                .onSuccess {
+                    val outcome = when (it) {
+                        is BatchResult<*> -> it
+                        is ZipResult -> it.items
+                        else -> null
+                    }
+                    if (outcome?.hasPermissionFailure == true && storageManager.repositoryOrNull() == null) {
+                        onAccessLost()
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = successText(it),
+                        duration = if (outcome?.isComplete == false) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
+                }
                 .onFailure {
                     if (it is SecurityException && storageManager.repositoryOrNull() == null) onAccessLost()
                     snackbarHostState.showSnackbar(errorText(it))
@@ -596,7 +605,17 @@ private fun ServerFilesBrowser(
 
     fun zip(paths: List<List<String>>) {
         val target = path
-        runOperation(successText = { context.getString(R.string.files_zip_done) }) { files ->
+        runOperation(
+            successText = { result ->
+                val outcome = (result as ZipResult).items
+                batchText(
+                    outcome,
+                    context.getString(R.string.files_zip_done),
+                    R.string.files_zip_partial,
+                    R.string.files_zip_failed,
+                )
+            },
+        ) { files ->
             files.zip(paths, target)
         }
     }
@@ -854,9 +873,13 @@ private fun ServerFilesBrowser(
                         val target = path
                         val pending = currentClipboard
                         runOperation(
-                            successText = {
-                                context.getString(
-                                    if (pending.mode == ClipboardMode.Copy) R.string.files_copied else R.string.files_moved,
+                            successText = { result ->
+                                val copying = pending.mode == ClipboardMode.Copy
+                                batchText(
+                                    result as BatchResult<*>,
+                                    context.getString(if (copying) R.string.files_copied else R.string.files_moved),
+                                    if (copying) R.string.files_copied_partial else R.string.files_moved_partial,
+                                    if (copying) R.string.files_copy_failed else R.string.files_move_failed,
                                 )
                             },
                         ) { files ->
@@ -947,7 +970,16 @@ private fun ServerFilesBrowser(
             onMove = { destination ->
                 overlay = null
                 clearSelection()
-                runOperation(successText = { context.getString(R.string.files_moved) }) { files ->
+                runOperation(
+                    successText = { result ->
+                        batchText(
+                            result as BatchResult<*>,
+                            context.getString(R.string.files_moved),
+                            R.string.files_moved_partial,
+                            R.string.files_move_failed,
+                        )
+                    },
+                ) { files ->
                     files.move(current.sources, destination)
                 }
             },
@@ -958,7 +990,16 @@ private fun ServerFilesBrowser(
             onConfirm = {
                 overlay = null
                 clearSelection()
-                runOperation(successText = { context.getString(R.string.files_deleted) }) { files ->
+                runOperation(
+                    successText = { result ->
+                        batchText(
+                            result as BatchResult<*>,
+                            context.getString(R.string.files_deleted),
+                            R.string.files_deleted_partial,
+                            R.string.files_delete_failed,
+                        )
+                    },
+                ) { files ->
                     files.delete(current.paths)
                 }
             },
@@ -1622,8 +1663,9 @@ private fun detailRows(
 
 @Composable
 private fun StorageAccessPrompt(
-    attachFailed: Boolean,
-    onGrantAccess: () -> Unit,
+    accessLost: Boolean,
+    attachError: String?,
+    attaching: Boolean,
     onChooseStorage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1642,7 +1684,9 @@ private fun StorageAccessPrompt(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = stringResource(R.string.files_storage_access_title),
+            text = stringResource(
+                if (accessLost) R.string.files_storage_access_lost_title else R.string.files_storage_access_title,
+            ),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -1655,22 +1699,29 @@ private fun StorageAccessPrompt(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (attachFailed) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.files_storage_existing_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (attachError != null) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = stringResource(R.string.files_storage_attach_failed),
+                text = attachError,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-        Button(onClick = onGrantAccess) {
-            Text(stringResource(R.string.files_grant_storage_access))
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(onClick = onChooseStorage) {
-            Text(stringResource(R.string.files_choose_storage))
+        if (attaching) {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+        } else {
+            Button(onClick = onChooseStorage) {
+                Text(stringResource(R.string.files_choose_storage))
+            }
         }
     }
 }

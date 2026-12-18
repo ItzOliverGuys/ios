@@ -8,7 +8,7 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 - **Minimum SDK:** 26
 - **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
 - **Navigation:** Floating bottom bar with Home, Console, Create (+) action, Files and Profile
-- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in shared storage via All files access (with Storage Access Framework fallback)
+- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in a shared-storage folder chosen through the Storage Access Framework (no broad storage permission)
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -68,7 +68,17 @@ The settings icon on a server card opens that server's dedicated settings screen
 
 ## Shared storage and Files
 
-On Android 11 and newer, grant All files access from the Files tab; the app then automatically creates and manages `/storage/emulated/0/tML Pocket Hoster/` without requiring you to create the folder. On Android 10 and older, the app requests the storage write permission instead. Access is checked at runtime and is never assumed. If All files access is not granted, the Storage Access Framework folder picker remains available as a fallback and the app creates `tML Pocket Hoster/` inside the selected folder.
+The app requests no storage permissions. Shared files are reached only through the Storage Access Framework (SAF): the first time you open the Files tab, choose a folder with the system folder picker. The app takes a persisted read/write grant for that folder only, so access survives restarts; it is re-checked every time and never assumed. Inside the chosen folder the app uses `tML Pocket Hoster/`:
+
+- If the folder you pick is itself named `tML Pocket Hoster`, it is used as-is.
+- If it contains a `tML Pocket Hoster` folder, that folder is adopted.
+- Otherwise `tML Pocket Hoster/` is created inside it.
+
+An existing folder is never duplicated, and nothing in it is moved, changed or deleted. Picking the `servers` folder by mistake is refused with a message instead of nesting a second copy inside it. Choosing a new folder releases the grant for the previous one.
+
+**Upgrading from All files access.** Earlier builds used All files access (`MANAGE_EXTERNAL_STORAGE`) and kept files in `/storage/emulated/0/tML Pocket Hoster/`. That permission and its settings redirect are removed. After updating, the Files tab asks you to choose a folder once; the picker opens at the existing `tML Pocket Hoster` folder when it is there. Pick that folder (or the folder containing it) and your existing `servers/<uuid>/` folders and files are used in place. Server profiles are unaffected either way, as they live in private app storage.
+
+If the grant is later revoked (for example the folder was removed or access cleared in system settings), the Files tab shows "Storage access was removed" and asks you to choose the folder again; operations that hit a revoked permission report it instead of failing silently.
 
 Server files use the layout `tML Pocket Hoster/servers/<server-uuid>/`. A new server's folder is created empty; the app adds no subfolders of its own, since the folder's contents come from the server files themselves. Folders already inside an existing server folder (including `world`, `config`, `mods` and `logs` from earlier versions) are left untouched and treated like any other folder. The server UUID and path segments are validated before resolving directories, and navigation is restricted to the chosen app directory. Missing storage access or revoked permissions are shown as explicit states instead of failing silently.
 
@@ -89,17 +99,19 @@ The Files tab is organised by server, never by storage folder. Its root lists yo
 
 ### File operations and safety
 
-All operations go through `ServerFiles` (scoped to one server) and `SharedStorageRepository`, on top of either direct file access or the persisted SAF tree:
+All operations go through `ServerFiles` (scoped to one server) and `SharedStorageRepository`, on top of the persisted SAF folder (unit tests run the same repository on a plain-file store):
 
 - `ServerFiles` takes only paths relative to the server's folder and validates every segment before joining it onto `servers/<uuid>`, so browsing, search, copy, cut/paste, Move to..., ZIP, import and export cannot leave that server. The repository additionally refuses any copy, move or ZIP whose source and destination are in different servers, and refuses creating items outside a server folder.
 - Every path segment is validated, so `..`, separators and control characters are rejected and nothing outside `tML Pocket Hoster/` can be reached. File names are also checked for reserved characters, trailing dots or spaces and length.
 - Nothing is overwritten: creating or renaming onto an existing name fails, while copy, move, ZIP, import and export pick a free `name (1).ext` style name.
-- Copy is recursive. A failed copy, ZIP or import removes its partial output and leaves the source untouched.
-- Move uses the provider's native move when supported and otherwise copies and then deletes. The original is deleted only after the copy succeeded, and if it cannot be deleted the copy is removed instead. Folders cannot be copied or moved into themselves or their subfolders.
-- ZIP writes a real archive that preserves the folder structure (one item is named after itself, several become `Archive.zip`).
+- Rename succeeds only when the storage provider confirms it: the item is read back and must carry the new name inside the same folder. `DocumentsContract.renameDocument()` returning null is not taken as success on its own, a provider that cannot rename gives a clear error, and an unchanged name is reported as a failure.
+- Multi-item copy, move, delete and ZIP handle each item on its own. A request that is invalid as a whole (a protected item, another server, a bad destination) changes nothing; otherwise items that fail are listed with their reason while the rest still complete, and the snackbar says so, e.g. "Copied 3 of 5 items. 2 failed: …". These are not transactions: items that succeeded stay done.
+- Copy is recursive. A failed item's partial copy (file or folder) is removed and its source is untouched.
+- Move uses the provider's native move when supported and otherwise copies, verifies the copy against the original (same item types, every folder's items, and file sizes where the provider reports them) and only then deletes the original. If verification fails the copy is removed and the original kept. If the original cannot be deleted and is still complete, the copy is removed; if it was only partly deleted, both are kept and the error says so, so no data is lost. Folders cannot be copied or moved into themselves or their subfolders.
+- ZIP writes a real archive that preserves the folder structure (one item is named after itself, several become `Archive.zip`). Every item is read through before the archive is created: unreadable items are left out and reported, the rest are archived, and when nothing can be read no archive is created. A failure while writing removes the incomplete archive.
 - Export uses the system document picker: a single file is saved with "Create document", anything else is written into a folder you choose. No broad storage access is assumed.
 - Nothing can be added to the managed root or directly to `servers/`, which only hold app-managed structure. The `servers/` folder and each server's own folder cannot be renamed, moved or deleted from the Files screen; everything inside a server's folder can.
-- Revoked permissions are reported as such and return the screen to the storage access prompt.
+- Revoked permissions are reported as such (a revoked grant is not reported as a plain "could not delete") and return the screen to the storage access prompt.
 
 ## Runtime compatibility
 
@@ -116,4 +128,4 @@ Server profile creation, details, editing, deletion, persistence, shared storage
 
 ## Tests
 
-Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation (a new server folder is empty), former layout folders such as `world` being freely renamed, moved and deleted, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-then-delete fallback, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures), and server confinement (cross-server and out-of-server destinations rejected, navigation stops at the server root, search scoped to one server, sort modes) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation (a new server folder is empty), former layout folders such as `world` being freely renamed, moved and deleted, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-verify-delete fallback, partial multi-item copy/move/delete/ZIP results, cleanup after failed copies, originals kept when a move cannot be verified or completed, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures), the SAF rename check (provider returning null, throwing, renaming in place or to another name), persisted-permission checks for missing, revoked and read-only grants, adopting an existing `tML Pocket Hoster` folder without duplicating it, and server confinement (cross-server and out-of-server destinations rejected, navigation stops at the server root, search scoped to one server, sort modes) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.

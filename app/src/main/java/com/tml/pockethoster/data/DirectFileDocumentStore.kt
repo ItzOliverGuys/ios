@@ -9,7 +9,9 @@ import java.io.OutputStream
 import java.nio.file.Files
 
 /**
- * Shared storage store backed by direct filesystem access (All files access on Android 11+).
+ * Document store backed by plain files under one directory. The app itself reaches shared
+ * storage only through the Storage Access Framework ([SharedStorageManager]); this store is the
+ * file-backed implementation the JVM unit tests run the repository against.
  * Every document ID is validated to stay inside [root].
  */
 internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStore {

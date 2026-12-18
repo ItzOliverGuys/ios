@@ -199,9 +199,10 @@ class SharedStorageFileOperationsTest {
     fun deleteOfMissingItemFailsAndProtectedPathAbortsWholeBatch() {
         val f = prepare()
         f.write("keep.txt", "keep")
-        assertThrows(IOException::class.java) {
-            f.repository.deleteItems(listOf(f.path("ghost.txt")))
-        }
+        val missing = f.repository.deleteItems(listOf(f.path("ghost.txt")))
+        assertTrue(missing.allFailed)
+        assertEquals("ghost.txt", missing.failed.single().name)
+        assertTrue(missing.failed.single().error is IOException)
         // A batch containing a protected item is rejected before anything is deleted.
         assertThrows(ProtectedItemException::class.java) {
             f.repository.deleteItems(listOf(f.path("keep.txt"), f.server))
@@ -426,12 +427,14 @@ class SharedStorageFileOperationsTest {
         f.write("a.txt", "A")
         f.write("b/c.txt", "C")
         val first = f.repository.zipItems(listOf(f.path("a.txt"), f.path("b")), f.server)
-        assertEquals("Archive.zip", first.name)
+        assertEquals("Archive.zip", first.archive?.name)
+        assertEquals(listOf("a.txt", "b"), first.items.succeeded)
+        assertTrue(first.items.isComplete)
         ZipFile(f.file("Archive.zip")).use { zf ->
             assertEquals(setOf("a.txt", "b/", "b/c.txt"), zf.entries().toList().map { it.name }.toSet())
         }
         val second = f.repository.zipItems(listOf(f.path("a.txt"), f.path("b")), f.server)
-        assertEquals("Archive (1).zip", second.name)
+        assertEquals("Archive (1).zip", second.archive?.name)
 
         assertEquals("a.zip", f.repository.zipItem(f.path("a.txt"), f.server).name)
         assertEquals("a (1).zip", f.repository.zipItem(f.path("a.txt"), f.server).name)
