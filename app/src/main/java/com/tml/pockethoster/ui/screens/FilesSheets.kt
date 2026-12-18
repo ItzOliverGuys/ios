@@ -234,7 +234,7 @@ private fun SheetIcon(icon: ImageVector, size: Int = 42, tint: Color? = null) {
 enum class NameSheetMode { NewFolder, NewTextFile, Rename }
 
 /**
- * "New file or folder" sheet (for a new folder or a new text file) and the rename sheet.
+ * "Add new folder" / "Add new text file" sheet and the rename sheet.
  * Layout: the relevant icon, the title, the name input, a full-width Create button and Cancel
  * below it. [onConfirm] receives a name that already passed client-side validation; the caller
  * reports failures through [error] and closes the sheet on success.
@@ -267,10 +267,10 @@ fun NameInputSheet(
         if (problem == null) onConfirm(name)
     }
 
-    val title = if (mode == NameSheetMode.Rename) {
-        stringResource(R.string.files_rename_title)
-    } else {
-        stringResource(R.string.files_new_item_title)
+    val title = when (mode) {
+        NameSheetMode.NewFolder -> stringResource(R.string.files_new_folder_title)
+        NameSheetMode.NewTextFile -> stringResource(R.string.files_new_text_file_title)
+        NameSheetMode.Rename -> stringResource(R.string.files_rename_title)
     }
     val icon = when (mode) {
         NameSheetMode.NewFolder -> Icons.Outlined.CreateNewFolder

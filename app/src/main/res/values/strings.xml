@@ -210,7 +210,8 @@
     <string name="files_copied">Copied</string>
     <string name="files_deleted">Deleted</string>
     <string name="files_renamed">Renamed</string>
-    <string name="files_new_item_title">New file or folder</string>
+    <string name="files_new_folder_title">Add new folder</string>
+    <string name="files_new_text_file_title">Add new text file</string>
     <string name="files_rename_hint">Enter a new name for this item.</string>
     <string name="files_move_no_subfolders">No folders here. You can move items into this folder.</string>
     <string name="files_move_here">Move here</string>
