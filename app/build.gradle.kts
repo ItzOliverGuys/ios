@@ -38,6 +38,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // commons-compress, commons-io and commons-lang3 each ship these.
+            excludes += "/META-INF/{LICENSE.txt,NOTICE.txt}"
+            excludes += "/META-INF/versions/*/module-info.class"
         }
     }
 }
@@ -57,9 +60,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
+    // tar.gz and zip extraction with symlinks, hard links and Unix modes (Installations).
+    implementation("org.apache.commons:commons-compress:1.28.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests (android.jar only has stubs that throw).
+    testImplementation("org.json:json:20250517")
 
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core:1.7.0")

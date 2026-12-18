@@ -19,7 +19,8 @@ app/src/main/java/com/tml/pockethoster/
 ├── data/          # server profiles, private file storage, migration
 ├── domain/        # server models, validation and software types
 ├── provider/      # DocumentsProvider exposing servers/ to the system file picker
-├── service/       # planned: hosting services
+├── install/       # Installations: sources, downloader, verification, extraction, jobs (plain Kotlin)
+├── service/       # install foreground service, notifications, controller
 └── ui/
     ├── components/  # reusable Compose components (cards, grid, empty state)
     ├── model/       # UI mappings for software and world settings
@@ -75,7 +76,12 @@ The app requests no storage permissions (no `MANAGE_EXTERNAL_STORAGE`, no legacy
 filesDir/
 ├── servers/<server-uuid>/   server files only — the one folder shared with other apps
 ├── profiles/<server-uuid>/server.properties   server profiles (never shared)
-└── migration/               journal and staging for moving files from the old shared folder
+├── migration/               journal and staging for moving files from the old shared folder
+├── linux/distros/{debian-13,ubuntu-24.04}/   installed root filesystems (Installations)
+├── runtimes/dotnet/<version>/                installed .NET runtimes, shared by both distros
+├── software/{terraria,tmodloader}/<version>/ installed server software
+├── downloads/temporary/                      .part downloads and extraction staging
+└── installations/{jobs,manifests}/           install job state and install manifests
 ```
 
 A new server's folder is created empty; the app adds no `world`, `config`, `mods` or `logs` folders of its own. Profiles, settings and migration state are kept outside `servers/`, so nothing but server files is ever exposed. Versions before Phase 3.5 kept each profile at `servers/<uuid>/server.properties`; on first use it is copied to `profiles/<uuid>/`, read back, and only then removed from the server folder (an interrupted move is finished next time, and a `server.properties` that is not this app's own profile, e.g. one written by server software, is never touched).
@@ -131,6 +137,37 @@ All operations go through `ServerFiles` (scoped to one server) and `SharedStorag
 - Nothing can be added to the managed root or directly to `servers/`, which only hold app-managed structure. The `servers/` folder and each server's own folder cannot be renamed, moved or deleted from the Files screen; everything inside a server's folder can.
 - Symbolic links are never followed out of `servers/`, and deletes remove a link itself, never its target.
 
+## Installations
+
+**Profile › Installations** (and a tap on any install notification) opens a screen that downloads, verifies and unpacks the pieces a future server launcher will need. It is not a bottom-navigation tab. Installing only stores files in private app storage; **nothing on this screen starts a server**, and no Start button exists anywhere.
+
+| Section | Source (metadata read live) | Integrity | Installable on ARM64? |
+| --- | --- | --- | --- |
+| Debian 13 (trixie) ARM64 — default | `debuerreotype/docker-debian-artifacts`, branch `dist-arm64v8`, `trixie/slim`: the branch head is pinned to its commit, `rootfs.debian_version` / `rootfs.dpkg-arch` give version and arch, the OCI `image-manifest.json` gives the layer size and SHA-256, and `oci/blobs/rootfs.tar.gz` is downloaded from that commit | SHA-256 (OCI layer digest) | Yes (arm64 rootfs) |
+| Ubuntu 24.04 LTS ARM64 — optional | `cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/`: every `ubuntu-base-24.04.x-base-arm64.tar.gz` listed in `SHA256SUMS` (newest point release by default, older ones selectable) | SHA-256 | Yes (arm64 rootfs) |
+| .NET Runtime 8.0 and 10.0 | Microsoft `release-metadata/releases-index.json` → channel `releases.json` → `dotnet-runtime-linux-arm64.tar.gz` of the latest runtime; support phase and end-of-support date from the same metadata (.NET 8.0 is shown as end of support when Microsoft lists it so) | SHA-512 | Yes (linux-arm64 build) |
+| Terraria Dedicated Server | `terraria.org/api/get/dedicated-servers-names` | none published | **No** — listed only. The Linux folder of the official package is `TerrariaServer.bin.x86_64` (a Mono bundle) plus x86-64 libraries in `lib64` (ELF machine x86-64, checked in 1.4.6.2); there is no ARM64 build, so Install is never offered |
+| tModLoader Dedicated Server | GitHub releases API `tModLoader/tModLoader`, asset `tModLoader.zip` (stable by default, previews selectable) | SHA-256 from GitHub's asset `digest` when present, otherwise the published size only (the app says so) | Files can be installed, labelled **Compatibility unverified on ARM64**: it is a .NET program, but its bundled Linux native libraries (Steamworks, FNA) are x86-64 and no launcher exists. The required .NET version is read from `tModLoader.runtimeconfig.json` after extraction (currently `Microsoft.NETCore.App` 8.0.0) and shown with whether a matching runtime is installed |
+
+Each entry shows name, version, architecture, status (Installed, Not installed, Update available, Installing, Paused, Install failed, Not compatible with ARM64 / this device), installed size, location as an app-relative label (e.g. `App storage › linux/distros/debian-13`), and only the actions that work: Install, Update, Pause (only when the server supports HTTP ranges), Resume, Cancel, Retry, Remove (with confirmation) and View details (sources, checksums, sizes, publish dates, end-of-support, per-version selection).
+
+**Before offering an install** the app checks that the device reports `arm64-v8a`, that the upstream build is arm64 (or architecture-neutral for tModLoader), and that free space covers the download plus an estimated unpacked size (shown in details). On an x86_64 emulator every install is refused with the reason.
+
+**How an install runs** (`install/` is plain Kotlin and unit-tested; `service/` is the Android side):
+
+1. **Download** into `downloads/temporary/<job>.part`. A resumed download sends `Range` (and `If-Range` with a strong ETag); a `206` with a matching `Content-Range` appends, a `200` starts over. Redirects are followed manually (HTTPS→HTTP refused). Transient errors are retried with backoff from where the file stopped. Progress, size and speed are reported.
+2. **Verify** the whole file against the published SHA-256/SHA-512 (or the published size when nothing else exists). A mismatch deletes the file.
+3. **Extract** into `downloads/temporary/<job>.stage/` with commons-compress. Entry names with `..`, absolute paths or drive letters are rejected (zip-slip / tar traversal), nothing is written through a symbolic link, symlinks are created with `Os.symlink` (targets kept, never followed), hard links with `Os.link` only to files already extracted inside the folder (copy as fallback), permission bits including executable bits are kept (setuid/setgid dropped), and device nodes/FIFOs are skipped and counted.
+4. **Install**: the staged folder is moved into place with an atomic rename (an update moves the old install aside first and deletes it afterwards), then the install manifest in `installations/manifests/` is written atomically. **Only the manifest makes an entry "Installed"**, and it is written last. Temporary files are deleted after success.
+
+**Jobs and restarts.** Job state is saved in `installations/jobs/` after every phase change and about once a second while downloading. On the next start, jobs that were running are shown as paused ("Interrupted when the app was closed") with their `.part` kept, so Resume continues the download; extraction staging is cleared, an update interrupted mid-swap is rolled back to the previous version, and orphaned temporary files are deleted. Only one unfinished job per component is allowed, and an installed version is never reinstalled.
+
+**Removal** deletes only a folder the layout recognises as an install folder (`linux/distros/<distro>`, `runtimes/dotnet/<version>`, `software/<name>/<version>`), resolved without links; anything else — `profiles/`, `servers/`, `filesDir` itself, a component root — is refused. Server profiles and server files are never touched.
+
+**Notifications.** Jobs run one at a time in a `dataSync` foreground service. The running job has one ongoing notification (stable id per job, only-alert-once, updated in place at most once a second) showing component, version, downloaded/total, percent, speed and phase (Downloading, Verifying, Extracting, Installing), with Pause (when ranges are supported) and Cancel. Tapping it opens Installations. When the job ends the ongoing notification is replaced by a dismissible one: Installed, Paused (Resume opens the app, since Android only lets a visible app start a foreground service) or failed with the reason. On Android 13+ the notification permission is requested when the first install is started; if it is denied, installs still run and progress is shown on the screen. On Android 15+ the daily `dataSync` limit triggers `onTimeout`, which pauses the job (keeping the partial download) and stops the service. Installed components are excluded from Auto Backup so they cannot push the app over the backup quota.
+
+Nothing is bundled in the APK; everything is downloaded on demand. The downloads are about 30 MB (each distro, .NET 8), 34 MB (.NET 10) and 61 MB (tModLoader); a full set unpacked is estimated at roughly 0.5 GB, well under the 3 GB target. Each installed entry shows its measured size.
+
 ## Runtime compatibility
 
 Server profile creation and server launching are separate. On the target ARM64 Android device no runtime is available yet:
@@ -138,14 +175,16 @@ Server profile creation and server launching are separate. On the target ARM64 A
 - **Terraria Dedicated Server:** official Linux releases ship x86/x86_64 binaries only, not ARM64 Android binaries.
 - **tModLoader Dedicated Server:** Android ARM64 is not supported by the app; upstream tModLoader ARM64 Linux support is not an Android runtime and does not make the server launchable on Android.
 
-Creating a profile therefore succeeds and persists, but the app reports "Runtime unavailable" and offers no Start button or fake progress. Launching will be added only after a compatible runtime is integrated and verified.
+Creating a profile therefore succeeds and persists, but the app reports "Runtime unavailable" and offers no Start button or fake progress. The Installations screen can now download and install an ARM64 Linux root filesystem, a linux-arm64 .NET runtime and tModLoader's files, but nothing runs them yet: there is no launcher (proot or similar) in the app, and running tModLoader on Android ARM64 has not been verified. Launching will be added only after a compatible runtime is integrated and verified.
 
 ## Scope
 
-Server profile creation, details, editing, deletion, persistence, private storage layout with system file picker access, migration from the old shared folder, and file management in the Files tab (browse, search, create folders and empty text files, import, export, copy, cut/move, ZIP, rename, delete). Not yet: editing file contents inside the app, extracting ZIPs, downloads, networking, console output or a server runtime.
+Server profile creation, details, editing, deletion, persistence, private storage layout with system file picker access, migration from the old shared folder, and file management in the Files tab (browse, search, create folders and empty text files, import, export, copy, cut/move, ZIP, rename, delete). Installations (download, verify, extract, install, update and remove Linux distributions, .NET runtimes and tModLoader files). Not yet: editing file contents inside the app, extracting ZIPs in the Files tab, console output or a server runtime/launcher.
 
 ## Tests
 
 **Unit tests** (`./gradlew testDebugUnitTest`, run in CI before building) cover validation, profile persistence, updates and deletion safety; moving profiles out of server folders (interrupted moves, foreign `server.properties`, unreadable profiles never overwritten); the private store's confinement to `servers/` (profiles and links unreachable); file operations (create, rename, delete, recursive copy, move with copy-verify-delete fallback, partial multi-item results, ZIP, import/export, search, invalid destinations, permission failures); server confinement; the document provider core `ServerDocumentTree` (stable root ID and title, only server folders at the root with server names, profiles never exposed, listing with names/MIME types/sizes/dates/flags, invalid IDs, `..` and absolute-path traversal, symbolic links, missing files, create/mkdir/rename/delete/copy/move/search, no overwrites, concurrent creates, in-app and provider changes on the same files); and the migration (UUID-preserving copy, originals kept, no overwrites, conflicts, unknown folders, partial failure and retry, interrupted runs with staging leftovers, size/hash verification, revoked access, no-op without old data).
 
-**Instrumentation tests** (`app/src/androidTest`, `./gradlew connectedDebugAndroidTest`) run the real provider through `ContentResolver`/`DocumentsContract`: exactly one registered provider with the right manifest attributes, one root with the stable ID/title/flags, root listing by server name, profiles unreachable, create/write/read/rename/delete, folders, refused operations on server folders and the top level, copy/move, search, tree grants confined to their folder, missing and invalid documents, change notifications (provider and in-app), in-app Files and provider on the same files, concurrent creates, and migration results visible through the provider. CI compiles them (`assembleDebugAndroidTest`) and runs them on an emulator.
+**Installations unit tests** (`app/src/test/.../install/`, against a local `com.sun.net.httpserver` server and generated fixture archives, no real downloads): full download with progress, redirects, resume of an interrupted download with `Range`, resume of a `.part` after restart, servers that ignore ranges, pause/cancel, 404 and repeated-failure handling, published-size mismatch; checksum failure; extraction of symlinks/hard links/exec bits, `..`/absolute/zip-slip/symlink-escape/outside-hard-link rejection, device nodes, corrupt archives; parsers for the real upstream metadata formats; manifest written only after success and temporary files cleaned; extraction failure; duplicate-job and reinstall prevention; removal never touching `profiles/` or `servers/` (including a link placed as an install folder); restart recovery and resume; interrupted update rollback; side-by-side versions; required .NET from `runtimeconfig.json`; status/action mapping for each section; and notification state transitions (phase → title/text/progress/actions, ongoing vs dismissible, throttling).
+
+**Instrumentation tests** (`app/src/androidTest`, `./gradlew connectedDebugAndroidTest`) run the real provider through `ContentResolver`/`DocumentsContract`: exactly one registered provider with the right manifest attributes, one root with the stable ID/title/flags, root listing by server name, profiles unreachable, create/write/read/rename/delete, folders, refused operations on server folders and the top level, copy/move, search, tree grants confined to their folder, missing and invalid documents, change notifications (provider and in-app), in-app Files and provider on the same files, concurrent creates, and migration results visible through the provider; plus the installer on a real device: `Os.symlink`/`Os.link`/`Os.chmod` extraction, traversal rejection, the removal guard in the real `filesDir`, notification channels and ongoing/dismissible notifications. CI compiles them (`assembleDebugAndroidTest`) and runs them on an emulator.

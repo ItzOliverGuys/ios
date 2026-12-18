@@ -53,6 +53,7 @@ import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
+import com.tml.pockethoster.ui.screens.InstallationsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
 import com.tml.pockethoster.ui.screens.ServerSettingsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
@@ -60,7 +61,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun MainScreen(modifier: Modifier = Modifier) {
+fun MainScreen(
+    modifier: Modifier = Modifier,
+    /** Changes each time a notification asks to open the Installations screen. */
+    openInstallationsRequest: Int = 0,
+) {
     val context = LocalContext.current.applicationContext
     val repository = remember(context) {
         // Server changes (new, renamed, deleted) also change the folders the system file
@@ -79,7 +84,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     // The server whose files are open in the Files tab; null shows the server list.
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Installations is reached from the Profile tab (or a notification), not the bottom bar.
+    var showInstallations by rememberSaveable { mutableStateOf(false) }
     val stateHolder = rememberSaveableStateHolder()
+
+    LaunchedEffect(openInstallationsRequest) {
+        if (openInstallationsRequest > 0) showInstallations = true
+    }
 
     LaunchedEffect(repository) {
         val result = withContext(Dispatchers.IO) {
@@ -118,6 +129,15 @@ fun MainScreen(modifier: Modifier = Modifier) {
             selectedTab != MainTab.Home,
     ) {
         selectedTab = MainTab.Home
+    }
+
+    if (showInstallations) {
+        BackHandler { showInstallations = false }
+        InstallationsScreen(
+            onBack = { showInstallations = false },
+            modifier = modifier,
+        )
+        return
     }
 
     if (showCreate) {
@@ -209,7 +229,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     migrationRevision = migrationRevision,
                     modifier = screenModifier,
                 )
-                MainTab.Settings -> SettingsScreen(modifier = screenModifier)
+                MainTab.Settings -> SettingsScreen(
+                    onOpenInstallations = { showInstallations = true },
+                    modifier = screenModifier,
+                )
             }
         }
     }

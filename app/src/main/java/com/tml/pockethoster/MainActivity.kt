@@ -1,20 +1,48 @@
 package com.tml.pockethoster
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableIntStateOf
+import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.navigation.MainScreen
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
 
 class MainActivity : ComponentActivity() {
+    /** Incremented each time a notification asks to open the Installations screen. */
+    private val openInstallationsRequest = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             TMLPocketHosterTheme {
-                MainScreen()
+                MainScreen(openInstallationsRequest = openInstallationsRequest.intValue)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_INSTALLATIONS) return
+        intent.getStringExtra(EXTRA_RESUME_JOB_ID)?.let { jobId ->
+            // Resume from a notification: the app is now visible, so the service may start.
+            InstallationsController.resume(this, jobId)
+            intent.removeExtra(EXTRA_RESUME_JOB_ID)
+        }
+        openInstallationsRequest.intValue += 1
+    }
+
+    companion object {
+        const val ACTION_OPEN_INSTALLATIONS = "com.tml.pockethoster.action.OPEN_INSTALLATIONS"
+        const val EXTRA_RESUME_JOB_ID = "resumeJobId"
     }
 }
