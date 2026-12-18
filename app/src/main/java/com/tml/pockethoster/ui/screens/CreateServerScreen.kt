@@ -154,7 +154,7 @@ fun CreateServerScreen(
     }
 
     BackHandler {
-        if (step > 0) goBack()
+        if (step > 0) goBack() else onDone()
     }
 
     Box(
