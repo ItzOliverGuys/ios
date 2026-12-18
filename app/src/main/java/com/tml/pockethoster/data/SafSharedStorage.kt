@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 
 class SharedStorageManager(context: Context) {
@@ -185,15 +186,73 @@ private class SafDocumentStore(
         }
     }
 
+    override fun openInputStream(documentId: String): InputStream {
+        return resolver.openInputStream(documentUri(documentId))
+            ?: throw IOException("Unable to read file")
+    }
+
     override fun openOutputStream(documentId: String): OutputStream {
         return resolver.openOutputStream(documentUri(documentId), "w")
             ?: throw IOException("Unable to write file")
+    }
+
+    override fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument {
+        val newUri = DocumentsContract.renameDocument(
+            resolver,
+            documentUri(documentId),
+            documentUri(parentId),
+            newName,
+        ) ?: throw IOException("Unable to rename item: $newName")
+        return readDocument(newUri, newName)
+    }
+
+    override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
+        val newUri = DocumentsContract.renameDocument(
+            resolver,
+            documentUri(documentId),
+            documentUri(newParentId),
+            newName,
+        ) ?: throw IOException("Unable to move item: $newName")
+        return readDocument(newUri, newName)
     }
 
     override fun deleteDocument(documentId: String): Boolean {
         return runCatching {
             DocumentsContract.deleteDocument(resolver, documentUri(documentId))
         }.getOrDefault(false)
+    }
+
+    private fun readDocument(uri: Uri, fallbackName: String): SharedDocument {
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        resolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+                val id = cursor.getString(idIndex) ?: DocumentsContract.getDocumentId(uri)
+                val name = cursor.getString(nameIndex) ?: fallbackName
+                val mime = cursor.getString(mimeIndex)
+                val size = if (cursor.isNull(sizeIndex)) null else cursor.getLong(sizeIndex).takeIf { it >= 0 }
+                return SharedDocument(
+                    id = id,
+                    name = name,
+                    isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR,
+                    sizeBytes = size,
+                )
+            }
+        }
+        return SharedDocument(
+            id = DocumentsContract.getDocumentId(uri),
+            name = fallbackName,
+            isDirectory = false,
+            sizeBytes = null,
+        )
     }
 
     fun displayName(documentId: String): String {

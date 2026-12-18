@@ -1,8 +1,10 @@
 package com.tml.pockethoster.data
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 
@@ -48,10 +50,42 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         }
     }
 
+    override fun openInputStream(documentId: String): InputStream {
+        val file = resolveExisting(documentId)
+        if (!file.isFile) throw IOException("Not a file")
+        return FileInputStream(file)
+    }
+
     override fun openOutputStream(documentId: String): OutputStream {
         val file = resolveExisting(documentId)
         if (!file.isFile) throw IOException("Not a file")
         return FileOutputStream(file)
+    }
+
+    override fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument {
+        requireSafeName(newName)
+        val parent = resolveDirectory(parentId)
+        val source = resolveExisting(documentId)
+        val target = File(parent, newName)
+        val canonical = runCatching { target.canonicalFile }.getOrNull()
+            ?: throw IOException("Unable to resolve destination")
+        if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
+        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
+        if (!source.renameTo(target)) throw IOException("Unable to rename item: $newName")
+        return canonical.toDocument()
+    }
+
+    override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
+        requireSafeName(newName)
+        val parent = resolveDirectory(newParentId)
+        val source = resolveExisting(documentId)
+        val target = File(parent, newName)
+        val canonical = runCatching { target.canonicalFile }.getOrNull()
+            ?: throw IOException("Unable to resolve destination")
+        if (!canonical.isInsideRoot()) throw IOException("Storage path outside managed directory")
+        if (canonical.exists()) throw IOException("An item with that name already exists: $newName")
+        if (!source.renameTo(target)) throw IOException("Unable to move item: $newName")
+        return canonical.toDocument()
     }
 
     override fun deleteDocument(documentId: String): Boolean {
