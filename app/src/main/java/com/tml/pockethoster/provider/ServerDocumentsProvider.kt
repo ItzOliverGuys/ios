@@ -228,6 +228,39 @@ class ServerDocumentsProvider : DocumentsProvider() {
             runCatching { context.contentResolver.notifyChange(changesUri(context), origin) }
         }
 
+        /**
+         * Opens the "tML Pocket Hoster — Servers" root in the system Files app (DocumentsUI),
+         * browsing the real server folders rather than picking a folder. Tries the root first,
+         * then the servers folder itself. Returns false when no app can show it.
+         */
+        fun openInSystemFiles(context: Context): Boolean {
+            val authority = authorityFor(context)
+            val attempts = listOf(
+                android.provider.DocumentsContract.buildRootUri(authority, ServerDocumentTree.ROOT_ID) to
+                    Root.MIME_TYPE_ITEM,
+                android.provider.DocumentsContract.buildDocumentUri(authority, ServerDocumentTree.ROOT_DOCUMENT_ID) to
+                    ServerDocumentTree.MIME_TYPE_DIR,
+            )
+            for ((uri, type) in attempts) {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(uri, type)
+                    .addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                try {
+                    context.startActivity(intent)
+                    return true
+                } catch (_: android.content.ActivityNotFoundException) {
+                    // try the next form
+                } catch (_: SecurityException) {
+                    // try the next form
+                }
+            }
+            return false
+        }
+
         /** The URI to observe (with descendants) for changes to any server file. */
         fun changesUri(context: Context): Uri =
             Uri.Builder().scheme("content").authority(authorityFor(context)).build()

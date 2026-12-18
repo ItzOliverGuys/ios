@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
@@ -318,10 +319,15 @@ private fun FilesRoot(
                 subtitle = stringResource(R.string.files_subtitle),
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { pickOldFolder() }, enabled = !migrating && servers != null) {
+            IconButton(onClick = {
+                migrationError = null
+                if (!ServerDocumentsProvider.openInSystemFiles(context)) {
+                    migrationError = context.getString(R.string.files_open_in_system_unavailable)
+                }
+            }) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    contentDescription = stringResource(R.string.files_import_old_location),
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = stringResource(R.string.files_open_in_system),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
