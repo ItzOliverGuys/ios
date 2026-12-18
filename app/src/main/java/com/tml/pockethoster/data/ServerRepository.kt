@@ -85,10 +85,13 @@ class ServerRepository(filesDir: File) {
         val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
         val existing = runCatching { readConfig(serverDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
+        if (draft.software != existing.software) {
+            throw IllegalArgumentException("Server software cannot be changed after profile creation")
+        }
         val updated = ServerConfig(
             id = existing.id,
             name = draft.name.trim(),
-            software = draft.software,
+            software = existing.software,
             version = draft.version?.trim()?.takeIf { it.isNotEmpty() } ?: existing.version,
             world = WorldSettings(
                 worldName = draft.worldName.trim(),

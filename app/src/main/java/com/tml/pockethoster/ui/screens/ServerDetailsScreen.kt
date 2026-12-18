@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -64,12 +63,10 @@ import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
-import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.components.GridBackground
-import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 import kotlinx.coroutines.Dispatchers
@@ -473,7 +470,6 @@ private fun EditServerScreen(
     modifier: Modifier = Modifier,
 ) {
     var name by rememberSaveable(server.id) { mutableStateOf(server.name) }
-    var software by rememberSaveable(server.id) { mutableStateOf(server.software) }
     var worldName by rememberSaveable(server.id) { mutableStateOf(server.world.worldName) }
     var worldSize by rememberSaveable(server.id) { mutableStateOf(server.world.worldSize) }
     var difficulty by rememberSaveable(server.id) { mutableStateOf(server.world.difficulty) }
@@ -504,7 +500,7 @@ private fun EditServerScreen(
         val portNumber = portText.trim().toIntOrNull() ?: return null
         return ServerDraft(
             name = name,
-            software = software,
+            software = server.software,
             version = server.version,
             worldName = worldName,
             worldSize = worldSize,
@@ -580,17 +576,38 @@ private fun EditServerScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                ServerSoftware.entries.forEach { option ->
-                    ServerSoftwareOption(
-                        option = option,
-                        selected = option == software,
-                        onClick = {
-                            if (!isSaving) {
-                                software = option
-                                showErrors = false
-                            }
-                        },
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier.size(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = server.software.icon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(server.software.labelRes()),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.software_read_only_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             EditSection(title = stringResource(R.string.step_world_title)) {
@@ -794,76 +811,6 @@ private fun EditSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServerSoftwareOption(
-    option: ServerSoftware,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = option.icon(),
-                contentDescription = null,
-                tint = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(option.labelRes()),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-                Text(
-                    text = stringResource(option.descriptionRes()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
             }
         }
     }

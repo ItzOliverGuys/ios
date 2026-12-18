@@ -135,7 +135,6 @@ class ServerRepositoryTest {
             original.id,
             draft(
                 name = "  Updated Server  ",
-                software = ServerSoftware.TMODLOADER,
                 worldName = "  New World  ",
             ).copy(
                 worldSize = WorldSize.SMALL,
@@ -149,7 +148,7 @@ class ServerRepositoryTest {
         assertEquals(original.id, updated.id)
         assertEquals(original.createdAt, updated.createdAt)
         assertEquals("Updated Server", updated.name)
-        assertEquals(ServerSoftware.TMODLOADER, updated.software)
+        assertEquals(ServerSoftware.TERRARIA, updated.software)
         assertEquals("New World", updated.world.worldName)
         assertEquals(WorldSize.SMALL, updated.world.worldSize)
         assertEquals(WorldDifficulty.JOURNEY, updated.world.difficulty)
@@ -162,6 +161,33 @@ class ServerRepositoryTest {
         assertEquals(updated, reloadedRepository.loadServer(original.id))
         assertEquals(other, reloadedRepository.loadServer(other.id))
         assertEquals(2, reloadedRepository.loadServers().size)
+    }
+
+    @Test
+    fun updateServerRejectsSoftwareChangeAndPreservesStoredSoftware() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val terraria = repository.createServer(draft(name = "Terraria", software = ServerSoftware.TERRARIA))
+        val tmodloader = repository.createServer(
+            draft(name = "tModLoader", software = ServerSoftware.TMODLOADER),
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.updateServer(
+                terraria.id,
+                draft(name = "Renamed", software = ServerSoftware.TMODLOADER),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.updateServer(
+                tmodloader.id,
+                draft(name = "Renamed", software = ServerSoftware.TERRARIA),
+            )
+        }
+
+        val reloadedRepository = ServerRepository(filesDir)
+        assertEquals(terraria, reloadedRepository.loadServer(terraria.id))
+        assertEquals(tmodloader, reloadedRepository.loadServer(tmodloader.id))
     }
 
     @Test
