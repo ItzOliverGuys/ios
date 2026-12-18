@@ -141,10 +141,11 @@
     <string name="files_subtitle">Browse shared server files.</string>
     <string name="files_up">Parent folder</string>
     <string name="files_refresh">Refresh files</string>
-    <string name="files_choose_storage">Choose storage location</string>
+    <string name="files_choose_storage">Choose folder instead</string>
+    <string name="files_grant_storage_access">Allow storage access</string>
     <string name="files_storage_access_title">Shared storage not connected</string>
-    <string name="files_storage_access_description">Choose a shared-storage folder. tML Pocket Hoster will create and manage a “tML Pocket Hoster” folder inside it. On internal storage this is /storage/emulated/0/tML Pocket Hoster/.</string>
-    <string name="files_storage_attach_failed">Could not use that folder. Choose a writable shared-storage folder and try again.</string>
+    <string name="files_storage_access_description">Allow shared-storage access so tML Pocket Hoster can create and manage /storage/emulated/0/tML Pocket Hoster/ automatically. Server profiles and settings stay in private app storage.</string>
+    <string name="files_storage_attach_failed">Storage access is still unavailable. Allow access and try again, or choose a writable folder instead.</string>
     <string name="files_loading">Loading files…</string>
     <string name="files_load_failed_title">Could not open folder</string>
     <string name="files_load_failed_description">This folder could not be read. It may have been moved, deleted, or storage access may have been revoked.</string>

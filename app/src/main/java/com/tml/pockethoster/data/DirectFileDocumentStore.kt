@@ -1,0 +1,112 @@
+package com.tml.pockethoster.data
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.file.Files
+
+/**
+ * Shared storage store backed by direct filesystem access (All files access on Android 11+).
+ * Every document ID is validated to stay inside [root].
+ */
+internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStore {
+    private val root = baseDirectory.canonicalFile
+
+    override fun findChild(parentId: String, name: String): SharedDocument? {
+        requireSafeName(name)
+        val parent = resolveDirectory(parentId)
+        val child = File(parent, name)
+        val canonical = runCatching { child.canonicalFile }.getOrNull() ?: return null
+        if (!canonical.isInsideRoot() || !canonical.exists()) return null
+        return canonical.toDocument()
+    }
+
+    override fun createDirectory(parentId: String, name: String): SharedDocument {
+        requireSafeName(name)
+        val parent = resolveDirectory(parentId)
+        val target = File(parent, name)
+        if (!target.mkdir()) throw IOException("Unable to create directory: $name")
+        return target.toDocument()
+    }
+
+    override fun createFile(parentId: String, name: String): SharedDocument {
+        requireSafeName(name)
+        val parent = resolveDirectory(parentId)
+        val target = File(parent, name)
+        if (!target.createNewFile()) throw IOException("Unable to create file: $name")
+        return target.toDocument()
+    }
+
+    override fun listChildren(parentId: String): List<SharedDocument> {
+        val parent = resolveDirectory(parentId)
+        val children = parent.listFiles() ?: throw IOException("Unable to list directory")
+        return children.mapNotNull { child ->
+            val canonical = runCatching { child.canonicalFile }.getOrNull() ?: return@mapNotNull null
+            if (!canonical.isInsideRoot() || !canonical.exists()) return@mapNotNull null
+            canonical.toDocument()
+        }
+    }
+
+    override fun openOutputStream(documentId: String): OutputStream {
+        val file = resolveExisting(documentId)
+        if (!file.isFile) throw IOException("Not a file")
+        return FileOutputStream(file)
+    }
+
+    override fun deleteDocument(documentId: String): Boolean {
+        val file = runCatching { resolveExisting(documentId) }.getOrNull() ?: return false
+        if (file == root) return false
+        return deleteSafely(file)
+    }
+
+    private fun resolveDirectory(id: String): File {
+        val file = resolveExisting(id)
+        if (!file.isDirectory) throw IOException("Directory not found")
+        return file
+    }
+
+    private fun resolveExisting(id: String): File {
+        val file = File(id)
+        val canonical = runCatching { file.canonicalFile }.getOrNull()
+            ?: throw IOException("Storage entry not found")
+        if (!canonical.isInsideRoot()) {
+            throw IOException("Storage path outside managed directory")
+        }
+        if (!canonical.exists()) throw IOException("Storage entry not found")
+        return canonical
+    }
+
+    private fun deleteSafely(file: File): Boolean {
+        if (Files.isSymbolicLink(file.toPath())) return file.delete()
+        if (file.isDirectory) {
+            val children = file.listFiles()
+            if (children != null) {
+                for (child in children) {
+                    if (!deleteSafely(child)) return false
+                }
+            }
+        }
+        return file.delete()
+    }
+
+    private fun File.isInsideRoot(): Boolean = toPath().startsWith(root.toPath())
+
+    private fun File.toDocument() = SharedDocument(
+        id = absolutePath,
+        name = name,
+        isDirectory = isDirectory,
+        sizeBytes = if (isFile) length() else null,
+    )
+
+    private fun requireSafeName(name: String) {
+        require(
+            name.isNotBlank() &&
+                name != "." &&
+                name != ".." &&
+                !name.contains('/') &&
+                !name.contains('\\') &&
+                name.none { it.isISOControl() },
+        ) { "Invalid storage name" }
+    }
+}

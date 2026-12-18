@@ -5,9 +5,7 @@ import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +20,7 @@ class SharedStorageRepositoryTest {
     val tempFolder = TemporaryFolder()
 
     private fun newSharedRepo(root: File) =
-        SharedStorageRepository(FileDocumentStore(root), root.absolutePath)
+        SharedStorageRepository(DirectFileDocumentStore(root), root.absolutePath)
 
     private fun draft(name: String = "Sample Server") = ServerDraft(
         name = name,
@@ -232,50 +230,29 @@ class SharedStorageRepositoryTest {
         assertFalse(File(root, "servers/${created.id}").exists())
         assertEquals(existing, repository.loadServer(existing.id))
     }
-}
 
-private class FileDocumentStore(private val root: File) : SharedDocumentStore {
-    override fun findChild(parentId: String, name: String): SharedDocument? =
-        listChildren(parentId).firstOrNull { it.name == name }
+    @Test
+    fun directFileStoreRejectsEscapesAndInvalidNamesAndDeletesWithinRoot() {
+        val outside = tempFolder.newFolder("outside")
+        val root = tempFolder.newFolder("shared")
+        val store = DirectFileDocumentStore(root)
 
-    override fun createDirectory(parentId: String, name: String): SharedDocument {
-        val parent = requireDirectory(parentId)
-        val target = File(parent, name)
-        if (!target.mkdir()) throw IOException("Unable to create directory")
-        return target.toSharedDocument()
+        assertThrows(IllegalArgumentException::class.java) {
+            store.findChild(root.absolutePath, "../outside")
+        }
+        assertThrows(IOException::class.java) {
+            store.listChildren(outside.absolutePath)
+        }
+        assertThrows(IOException::class.java) {
+            store.openOutputStream(File(outside, "outside.txt").absolutePath)
+        }
+
+        val created = store.createDirectory(root.absolutePath, "servers")
+        val file = store.createFile(created.id, "config.txt")
+        store.openOutputStream(file.id).use { it.write("data".toByteArray()) }
+        assertEquals(listOf("config.txt"), store.listChildren(created.id).map { it.name })
+        assertTrue(store.deleteDocument(created.id))
+        assertFalse(File(root, "servers").exists())
+        assertFalse(store.deleteDocument(root.absolutePath))
     }
-
-    override fun createFile(parentId: String, name: String): SharedDocument {
-        val parent = requireDirectory(parentId)
-        val target = File(parent, name)
-        if (!target.createNewFile()) throw IOException("Unable to create file")
-        return target.toSharedDocument()
-    }
-
-    override fun listChildren(parentId: String): List<SharedDocument> {
-        val parent = requireDirectory(parentId)
-        val children = parent.listFiles() ?: throw IOException("Unable to list directory")
-        return children.map { it.toSharedDocument() }
-    }
-
-    override fun openOutputStream(documentId: String): OutputStream {
-        return FileOutputStream(File(documentId))
-    }
-
-    override fun deleteDocument(documentId: String): Boolean {
-        return File(documentId).deleteRecursively()
-    }
-
-    private fun requireDirectory(parentId: String): File {
-        val parent = File(parentId)
-        if (!parent.isDirectory) throw IOException("Directory not found")
-        return parent
-    }
-
-    private fun File.toSharedDocument() = SharedDocument(
-        id = absolutePath,
-        name = name,
-        isDirectory = isDirectory,
-        sizeBytes = if (isFile) length() else null,
-    )
 }

@@ -1,10 +1,15 @@
 package com.tml.pockethoster.data
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
@@ -20,10 +25,37 @@ class SharedStorageManager(context: Context) {
         loadPersistedAccess()
     }
 
+    fun hasDirectAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            appContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun repositoryOrNull(): SharedStorageRepository? {
+        if (hasDirectAccess()) {
+            openDirectRepository()?.let { return it }
+        }
         val treeUri = cachedTreeUri ?: return null
         if (!hasPersistedPermission(treeUri)) return null
         return cachedRepository
+    }
+
+    private fun openDirectRepository(): SharedStorageRepository? {
+        return runCatching {
+            val root = File(
+                Environment.getExternalStorageDirectory(),
+                SharedStorageRepository.APP_DIR_NAME,
+            )
+            if (!root.isDirectory && !root.mkdirs()) {
+                throw IOException("Unable to create shared storage folder")
+            }
+            val repository = SharedStorageRepository(DirectFileDocumentStore(root), root.absolutePath)
+            repository.ensureBaseDirectories()
+            repository
+        }.getOrNull()
     }
 
     fun attachTree(treeUri: Uri): Boolean {

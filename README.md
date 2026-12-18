@@ -8,7 +8,7 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 - **Minimum SDK:** 26
 - **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
 - **Navigation:** Floating bottom bar with Home, Console, Create (+) action, Files and Profile
-- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in shared storage via Storage Access Framework
+- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in shared storage via All files access (with Storage Access Framework fallback)
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -68,7 +68,7 @@ The settings icon on a server card opens that server's dedicated settings screen
 
 ## Shared storage and Files
 
-The app uses Android's Storage Access Framework to access shared storage; it does not assume unrestricted filesystem access. Choose a shared-storage folder from the Files tab, and the app creates and manages a `tML Pocket Hoster/` directory inside it. On internal storage this is `/storage/emulated/0/tML Pocket Hoster/`.
+On Android 11 and newer, grant All files access from the Files tab; the app then automatically creates and manages `/storage/emulated/0/tML Pocket Hoster/` without requiring you to create the folder. On Android 10 and older, the app requests the storage write permission instead. Access is checked at runtime and is never assumed. If All files access is not granted, the Storage Access Framework folder picker remains available as a fallback and the app creates `tML Pocket Hoster/` inside the selected folder.
 
 Server files use the layout `tML Pocket Hoster/servers/<server-uuid>/{world,config,mods,logs}/`. The server UUID and path segments are validated before resolving directories, and navigation is restricted to the chosen app directory. Missing storage access or revoked permissions are shown as explicit states instead of failing silently.
 

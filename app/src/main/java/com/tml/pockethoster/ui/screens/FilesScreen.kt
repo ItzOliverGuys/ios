@@ -1,6 +1,12 @@
 package com.tml.pockethoster.ui.screens
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +76,7 @@ fun FilesScreen(
     onStorageChanged: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var path by rememberSaveable(
         stateSaver = listSaver<List<String>, String>(save = { it }, restore = { it }),
     ) { mutableStateOf(emptyList<String>()) }
@@ -79,19 +87,50 @@ fun FilesScreen(
     var attachFailed by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
 
+    fun refreshAccess() {
+        if (storageManager.repositoryOrNull() != null) {
+            hasAccess = true
+            attachFailed = false
+            path = emptyList()
+            refreshKey += 1
+            onStorageChanged()
+        } else {
+            attachFailed = true
+        }
+    }
+
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { refreshAccess() }
+
+    val legacyPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { refreshAccess() }
+
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
         if (uri != null) {
-            if (storageManager.attachTree(uri)) {
-                hasAccess = true
-                attachFailed = false
-                path = emptyList()
-                refreshKey += 1
-                onStorageChanged()
-            } else {
-                attachFailed = true
+            if (storageManager.attachTree(uri)) refreshAccess() else attachFailed = true
+        }
+    }
+
+    fun requestStorageAccess() {
+        attachFailed = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            try {
+                allFilesAccessLauncher.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                allFilesAccessLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                )
             }
+        } else {
+            legacyPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
 
@@ -181,6 +220,7 @@ fun FilesScreen(
             when {
                 !hasAccess -> StorageAccessPrompt(
                     attachFailed = attachFailed,
+                    onGrantAccess = { requestStorageAccess() },
                     onChooseStorage = { chooseStorage() },
                     modifier = Modifier.weight(1f),
                 )
@@ -342,6 +382,7 @@ private fun FileRow(
 @Composable
 private fun StorageAccessPrompt(
     attachFailed: Boolean,
+    onGrantAccess: () -> Unit,
     onChooseStorage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -383,7 +424,11 @@ private fun StorageAccessPrompt(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-        Button(onClick = onChooseStorage) {
+        Button(onClick = onGrantAccess) {
+            Text(stringResource(R.string.files_grant_storage_access))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(onClick = onChooseStorage) {
             Text(stringResource(R.string.files_choose_storage))
         }
     }
