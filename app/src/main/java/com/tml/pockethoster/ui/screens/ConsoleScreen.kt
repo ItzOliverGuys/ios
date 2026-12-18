@@ -8,8 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,7 +20,7 @@ import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
 
 @Composable
-fun ServersScreen(modifier: Modifier = Modifier) {
+fun ConsoleScreen(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -34,14 +33,14 @@ fun ServersScreen(modifier: Modifier = Modifier) {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
             ScreenHeader(
-                title = stringResource(R.string.servers_screen_title),
-                subtitle = stringResource(R.string.servers_screen_subtitle),
+                title = stringResource(R.string.console_title),
+                subtitle = stringResource(R.string.console_subtitle),
             )
             Spacer(modifier = Modifier.height(8.dp))
             EmptyState(
-                icon = Icons.Outlined.Dns,
-                title = stringResource(R.string.servers_empty_title),
-                description = stringResource(R.string.servers_empty_description),
+                icon = Icons.Outlined.Terminal,
+                title = stringResource(R.string.console_empty_title),
+                description = stringResource(R.string.console_empty_description),
                 modifier = Modifier.weight(1f),
             )
         }

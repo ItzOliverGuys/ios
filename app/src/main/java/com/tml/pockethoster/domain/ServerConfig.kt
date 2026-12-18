@@ -1,0 +1,116 @@
+package com.tml.pockethoster.domain
+
+enum class WorldSize {
+    SMALL,
+    MEDIUM,
+    LARGE,
+}
+
+enum class WorldDifficulty {
+    NORMAL,
+    EXPERT,
+    MASTER,
+    JOURNEY,
+}
+
+enum class ValidationIssue {
+    NAME_REQUIRED,
+    NAME_TOO_LONG,
+    NAME_INVALID,
+    WORLD_NAME_REQUIRED,
+    WORLD_NAME_TOO_LONG,
+    WORLD_NAME_INVALID,
+    SEED_TOO_LONG,
+    SEED_INVALID,
+    MAX_PLAYERS_OUT_OF_RANGE,
+    PORT_OUT_OF_RANGE,
+}
+
+data class WorldSettings(
+    val worldName: String,
+    val worldSize: WorldSize,
+    val difficulty: WorldDifficulty,
+    val seed: String,
+    val maxPlayers: Int,
+    val port: Int,
+)
+
+data class ServerConfig(
+    val id: String,
+    val name: String,
+    val software: ServerSoftware,
+    val version: String?,
+    val world: WorldSettings,
+    val createdAt: Long,
+)
+
+data class ServerDraft(
+    val name: String,
+    val software: ServerSoftware,
+    val version: String? = null,
+    val worldName: String,
+    val worldSize: WorldSize = WorldSize.SMALL,
+    val difficulty: WorldDifficulty = WorldDifficulty.NORMAL,
+    val seed: String = "",
+    val maxPlayers: Int = 8,
+    val port: Int = 7777,
+)
+
+object ServerConfigValidator {
+    const val MAX_NAME_LENGTH = 48
+    const val MAX_WORLD_NAME_LENGTH = 48
+    const val MAX_SEED_LENGTH = 64
+    const val MIN_PLAYERS = 1
+    const val MAX_PLAYERS = 255
+    const val MIN_PORT = 1
+    const val MAX_PORT = 65535
+
+    fun validateName(value: String): ValidationIssue? {
+        val trimmed = value.trim()
+        return when {
+            trimmed.isEmpty() -> ValidationIssue.NAME_REQUIRED
+            trimmed.length > MAX_NAME_LENGTH -> ValidationIssue.NAME_TOO_LONG
+            trimmed.any { it.isISOControl() } -> ValidationIssue.NAME_INVALID
+            else -> null
+        }
+    }
+
+    fun validateWorldName(value: String): ValidationIssue? {
+        val trimmed = value.trim()
+        return when {
+            trimmed.isEmpty() -> ValidationIssue.WORLD_NAME_REQUIRED
+            trimmed.length > MAX_WORLD_NAME_LENGTH -> ValidationIssue.WORLD_NAME_TOO_LONG
+            trimmed.any { it.isISOControl() } ||
+                trimmed.contains('/') ||
+                trimmed.contains('\\') ||
+                trimmed == "." ||
+                trimmed == ".." -> ValidationIssue.WORLD_NAME_INVALID
+            else -> null
+        }
+    }
+
+    fun validateSeed(value: String): ValidationIssue? {
+        val trimmed = value.trim()
+        return when {
+            trimmed.length > MAX_SEED_LENGTH -> ValidationIssue.SEED_TOO_LONG
+            trimmed.any { it.isISOControl() } -> ValidationIssue.SEED_INVALID
+            else -> null
+        }
+    }
+
+    fun validateMaxPlayers(value: Int): ValidationIssue? =
+        if (value in MIN_PLAYERS..MAX_PLAYERS) null else ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+
+    fun validatePort(value: Int): ValidationIssue? =
+        if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.PORT_OUT_OF_RANGE
+
+    fun validate(draft: ServerDraft): List<ValidationIssue> {
+        val issues = mutableListOf<ValidationIssue>()
+        validateName(draft.name)?.let(issues::add)
+        validateWorldName(draft.worldName)?.let(issues::add)
+        validateSeed(draft.seed)?.let(issues::add)
+        validateMaxPlayers(draft.maxPlayers)?.let(issues::add)
+        validatePort(draft.port)?.let(issues::add)
+        return issues
+    }
+}

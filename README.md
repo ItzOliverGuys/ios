@@ -7,7 +7,8 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 - **Application ID:** `com.tml.pockethoster`
 - **Minimum SDK:** 26
 - **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
-- **Navigation:** Floating bottom bar with Home, Servers, Create (+), Files and Profile
+- **Navigation:** Floating bottom bar with Home, Console, Create (+) action, Files and Profile
+- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -15,14 +16,14 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 ```
 app/src/main/java/com/tml/pockethoster/
 ├── MainActivity.kt
-├── data/          # planned: local persistence
-├── domain/        # planned: business logic
+├── data/          # persistent server profile repository
+├── domain/        # server models, validation and software types
 ├── service/       # planned: hosting services
 └── ui/
     ├── components/  # reusable Compose components (cards, grid, empty state)
-    ├── model/       # UI models such as server types
+    ├── model/       # UI mappings for software and world settings
     ├── navigation/  # floating bottom navigation and MainScreen
-    ├── screens/     # Home, Servers, Create, Files, Profile & Settings
+    ├── screens/     # Home, Create wizard, Console, Files, Profile & Settings
     └── theme/       # Material 3 theme and colors
 ```
 
@@ -32,10 +33,10 @@ The first visit to each bottom-navigation tab can feel slightly slower than late
 
 - No screens perform I/O, networking, heavy calculations, bitmap decoding or background work during composition.
 - Each destination is composed for the first time when selected, loading its Compose classes, Material icons and Canvas drawing path on demand.
-- The bottom bar and theme recompose with trivial work (five tabs and preallocated color schemes); there are no recomposition loops or animations.
+- The bottom bar and theme recompose with trivial work (four tabs, the Create action and preallocated color schemes); there are no recomposition loops or animations.
 - Later switches are faster because ART JIT compilation and Compose/Material caches are warm. Release builds with R8 are faster still.
 
-Tab state is preserved with `rememberSaveable` and `SaveableStateHolder`; composition is intentionally not kept alive for all five tabs to avoid holding every screen in memory.
+Tab state is preserved with `rememberSaveable` and `SaveableStateHolder`; composition is intentionally not kept alive for every tab to avoid holding every screen in memory.
 
 ## Building
 
@@ -53,6 +54,27 @@ Local build requires JDK 17 and the Android SDK (API 36):
 
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+## Server profiles
+
+The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, creates `filesDir/servers/<serverId>/`, and writes the profile atomically. Profiles are reloaded on app start.
+
+- **Version selection:** no version discovery is implemented, so no versions are invented or offered. Profiles are saved without a version.
+- **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
+- **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
+
+## Runtime compatibility
+
+Server profile creation and server launching are separate. On the target ARM64 Android device no runtime is available yet:
+
+- **Terraria Dedicated Server:** official Linux releases ship x86/x86_64 binaries only, not ARM64 Android binaries.
+- **tModLoader Dedicated Server:** Android ARM64 is not supported by the app; upstream tModLoader ARM64 Linux support is not an Android runtime and does not make the server launchable on Android.
+
+Creating a profile therefore succeeds and persists, but the app reports "Runtime unavailable" and offers no Start button or fake progress. Launching will be added only after a compatible runtime is integrated and verified.
+
 ## Scope
 
-UI foundation only: no server backend, networking, file manager, downloads or runtime features yet. Server cards use clearly labeled sample data and non-functional preview controls.
+Server profile creation and persistence only: no downloads, networking, file manager, console output or server runtime yet.
+
+## Tests
+
+Unit tests cover validation and repository persistence (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.

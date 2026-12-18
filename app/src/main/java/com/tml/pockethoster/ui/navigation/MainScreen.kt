@@ -27,33 +27,67 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
-import com.tml.pockethoster.ui.screens.CreateScreen
+import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.ui.screens.ConsoleScreen
+import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
-import com.tml.pockethoster.ui.screens.ServersScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    val repository = remember(context) { ServerRepository(context.filesDir) }
+    var servers by remember { mutableStateOf<List<ServerConfig>?>(null) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var showCreate by rememberSaveable { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     val stateHolder = rememberSaveableStateHolder()
 
-    BackHandler(enabled = selectedTab != MainTab.Home) {
+    LaunchedEffect(repository) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching { repository.loadServers() }
+        }
+        result.onSuccess { servers = it }.onFailure { loadFailed = true }
+    }
+
+    BackHandler(enabled = !showCreate && selectedTab != MainTab.Home) {
         selectedTab = MainTab.Home
+    }
+
+    if (showCreate) {
+        CreateServerScreen(
+            repository = repository,
+            onServerCreated = { created ->
+                servers = listOf(created) + (servers ?: emptyList())
+            },
+            onDone = {
+                showCreate = false
+                selectedTab = MainTab.Home
+            },
+            modifier = modifier,
+        )
+        return
     }
 
     Scaffold(
@@ -63,6 +97,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             FloatingBottomNav(
                 selectedTab = selectedTab,
                 onSelect = { selectedTab = it },
+                onCreate = { showCreate = true },
             )
         },
     ) { innerPadding ->
@@ -70,12 +105,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
             val screenModifier = Modifier.padding(innerPadding)
             when (selectedTab) {
                 MainTab.Home -> HomeScreen(
+                    servers = servers,
+                    loadFailed = loadFailed,
                     onOpenFiles = { selectedTab = MainTab.Files },
                     onOpenSettings = { selectedTab = MainTab.Settings },
                     modifier = screenModifier,
                 )
-                MainTab.Servers -> ServersScreen(modifier = screenModifier)
-                MainTab.Create -> CreateScreen(modifier = screenModifier)
+                MainTab.Console -> ConsoleScreen(modifier = screenModifier)
                 MainTab.Files -> FilesScreen(modifier = screenModifier)
                 MainTab.Settings -> SettingsScreen(modifier = screenModifier)
             }
@@ -87,6 +123,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
 private fun FloatingBottomNav(
     selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
+    onCreate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -120,22 +157,20 @@ private fun FloatingBottomNav(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MainTab.entries.forEach { tab ->
-                        if (tab == MainTab.Create) {
+                        BottomNavItem(
+                            tab = tab,
+                            selected = tab == selectedTab,
+                            onClick = { onSelect(tab) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (tab == MainTab.Console) {
                             Spacer(modifier = Modifier.weight(1f))
-                        } else {
-                            BottomNavItem(
-                                tab = tab,
-                                selected = tab == selectedTab,
-                                onClick = { onSelect(tab) },
-                                modifier = Modifier.weight(1f),
-                            )
                         }
                     }
                 }
             }
             CreateNavButton(
-                selected = selectedTab == MainTab.Create,
-                onClick = { onSelect(MainTab.Create) },
+                onClick = onCreate,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
@@ -188,7 +223,6 @@ private fun BottomNavItem(
 
 @Composable
 private fun CreateNavButton(
-    selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -198,9 +232,9 @@ private fun CreateNavButton(
             .height(88.dp)
             .clip(RoundedCornerShape(24.dp))
             .selectable(
-                selected = selected,
+                selected = false,
                 onClick = onClick,
-                role = Role.Tab,
+                role = Role.Button,
             ),
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -208,11 +242,6 @@ private fun CreateNavButton(
             modifier = Modifier.size(56.dp),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.primary,
-            border = if (selected) {
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primaryContainer)
-            } else {
-                null
-            },
             shadowElevation = 6.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -230,12 +259,7 @@ private fun CreateNavButton(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 10.dp),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
     }

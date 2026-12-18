@@ -4,7 +4,7 @@
     <string name="home_tagline">POCKET SERVER CONSOLE</string>
 
     <string name="nav_home">Home</string>
-    <string name="nav_servers">Servers</string>
+    <string name="nav_console">Console</string>
     <string name="nav_create">Create</string>
     <string name="nav_files">Files</string>
     <string name="nav_profile">Profile</string>
@@ -15,37 +15,106 @@
     <string name="coming_soon">Coming soon</string>
 
     <string name="servers_section">Servers</string>
-    <string name="sample_preview">SAMPLE PREVIEW</string>
-    <string name="sample_preview_note">Preview data only. Start and management controls are not active yet.</string>
-    <string name="sample_badge">SAMPLE</string>
-    <string name="more_options">More options</string>
-    <string name="more_options_coming_soon">More options coming soon</string>
-    <string name="player_limit">%1$d / %2$d players</string>
-    <string name="start">Start</string>
-    <string name="files_shortcut">Open files</string>
-    <string name="settings_shortcut">Open settings</string>
-
-    <string name="create_title">Create a server</string>
-    <string name="create_subtitle">Choose the dedicated server type you want to host.</string>
+    <string name="server_count">%1$d</string>
+    <string name="loading_servers">Loading servers</string>
+    <string name="servers_load_failed">Stored servers could not be loaded. Try reopening the app.</string>
+    <string name="servers_empty_title">No servers yet</string>
+    <string name="servers_empty_description">Tap + to create your first server profile.</string>
     <string name="server_type_terraria">Terraria Dedicated Server</string>
     <string name="server_type_terraria_description">Classic Terraria dedicated server for a small group of players.</string>
     <string name="server_type_tmodloader">tModLoader Dedicated Server</string>
     <string name="server_type_tmodloader_description">Modded Terraria server powered by tModLoader.</string>
-    <string name="open_setup">Open setup</string>
-    <string name="create_footnote">Choosing a type opens its setup destination. Server setup is not implemented yet.</string>
-    <string name="setup_title">Server setup</string>
-    <string name="back">Back</string>
-    <string name="setup_placeholder">Setup for %1$s will be added in a later phase. No server has been created.</string>
+    <string name="software_version_summary">Version: %1$s</string>
+    <string name="version_not_selected">Not selected</string>
+    <string name="runtime_unavailable">Runtime unavailable</string>
+    <string name="max_players_configured">Max %1$d players</string>
+    <string name="world_summary">%1$s · %2$s · %3$s</string>
+    <string name="review_port_value">Port %1$d</string>
+    <string name="files_shortcut">Open files</string>
+    <string name="settings_shortcut">Open settings</string>
 
-    <string name="servers_screen_title">Servers</string>
-    <string name="servers_screen_subtitle">Your hosted worlds will appear here.</string>
-    <string name="servers_empty_title">No servers yet</string>
-    <string name="servers_empty_description">Use the Create button to pick a server type. Your servers will be listed here once hosting is available.</string>
+    <string name="create_title">Create a server</string>
+    <string name="step_of">Step %1$d of %2$d</string>
+    <string name="back">Back</string>
+    <string name="continue_label">Continue</string>
+    <string name="edit">Edit</string>
+    <string name="create_server">Create server</string>
+    <string name="creating_profile">Creating…</string>
+
+    <string name="step_basics_title">Basic information</string>
+    <string name="step_basics_description">Name the profile and choose the server software.</string>
+    <string name="field_server_name">Server name</string>
+    <string name="name_length_hint">Up to %1$d characters</string>
+    <string name="software_section">Server software</string>
+    <string name="error_name_required">Server name is required</string>
+    <string name="error_name_too_long">Server name is too long (max %1$d characters)</string>
+    <string name="error_name_invalid">Server name contains unsupported characters</string>
+    <string name="error_world_name_required">World name is required</string>
+    <string name="error_world_name_too_long">World name is too long (max %1$d characters)</string>
+    <string name="error_world_name_invalid">World name cannot contain path characters or be . or ..</string>
+    <string name="error_seed_too_long">Seed is too long (max %1$d characters)</string>
+    <string name="error_seed_invalid">Seed contains unsupported characters</string>
+    <string name="error_max_players">Max players must be between %1$d and %2$d</string>
+    <string name="error_port">Port must be between %1$d and %2$d</string>
+
+    <string name="step_version_title">Version</string>
+    <string name="step_version_description">Choose a server version when verified versions are available.</string>
+    <string name="version_unavailable_title">Version selection is not available yet</string>
+    <string name="version_unavailable_description">Version discovery is not implemented for %1$s, so no verified versions can be shown. You can continue; the profile will be saved without a version.</string>
+    <string name="version_installed">Installed versions</string>
+    <string name="version_downloadable">Downloadable versions</string>
+    <string name="version_none_verified">None verified</string>
+
+    <string name="step_memory_title">Memory</string>
+    <string name="step_memory_description">Memory limits are only offered where the runtime supports them.</string>
+    <string name="memory_not_supported_title">Memory configuration is not available yet</string>
+    <string name="memory_not_supported_description">Configuring a per-server memory limit requires a working server runtime. That runtime is not available on Android ARM64 yet, so no memory limit will be saved.</string>
+    <string name="device_memory_reference">Device total RAM: %1$s</string>
+    <string name="device_memory_caution">Android manages available memory and may reclaim it from background apps. A server configuration never guarantees that memory will be available.</string>
+
+    <string name="step_world_title">World settings</string>
+    <string name="step_world_description">Configure the Terraria world generated for this server.</string>
+    <string name="field_world_name">World name</string>
+    <string name="field_seed_short">Seed</string>
+    <string name="field_seed">World seed (optional)</string>
+    <string name="world_size_label">World size</string>
+    <string name="difficulty_label">Difficulty</string>
+    <string name="max_players_label">Max players</string>
+    <string name="port_label">Port</string>
+    <string name="world_size_small">Small</string>
+    <string name="world_size_medium">Medium</string>
+    <string name="world_size_large">Large</string>
+    <string name="difficulty_normal">Normal</string>
+    <string name="difficulty_expert">Expert</string>
+    <string name="difficulty_master">Master</string>
+    <string name="difficulty_journey">Journey</string>
+
+    <string name="step_review_title">Review</string>
+    <string name="step_review_description">Check the configuration before creating the server profile.</string>
+    <string name="review_software">Software</string>
+    <string name="review_version">Version</string>
+    <string name="review_memory">Memory limit</string>
+    <string name="review_not_configured">Not configured</string>
+    <string name="review_random_seed">Random</string>
+    <string name="runtime_create_note">This creates a saved server profile and an app-owned data directory. It does not download server files or start a server, and the runtime is not available on Android ARM64 yet.</string>
+
+    <string name="create_failed_title">Could not create server profile</string>
+    <string name="create_failed_description">The server data directory could not be created or saved. Check storage and try again.</string>
+
+    <string name="success_title">Server profile created</string>
+    <string name="success_description">%1$s was saved and its data directory is ready.</string>
+    <string name="runtime_unavailable_profile_note">The server runtime is not available on Android ARM64 yet, so this server cannot be started. Only the saved profile exists for now.</string>
+    <string name="back_to_home">Back to Home</string>
+
+    <string name="console_title">Console</string>
+    <string name="console_subtitle">Live server output will appear here.</string>
+    <string name="console_empty_title">No console output</string>
+    <string name="console_empty_description">Start a server to see its console. A server runtime is not available yet.</string>
 
     <string name="files_title">Files</string>
     <string name="files_subtitle">Browse worlds and server files.</string>
     <string name="files_empty_title">No files to show</string>
-    <string name="files_empty_description">Files will appear here after a server is created.</string>
+    <string name="files_empty_description">Files will appear here after a server profile and runtime are available.</string>
 
     <string name="settings_title">Profile &amp; Settings</string>
     <string name="settings_subtitle">App preferences and profile options.</string>
