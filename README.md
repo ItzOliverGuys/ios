@@ -58,6 +58,8 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, creates `filesDir/servers/<serverId>/`, and writes the profile atomically. Profiles are reloaded on app start.
 
+Tapping a Home server card opens its details. From there the saved configuration can be edited and validated, or the server profile and its app-owned data directory can be permanently deleted after confirmation. Editing preserves the server ID, creation time and data directory; profile updates use an atomic replace so a failed write does not overwrite the existing configuration.
+
 - **Version selection:** no version discovery is implemented, so no versions are invented or offered. Profiles are saved without a version.
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
@@ -73,8 +75,8 @@ Creating a profile therefore succeeds and persists, but the app reports "Runtime
 
 ## Scope
 
-Server profile creation and persistence only: no downloads, networking, file manager, console output or server runtime yet.
+Server profile creation, details, editing, deletion and persistence only: no downloads, networking, file manager, console output or server runtime yet.
 
 ## Tests
 
-Unit tests cover validation and repository persistence (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+Unit tests cover validation, repository persistence, profile updates and deletion safety (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.

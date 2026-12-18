@@ -11,6 +11,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.UUID
 
@@ -30,6 +33,11 @@ class ServerRepository(filesDir: File) {
             .mapNotNull { dir -> runCatching { readConfig(dir) }.getOrNull() }
             .sortedByDescending { it.createdAt }
             .toList()
+    }
+
+    fun loadServer(id: String): ServerConfig? {
+        val serverDir = resolveServerDir(id) ?: return null
+        return runCatching { readConfig(serverDir) }.getOrNull()
     }
 
     fun createServer(draft: ServerDraft): ServerConfig {
@@ -68,6 +76,47 @@ class ServerRepository(filesDir: File) {
         }
     }
 
+    fun updateServer(id: String, draft: ServerDraft): ServerConfig {
+        val issues = ServerConfigValidator.validate(draft)
+        if (issues.isNotEmpty()) {
+            throw IllegalArgumentException("Invalid server configuration: ${issues.joinToString()}")
+        }
+
+        val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(serverDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = ServerConfig(
+            id = existing.id,
+            name = draft.name.trim(),
+            software = draft.software,
+            version = draft.version?.trim()?.takeIf { it.isNotEmpty() } ?: existing.version,
+            world = WorldSettings(
+                worldName = draft.worldName.trim(),
+                worldSize = draft.worldSize,
+                difficulty = draft.difficulty,
+                seed = draft.seed.trim(),
+                maxPlayers = draft.maxPlayers,
+                port = draft.port,
+            ),
+            createdAt = existing.createdAt,
+        )
+
+        try {
+            writeConfig(serverDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    fun deleteServer(id: String) {
+        val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
+        if (!serverDir.exists()) return
+        if (!serverDir.deleteRecursively() || serverDir.exists()) {
+            throw IOException("Unable to delete server data directory")
+        }
+    }
+
     private fun writeConfig(serverDir: File, server: ServerConfig) {
         val properties = Properties().apply {
             setProperty(KEY_ID, server.id)
@@ -85,11 +134,38 @@ class ServerRepository(filesDir: File) {
 
         val target = File(serverDir, CONFIG_FILE_NAME)
         val temp = File(serverDir, "$CONFIG_FILE_NAME.tmp")
-        FileOutputStream(temp).use { properties.store(it, null) }
-        if (!temp.renameTo(target)) {
+        try {
+            FileOutputStream(temp).use { properties.store(it, null) }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } catch (error: Exception) {
             temp.delete()
-            throw IOException("Unable to write server configuration")
+            throw if (error is IOException) error else IOException("Unable to write server configuration", error)
         }
+    }
+
+    private fun resolveServerDir(id: String): File? {
+        if (id.isBlank() || id == "." || id == ".." ||
+            id.contains('/') || id.contains('\\') || id.any { it.isISOControl() }
+        ) {
+            return null
+        }
+        val canonicalServersDir = runCatching { serversDir.canonicalFile }.getOrNull() ?: return null
+        val serverDir = File(canonicalServersDir, id)
+        val canonicalServerDir = runCatching { serverDir.canonicalFile }.getOrNull() ?: return null
+        return canonicalServerDir.takeIf { it.parentFile == canonicalServersDir }
     }
 
     private fun readConfig(serverDir: File): ServerConfig? {

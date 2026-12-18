@@ -50,6 +50,7 @@ import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
+import com.tml.pockethoster.ui.screens.ServerDetailsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,6 +62,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var servers by remember { mutableStateOf<List<ServerConfig>?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
+    var selectedServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     val stateHolder = rememberSaveableStateHolder()
 
@@ -71,7 +73,17 @@ fun MainScreen(modifier: Modifier = Modifier) {
         result.onSuccess { servers = it }.onFailure { loadFailed = true }
     }
 
-    BackHandler(enabled = !showCreate && selectedTab != MainTab.Home) {
+    LaunchedEffect(selectedServerId, servers) {
+        val id = selectedServerId
+        val loaded = servers
+        if (id != null && loaded != null && loaded.none { it.id == id }) {
+            selectedServerId = null
+        }
+    }
+
+    BackHandler(
+        enabled = !showCreate && selectedServerId == null && selectedTab != MainTab.Home,
+    ) {
         selectedTab = MainTab.Home
     }
 
@@ -85,6 +97,29 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 showCreate = false
                 selectedTab = MainTab.Home
             },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val selectedServer = selectedServerId?.let { id ->
+        servers?.firstOrNull { it.id == id }
+    }
+    if (selectedServer != null) {
+        ServerDetailsScreen(
+            server = selectedServer,
+            repository = repository,
+            onServerUpdated = { updated ->
+                servers = servers?.map { server ->
+                    if (server.id == updated.id) updated else server
+                }
+            },
+            onServerDeleted = { deletedId ->
+                servers = servers?.filterNot { it.id == deletedId }
+                selectedServerId = null
+                selectedTab = MainTab.Home
+            },
+            onBack = { selectedServerId = null },
             modifier = modifier,
         )
         return
@@ -107,6 +142,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 MainTab.Home -> HomeScreen(
                     servers = servers,
                     loadFailed = loadFailed,
+                    onOpenServer = { selectedServerId = it.id },
                     onOpenFiles = { selectedTab = MainTab.Files },
                     onOpenSettings = { selectedTab = MainTab.Settings },
                     modifier = screenModifier,

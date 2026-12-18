@@ -5,7 +5,9 @@ import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import java.io.File
+import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -102,5 +104,151 @@ class ServerRepositoryTest {
 
         val reloaded = repository.loadServers()
         assertEquals(listOf(created), reloaded)
+    }
+
+    @Test
+    fun loadServerReturnsSavedProfileAndNullForMissingOrCorruptProfile() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val created = repository.createServer(draft())
+        val corrupt = repository.createServer(draft(name = "Corrupt"))
+
+        assertEquals(created, repository.loadServer(created.id))
+        assertNull(repository.loadServer("missing"))
+        assertNull(repository.loadServer("../outside"))
+
+        File(filesDir, "servers/${corrupt.id}/server.properties").writeText("not a valid config")
+        assertNull(repository.loadServer(corrupt.id))
+    }
+
+    @Test
+    fun updateServerPersistsChangesPreservingIdentityDataDirectoryAndOtherProfiles() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val original = repository.createServer(draft(name = "Original", worldName = "Old World"))
+        val other = repository.createServer(draft(name = "Other", software = ServerSoftware.TMODLOADER))
+
+        val marker = File(filesDir, "servers/${original.id}/world.wld")
+        marker.writeText("existing world data")
+
+        val updated = repository.updateServer(
+            original.id,
+            draft(
+                name = "  Updated Server  ",
+                software = ServerSoftware.TMODLOADER,
+                worldName = "  New World  ",
+            ).copy(
+                worldSize = WorldSize.SMALL,
+                difficulty = WorldDifficulty.JOURNEY,
+                seed = "new-seed",
+                maxPlayers = 20,
+                port = 9999,
+            ),
+        )
+
+        assertEquals(original.id, updated.id)
+        assertEquals(original.createdAt, updated.createdAt)
+        assertEquals("Updated Server", updated.name)
+        assertEquals(ServerSoftware.TMODLOADER, updated.software)
+        assertEquals("New World", updated.world.worldName)
+        assertEquals(WorldSize.SMALL, updated.world.worldSize)
+        assertEquals(WorldDifficulty.JOURNEY, updated.world.difficulty)
+        assertEquals("new-seed", updated.world.seed)
+        assertEquals(20, updated.world.maxPlayers)
+        assertEquals(9999, updated.world.port)
+        assertEquals("existing world data", marker.readText())
+
+        val reloadedRepository = ServerRepository(filesDir)
+        assertEquals(updated, reloadedRepository.loadServer(original.id))
+        assertEquals(other, reloadedRepository.loadServer(other.id))
+        assertEquals(2, reloadedRepository.loadServers().size)
+    }
+
+    @Test
+    fun updateServerRejectsInvalidConfigurationAndLeavesProfileUnchanged() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val original = repository.createServer(draft())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.updateServer(
+                original.id,
+                draft(name = " ", worldName = "bad/world").copy(maxPlayers = 0, port = 70000),
+            )
+        }
+
+        assertEquals(original, ServerRepository(filesDir).loadServer(original.id))
+    }
+
+    @Test
+    fun updateServerFailsSafelyForMissingOrCorruptedProfile() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val corrupt = repository.createServer(draft(name = "Corrupt"))
+        val corruptFile = File(filesDir, "servers/${corrupt.id}/server.properties")
+        corruptFile.writeText("not a valid config")
+
+        assertThrows(IOException::class.java) {
+            repository.updateServer(corrupt.id, draft(name = "Renamed"))
+        }
+        assertEquals("not a valid config", corruptFile.readText())
+
+        assertThrows(IOException::class.java) {
+            repository.updateServer("missing", draft(name = "Renamed"))
+        }
+        assertFalse(File(filesDir, "servers/missing").exists())
+    }
+
+    @Test
+    fun deleteServerRemovesOnlySelectedProfileAndItsDirectory() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val selected = repository.createServer(draft(name = "Selected"))
+        val other = repository.createServer(draft(name = "Other"))
+        val selectedDir = File(filesDir, "servers/${selected.id}")
+        File(selectedDir, "world.wld").writeText("data to delete")
+
+        repository.deleteServer(selected.id)
+
+        assertFalse(selectedDir.exists())
+        assertNull(repository.loadServer(selected.id))
+        assertEquals(other, repository.loadServer(other.id))
+        assertTrue(File(filesDir, "servers/${other.id}").isDirectory)
+        assertEquals(listOf(other), repository.loadServers())
+    }
+
+    @Test
+    fun deleteServerRejectsUnsafeIdsAndDoesNotDeleteOutsideServersDirectory() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val outside = File(filesDir, "outside").apply { mkdirs() }
+        val marker = File(outside, "keep.txt").apply { writeText("keep") }
+
+        listOf(
+            "",
+            ".",
+            "..",
+            "../outside",
+            "nested/server",
+            outside.absolutePath,
+        ).forEach { unsafeId ->
+            assertThrows(IllegalArgumentException::class.java) {
+                repository.deleteServer(unsafeId)
+            }
+        }
+
+        assertTrue(outside.isDirectory)
+        assertEquals("keep", marker.readText())
+    }
+
+    @Test
+    fun deleteServerOnMissingProfileIsNoOpAndLeavesOtherProfilesUntouched() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val other = repository.createServer(draft(name = "Other"))
+
+        repository.deleteServer("missing")
+
+        assertEquals(other, repository.loadServer(other.id))
     }
 }

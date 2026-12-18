@@ -38,11 +38,13 @@ import com.tml.pockethoster.ui.model.labelRes
 @Composable
 fun ServerCard(
     server: ServerConfig,
+    onClick: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
+        onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -33,6 +33,21 @@
     <string name="files_shortcut">Open files</string>
     <string name="settings_shortcut">Open settings</string>
 
+    <string name="server_details_title">Server details</string>
+    <string name="configuration_section">Saved configuration</string>
+    <string name="edit_server">Edit server</string>
+    <string name="edit_server_title">Edit server</string>
+    <string name="cancel">Cancel</string>
+    <string name="save_changes">Save changes</string>
+    <string name="saving_changes">Saving…</string>
+    <string name="edit_failed_title">Could not update server profile</string>
+    <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>
+    <string name="delete_server">Delete server</string>
+    <string name="delete_server_confirm_title">Delete server?</string>
+    <string name="delete_server_confirm_description">This permanently deletes “%1$s”, its saved profile, and its app-owned data directory. This cannot be undone.</string>
+    <string name="deleting_profile">Deleting…</string>
+    <string name="delete_failed">Could not delete this server. Nothing was removed.</string>
+
     <string name="create_title">Create a server</string>
     <string name="step_of">Step %1$d of %2$d</string>
     <string name="back">Back</string>

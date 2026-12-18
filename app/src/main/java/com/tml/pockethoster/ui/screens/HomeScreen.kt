@@ -45,6 +45,7 @@ import com.tml.pockethoster.ui.components.ServerCard
 fun HomeScreen(
     servers: List<ServerConfig>?,
     loadFailed: Boolean,
+    onOpenServer: (ServerConfig) -> Unit,
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -72,6 +73,7 @@ fun HomeScreen(
                 else -> items(servers, key = { it.id }) { server ->
                     ServerCard(
                         server = server,
+                        onClick = { onOpenServer(server) },
                         onOpenFiles = onOpenFiles,
                         onOpenSettings = onOpenSettings,
                     )

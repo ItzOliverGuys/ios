@@ -425,7 +425,7 @@ private fun StepHeading(title: String, description: String) {
 }
 
 @Composable
-private fun ValidationMessage(message: String) {
+internal fun ValidationMessage(message: String) {
     Text(
         text = message,
         style = MaterialTheme.typography.bodySmall,
@@ -434,7 +434,7 @@ private fun ValidationMessage(message: String) {
 }
 
 @Composable
-private fun issueMessage(issue: ValidationIssue): String = when (issue) {
+internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
     ValidationIssue.NAME_REQUIRED -> stringResource(R.string.error_name_required)
     ValidationIssue.NAME_TOO_LONG -> stringResource(
         R.string.error_name_too_long,
