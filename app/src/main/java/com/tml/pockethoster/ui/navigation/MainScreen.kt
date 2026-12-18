@@ -51,6 +51,7 @@ import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
+import com.tml.pockethoster.ui.screens.ServerSettingsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +64,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var loadFailed by remember { mutableStateOf(false) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var selectedServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSettingsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     val stateHolder = rememberSaveableStateHolder()
 
@@ -82,7 +84,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
     }
 
     BackHandler(
-        enabled = !showCreate && selectedServerId == null && selectedTab != MainTab.Home,
+        enabled = !showCreate &&
+            selectedServerId == null &&
+            selectedSettingsServerId == null &&
+            selectedTab != MainTab.Home,
     ) {
         selectedTab = MainTab.Home
     }
@@ -97,6 +102,22 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 showCreate = false
                 selectedTab = MainTab.Home
             },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val settingsServerId = selectedSettingsServerId
+    if (settingsServerId != null) {
+        ServerSettingsScreen(
+            serverId = settingsServerId,
+            repository = repository,
+            onServerUpdated = { updated ->
+                servers = servers?.map { server ->
+                    if (server.id == updated.id) updated else server
+                }
+            },
+            onBack = { selectedSettingsServerId = null },
             modifier = modifier,
         )
         return
@@ -144,7 +165,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     loadFailed = loadFailed,
                     onOpenServer = { selectedServerId = it.id },
                     onOpenFiles = { selectedTab = MainTab.Files },
-                    onOpenSettings = { selectedTab = MainTab.Settings },
+                    onOpenServerSettings = { selectedSettingsServerId = it.id },
                     modifier = screenModifier,
                 )
                 MainTab.Console -> ConsoleScreen(modifier = screenModifier)

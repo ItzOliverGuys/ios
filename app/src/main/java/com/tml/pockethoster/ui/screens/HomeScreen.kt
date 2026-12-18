@@ -47,7 +47,7 @@ fun HomeScreen(
     loadFailed: Boolean,
     onOpenServer: (ServerConfig) -> Unit,
     onOpenFiles: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenServerSettings: (ServerConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -75,7 +75,7 @@ fun HomeScreen(
                         server = server,
                         onClick = { onOpenServer(server) },
                         onOpenFiles = onOpenFiles,
-                        onOpenSettings = onOpenSettings,
+                        onOpenSettings = { onOpenServerSettings(server) },
                     )
                 }
             }

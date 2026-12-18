@@ -60,6 +60,8 @@ The Create (+) action opens a five-step wizard: basic information, version, memo
 
 Tapping a Home server card opens its details. From there the saved configuration can be edited and validated, or the server profile and its app-owned data directory can be permanently deleted after confirmation. Editing preserves the server ID, creation time, selected software and data directory; software is chosen only during creation and shown read-only afterward. Profile updates use an atomic replace so a failed write does not overwrite the existing configuration.
 
+The settings icon on a server card opens that server's dedicated settings screen directly, loaded by its UUID from `ServerRepository`. Settings are grouped into General (name, read-only software and saved version), World and Network, with validation and immediate updates to Home and Server Details. The global Profile tab remains separate for app-wide settings.
+
 - **Version selection:** no version discovery is implemented, so no versions are invented or offered. Profiles are saved without a version.
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.

@@ -164,6 +164,59 @@ class ServerRepositoryTest {
     }
 
     @Test
+    fun serverSettingsLoadAndSavePreserveIdentitySoftwareVersionAndOtherProfiles() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val terraria = repository.createServer(
+            draft(name = "Terraria", software = ServerSoftware.TERRARIA, worldName = "Alpha")
+                .copy(version = "1.4.4.9"),
+        )
+        val tmodloader = repository.createServer(
+            draft(name = "tModLoader", software = ServerSoftware.TMODLOADER, worldName = "Beta")
+                .copy(version = "2026.1"),
+        )
+        val marker = File(filesDir, "servers/${terraria.id}/world.wld")
+        marker.writeText("keep")
+
+        val loaded = requireNotNull(ServerRepository(filesDir).loadServer(terraria.id))
+        assertNotNull(loaded)
+        assertEquals("1.4.4.9", loaded.version)
+
+        val saved = repository.updateServer(
+            loaded.id,
+            ServerDraft(
+                name = "Terraria Settings Updated",
+                software = loaded.software,
+                version = loaded.version,
+                worldName = "Gamma",
+                worldSize = WorldSize.MEDIUM,
+                difficulty = WorldDifficulty.EXPERT,
+                seed = "settings-seed",
+                maxPlayers = 24,
+                port = 7778,
+            ),
+        )
+
+        assertEquals(loaded.id, saved.id)
+        assertEquals(loaded.createdAt, saved.createdAt)
+        assertEquals(loaded.software, saved.software)
+        assertEquals(loaded.version, saved.version)
+        assertEquals("Terraria Settings Updated", saved.name)
+        assertEquals("Gamma", saved.world.worldName)
+        assertEquals(WorldSize.MEDIUM, saved.world.worldSize)
+        assertEquals(WorldDifficulty.EXPERT, saved.world.difficulty)
+        assertEquals("settings-seed", saved.world.seed)
+        assertEquals(24, saved.world.maxPlayers)
+        assertEquals(7778, saved.world.port)
+        assertEquals("keep", marker.readText())
+
+        val reloaded = ServerRepository(filesDir)
+        assertEquals(saved, reloaded.loadServer(terraria.id))
+        assertEquals(tmodloader, reloaded.loadServer(tmodloader.id))
+        assertEquals(2, reloaded.loadServers().size)
+    }
+
+    @Test
     fun updateServerRejectsSoftwareChangeAndPreservesStoredSoftware() {
         val filesDir = tempFolder.newFolder("files")
         val repository = ServerRepository(filesDir)

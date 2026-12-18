@@ -31,7 +31,17 @@
     <string name="world_summary">%1$s · %2$s · %3$s</string>
     <string name="review_port_value">Port %1$d</string>
     <string name="files_shortcut">Open files</string>
-    <string name="settings_shortcut">Open settings</string>
+    <string name="settings_shortcut">Open server settings</string>
+
+    <string name="server_settings_title">Server settings</string>
+    <string name="settings_section_general">General</string>
+    <string name="settings_section_world">World</string>
+    <string name="settings_section_network">Network</string>
+    <string name="settings_loading">Loading server settings…</string>
+    <string name="settings_load_failed_title">Could not load server settings</string>
+    <string name="settings_load_failed_description">This server profile is missing or unreadable. Return to Home and try again.</string>
+    <string name="version_setting_label">Server version</string>
+    <string name="version_read_only_hint">Version is saved with this profile and cannot be edited here.</string>
 
     <string name="server_details_title">Server details</string>
     <string name="configuration_section">Saved configuration</string>
