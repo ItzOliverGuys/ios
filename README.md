@@ -8,7 +8,7 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 - **Minimum SDK:** 26
 - **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
 - **Navigation:** Floating bottom bar with Home, Console, Create (+) action, Files and Profile
-- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in a shared-storage folder chosen through the Storage Access Framework (no broad storage permission)
+- **Persistence:** everything in private app storage: server profiles in `filesDir/profiles/<serverId>/server.properties`, server files in `filesDir/servers/<serverId>/`. Server files are shared with other apps through the system file picker by a `DocumentsProvider` (no storage permissions at all)
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -16,8 +16,9 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 ```
 app/src/main/java/com/tml/pockethoster/
 ├── MainActivity.kt
-├── data/          # persistent server profile repository
+├── data/          # server profiles, private file storage, migration
 ├── domain/        # server models, validation and software types
+├── provider/      # DocumentsProvider exposing servers/ to the system file picker
 ├── service/       # planned: hosting services
 └── ui/
     ├── components/  # reusable Compose components (cards, grid, empty state)
@@ -56,7 +57,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Server profiles
 
-The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, creates `filesDir/servers/<serverId>/`, and writes the profile atomically. Profiles are reloaded on app start. Metadata and settings always remain in private app storage.
+The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, writes the profile atomically to `filesDir/profiles/<serverId>/server.properties` and creates the server's empty files folder `filesDir/servers/<serverId>/`. Profiles are reloaded on app start. Metadata and settings always remain in private app storage.
 
 Tapping a Home server card opens its details. From there the saved configuration can be edited and validated, or the server profile and its app-owned data directory can be permanently deleted after confirmation. Editing preserves the server ID, creation time, selected software and data directory; software is chosen only during creation and shown read-only afterward. Profile updates use an atomic replace so a failed write does not overwrite the existing configuration.
 
@@ -66,27 +67,45 @@ The settings icon on a server card opens that server's dedicated settings screen
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
 
-## Shared storage and Files
+## Private storage and the system file picker
 
-The app requests no storage permissions. Shared files are reached only through the Storage Access Framework (SAF): the first time you open the Files tab, choose a folder with the system folder picker. The app takes a persisted read/write grant for that folder only, so access survives restarts; it is re-checked every time and never assumed. Inside the chosen folder the app uses `tML Pocket Hoster/`:
+The app requests no storage permissions (no `MANAGE_EXTERNAL_STORAGE`, no legacy storage access, no root). Everything lives in private app storage:
 
-- If the folder you pick is itself named `tML Pocket Hoster`, it is used as-is.
-- If it contains a `tML Pocket Hoster` folder, that folder is adopted.
-- Otherwise `tML Pocket Hoster/` is created inside it.
+```
+filesDir/
+├── servers/<server-uuid>/   server files only — the one folder shared with other apps
+├── profiles/<server-uuid>/server.properties   server profiles (never shared)
+└── migration/               journal and staging for moving files from the old shared folder
+```
 
-An existing folder is never duplicated, and nothing in it is moved, changed or deleted. Picking the `servers` folder by mistake is refused with a message instead of nesting a second copy inside it. Choosing a new folder releases the grant for the previous one.
+A new server's folder is created empty; the app adds no `world`, `config`, `mods` or `logs` folders of its own. Profiles, settings and migration state are kept outside `servers/`, so nothing but server files is ever exposed. Versions before Phase 3.5 kept each profile at `servers/<uuid>/server.properties`; on first use it is copied to `profiles/<uuid>/`, read back, and only then removed from the server folder (an interrupted move is finished next time, and a `server.properties` that is not this app's own profile, e.g. one written by server software, is never touched).
 
-**Upgrading from All files access.** Earlier builds used All files access (`MANAGE_EXTERNAL_STORAGE`) and kept files in `/storage/emulated/0/tML Pocket Hoster/`. That permission and its settings redirect are removed. After updating, the Files tab asks you to choose a folder once; the picker opens at the existing `tML Pocket Hoster` folder when it is there. Pick that folder (or the folder containing it) and your existing `servers/<uuid>/` folders and files are used in place. Server profiles are unaffected either way, as they live in private app storage.
+### Document provider ("Open from" in the system picker)
 
-If the grant is later revoked (for example the folder was removed or access cleared in system settings), the Files tab shows "Storage access was removed" and asks you to choose the folder again; operations that hit a revoked permission report it instead of failing silently.
+`com.tml.pockethoster.provider.ServerDocumentsProvider` (authority `com.tml.pockethoster.documents`) exposes `filesDir/servers/` and nothing else through the Storage Access Framework, so the Files app and any app's file picker can browse and change server files while they stay in private storage.
 
-Server files use the layout `tML Pocket Hoster/servers/<server-uuid>/`. A new server's folder is created empty; the app adds no subfolders of its own, since the folder's contents come from the server files themselves. Folders already inside an existing server folder (including `world`, `config`, `mods` and `logs` from earlier versions) are left untouched and treated like any other folder. The server UUID and path segments are validated before resolving directories, and navigation is restricted to the chosen app directory. Missing storage access or revoked permissions are shown as explicit states instead of failing silently.
+- **One provider, one root:** root ID `tml-pocket-hoster-servers`, title **tML Pocket Hoster — Servers**, summary "N servers", available space reported, flags `FLAG_SUPPORTS_CREATE | FLAG_SUPPORTS_IS_CHILD | FLAG_LOCAL_ONLY | FLAG_SUPPORTS_SEARCH`.
+- **Server folders show the server's name** (from its profile); their document IDs stay UUID-based (`servers/<uuid>/…`), so renaming a server never breaks a grant. A folder without a profile shows its UUID.
+- **Operations:** list, open for read/write (`r`, `w`, `wt`, `wa`, `rw`, `rwt`), create files and folders, rename, delete, copy, move, search and `isChildDocument` (so apps can be granted a whole server folder). Rows carry display name, MIME type, size, last-modified time and accurate `FLAG_SUPPORTS_WRITE / DELETE / RENAME / MOVE / COPY / REMOVE` and `FLAG_DIR_SUPPORTS_CREATE` flags.
+- **Rules:** server folders themselves can be filled but not renamed, moved or deleted from outside the app (they belong to profiles; delete a server from the app instead). Nothing can be created at the top level. Copies and moves stay inside one server, like in the app. Nothing is overwritten: new, renamed, copied and moved items get a free `name (1).ext` name.
+- **Safety:** document IDs are never trusted. Every segment is validated, the second must be a server UUID, the resolved path must stay inside the canonical `servers/` folder, and no part of it may be a symbolic link, so `..`, absolute paths and links cannot reach profiles, other private files or another server. Deletes never follow links. Missing or invalid documents fail with `FileNotFoundException`; refused operations with `UnsupportedOperationException`.
+- **Change notifications:** the provider notifies the folder (and the roots when a server is added or removed) after every change, including when a writer closes a file. The in-app Files screen announces its own changes the same way and watches the provider, so both show the same real files after a refresh — there is no second copy and nothing to sync.
+- The manifest registers it with `android:exported="true"`, `android:grantUriPermissions="true"`, `android:permission="android.permission.MANAGE_DOCUMENTS"` and the `android.content.action.DOCUMENTS_PROVIDER` intent filter.
 
-Existing profiles keep their private metadata. When shared access is granted, non-metadata files from legacy `filesDir/servers/<serverId>/` directories are copied into the matching shared server directory without overwriting existing shared files or deleting the originals.
+All path and ID logic lives in the plain-Kotlin `ServerDocumentTree`, which the unit tests exercise directly.
+
+### Moving files from the old shared folder
+
+Phase 3.4 kept server files in a shared folder chosen with the system folder picker (`…/tML Pocket Hoster/servers/<uuid>/`). They are copied into `filesDir/servers/<uuid>/`:
+
+- **Automatically**, on start, when the folder chosen in the earlier version still has its persisted grant.
+- **"Import from old location"** (the icon next to refresh on the Files tab, and a prompt when the old folder can no longer be read): pick the old `tML Pocket Hoster` folder, its `servers` folder or the folder containing it. Without a grant the app cannot read shared files at all and asks for no broad permission to do so; the picker's grant is used once and not kept.
+
+Only folders named with the UUID of an existing server are copied (UUIDs and profiles stay as they are); other folders are reported and left. Each file is copied to a staging folder outside `servers/`, its SHA-256 (and reported size) checked against the source, and only then renamed into place, so an interrupted run never leaves a half-written file among server files. Nothing in private storage is overwritten: identical files count as done, different ones are reported as conflicts and kept. Failures are per item and reported ("Moved N files…, K items could not be moved…"); running again copies only what is missing (a journal in `filesDir/migration/` records progress and completion). When there is no old data this is a no-op. **The originals are never deleted**: the Files tab says they were left in the old folder and can be deleted once you have checked your servers. After a complete automatic migration the old folder's grant is released.
 
 ### Files screen
 
-The Files tab is organised by server, never by storage folder. Its root lists your servers **by name** (from the saved server profiles) as cards showing the item count and when the folder last changed, with a search bar that filters the list. Tapping a server, or the folder icon on its Home card, opens that server's own folder as the root, showing whatever it holds (a new server's folder starts empty). The shared `servers/<uuid>` layout behind it is never shown, and you cannot browse up into it or into another server's folder.
+The Files tab is organised by server, never by storage folder. It works on the private `servers/` folder directly, so there is no folder to choose first. Its root lists your servers **by name** (from the saved server profiles) as cards showing the item count and when the folder last changed, with a search bar that filters the list. Tapping a server, or the folder icon on its Home card, opens that server's own folder as the root, showing whatever it holds (a new server's folder starts empty). The `servers/<uuid>` layout behind it is never shown, and you cannot browse up into it or into another server's folder.
 
 - **Navigation:** breadcrumbs read `Home › {server name} › subfolder…`; tapping Home returns to the server list. Android back leaves selection first, then clears the search, then goes up one folder, and from a server's root returns to the server list. Open sheets close first.
 - **Listing:** folders and files are rounded cards with type icons; folders show `N items · 5 hr. ago`, files show size and type (e.g. `9 B · Text`, `1.3 KB · Config`). Sort chips: Name, Newest, Largest (folders always first).
@@ -99,19 +118,18 @@ The Files tab is organised by server, never by storage folder. Its root lists yo
 
 ### File operations and safety
 
-All operations go through `ServerFiles` (scoped to one server) and `SharedStorageRepository`, on top of the persisted SAF folder (unit tests run the same repository on a plain-file store):
+All operations go through `ServerFiles` (scoped to one server) and `SharedStorageRepository`, on top of a file store rooted at `filesDir` and confined to its `servers/` child (`PrivateServerStorage.repository`), so profiles and other private data cannot be reached from the Files screen. Unit tests run the same repository on the same store:
 
 - `ServerFiles` takes only paths relative to the server's folder and validates every segment before joining it onto `servers/<uuid>`, so browsing, search, copy, cut/paste, Move to..., ZIP, import and export cannot leave that server. The repository additionally refuses any copy, move or ZIP whose source and destination are in different servers, and refuses creating items outside a server folder.
-- Every path segment is validated, so `..`, separators and control characters are rejected and nothing outside `tML Pocket Hoster/` can be reached. File names are also checked for reserved characters, trailing dots or spaces and length.
+- Every path segment is validated, so `..`, separators and control characters are rejected and nothing outside `servers/` can be reached. File names are also checked for reserved characters, trailing dots or spaces and length.
 - Nothing is overwritten: creating or renaming onto an existing name fails, while copy, move, ZIP, import and export pick a free `name (1).ext` style name.
-- Rename succeeds only when the storage provider confirms it: the item is read back and must carry the new name inside the same folder. `DocumentsContract.renameDocument()` returning null is not taken as success on its own, a provider that cannot rename gives a clear error, and an unchanged name is reported as a failure.
 - Multi-item copy, move, delete and ZIP handle each item on its own. A request that is invalid as a whole (a protected item, another server, a bad destination) changes nothing; otherwise items that fail are listed with their reason while the rest still complete, and the snackbar says so, e.g. "Copied 3 of 5 items. 2 failed: …". These are not transactions: items that succeeded stay done.
 - Copy is recursive. A failed item's partial copy (file or folder) is removed and its source is untouched.
 - Move uses the provider's native move when supported and otherwise copies, verifies the copy against the original (same item types, every folder's items, and file sizes where the provider reports them) and only then deletes the original. If verification fails the copy is removed and the original kept. If the original cannot be deleted and is still complete, the copy is removed; if it was only partly deleted, both are kept and the error says so, so no data is lost. Folders cannot be copied or moved into themselves or their subfolders.
 - ZIP writes a real archive that preserves the folder structure (one item is named after itself, several become `Archive.zip`). Every item is read through before the archive is created: unreadable items are left out and reported, the rest are archived, and when nothing can be read no archive is created. A failure while writing removes the incomplete archive.
-- Export uses the system document picker: a single file is saved with "Create document", anything else is written into a folder you choose. No broad storage access is assumed.
+- Import and export use the system pickers: import files ("Open documents") or a whole folder ("Open document tree"); export a single file with "Create document", anything else into a folder you choose. Each pick grants access to that pick only.
 - Nothing can be added to the managed root or directly to `servers/`, which only hold app-managed structure. The `servers/` folder and each server's own folder cannot be renamed, moved or deleted from the Files screen; everything inside a server's folder can.
-- Revoked permissions are reported as such (a revoked grant is not reported as a plain "could not delete") and return the screen to the storage access prompt.
+- Symbolic links are never followed out of `servers/`, and deletes remove a link itself, never its target.
 
 ## Runtime compatibility
 
@@ -124,8 +142,10 @@ Creating a profile therefore succeeds and persists, but the app reports "Runtime
 
 ## Scope
 
-Server profile creation, details, editing, deletion, persistence, shared storage layout, and file management in the Files tab (browse, search, create folders and empty text files, import, export, copy, cut/move, ZIP, rename, delete). Not yet: editing file contents, opening files in other apps, extracting ZIPs, downloads, networking, console output or a server runtime.
+Server profile creation, details, editing, deletion, persistence, private storage layout with system file picker access, migration from the old shared folder, and file management in the Files tab (browse, search, create folders and empty text files, import, export, copy, cut/move, ZIP, rename, delete). Not yet: editing file contents inside the app, extracting ZIPs, downloads, networking, console output or a server runtime.
 
 ## Tests
 
-Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation (a new server folder is empty), former layout folders such as `world` being freely renamed, moved and deleted, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-verify-delete fallback, partial multi-item copy/move/delete/ZIP results, cleanup after failed copies, originals kept when a move cannot be verified or completed, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures), the SAF rename check (provider returning null, throwing, renaming in place or to another name), persisted-permission checks for missing, revoked and read-only grants, adopting an existing `tML Pocket Hoster` folder without duplicating it, and server confinement (cross-server and out-of-server destinations rejected, navigation stops at the server root, search scoped to one server, sort modes) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+**Unit tests** (`./gradlew testDebugUnitTest`, run in CI before building) cover validation, profile persistence, updates and deletion safety; moving profiles out of server folders (interrupted moves, foreign `server.properties`, unreadable profiles never overwritten); the private store's confinement to `servers/` (profiles and links unreachable); file operations (create, rename, delete, recursive copy, move with copy-verify-delete fallback, partial multi-item results, ZIP, import/export, search, invalid destinations, permission failures); server confinement; the document provider core `ServerDocumentTree` (stable root ID and title, only server folders at the root with server names, profiles never exposed, listing with names/MIME types/sizes/dates/flags, invalid IDs, `..` and absolute-path traversal, symbolic links, missing files, create/mkdir/rename/delete/copy/move/search, no overwrites, concurrent creates, in-app and provider changes on the same files); and the migration (UUID-preserving copy, originals kept, no overwrites, conflicts, unknown folders, partial failure and retry, interrupted runs with staging leftovers, size/hash verification, revoked access, no-op without old data).
+
+**Instrumentation tests** (`app/src/androidTest`, `./gradlew connectedDebugAndroidTest`) run the real provider through `ContentResolver`/`DocumentsContract`: exactly one registered provider with the right manifest attributes, one root with the stable ID/title/flags, root listing by server name, profiles unreachable, create/write/read/rename/delete, folders, refused operations on server folders and the top level, copy/move, search, tree grants confined to their folder, missing and invalid documents, change notifications (provider and in-app), in-app Files and provider on the same files, concurrent creates, and migration results visible through the provider. CI compiles them (`assembleDebugAndroidTest`) and runs them on an emulator.

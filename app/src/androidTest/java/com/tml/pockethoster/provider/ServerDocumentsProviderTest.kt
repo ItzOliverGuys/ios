@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.DocumentsContract
@@ -286,7 +288,19 @@ class ServerDocumentsProviderTest {
         serverFile("world").mkdirs()
         serverFile("world/UniqueBossName.wld").writeText("x")
         val uri = DocumentsContract.buildSearchDocumentsUri(authority, ServerDocumentTree.ROOT_ID, "uniquebossname")
-        assertEquals(listOf("$serverDocId/world/UniqueBossName.wld"), rows(uri).map { it.id })
+        // Android 10+ passes the search as query arguments (as the system picker does).
+        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val args = Bundle().apply { putString(DocumentsContract.QUERY_ARG_DISPLAY_NAME, "uniquebossname") }
+            resolver.query(uri, null, args, null)
+        } else {
+            resolver.query(uri, null, null, null, null)
+        }
+        val ids = requireNotNull(cursor).use {
+            val result = ArrayList<String>()
+            while (it.moveToNext()) result += it.getString(it.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID))
+            result
+        }
+        assertEquals(listOf("$serverDocId/world/UniqueBossName.wld"), ids)
     }
 
     // --- Trees, invalid IDs, missing files --------------------------------------------------------
