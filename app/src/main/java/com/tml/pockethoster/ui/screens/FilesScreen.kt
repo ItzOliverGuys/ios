@@ -2,16 +2,19 @@ package com.tml.pockethoster.ui.screens
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -39,11 +42,13 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -53,16 +58,18 @@ import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -78,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,11 +102,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.data.DirectoryEntry
 import com.tml.pockethoster.data.ExportFolder
+import com.tml.pockethoster.data.FileSortMode
 import com.tml.pockethoster.data.SearchResult
+import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.SharedDocument
 import com.tml.pockethoster.data.SharedStorageManager
-import com.tml.pockethoster.data.SharedStorageRepository
 import com.tml.pockethoster.data.TreeExportFolder
 import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.data.UriImportSource
@@ -106,23 +116,30 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.ui.components.EmptyState
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
+import com.tml.pockethoster.ui.model.icon
+import com.tml.pockethoster.ui.model.labelRes
 import java.io.IOException
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The single sheet or dialog shown by the Files screen; only one can be open at a time. */
+/** The single sheet or dialog shown by a server's Files view; only one can be open at a time. */
 private sealed interface FilesOverlay {
     data object Add : FilesOverlay
     data class NameInput(val mode: NameSheetMode, val initialName: String) : FilesOverlay
     data class MoveTo(val sources: List<List<String>>) : FilesOverlay
     data class ConfirmDelete(val paths: List<List<String>>) : FilesOverlay
+    data class ItemActions(val path: List<String>, val entry: DirectoryEntry) : FilesOverlay
+    data class Details(val path: List<String>, val entry: DirectoryEntry) : FilesOverlay
 }
 
 private enum class ClipboardMode { Copy, Cut }
 
+/** Copied or cut items. Paths are relative to the server the clipboard belongs to. */
 private data class FilesClipboard(
     val mode: ClipboardMode,
     val paths: List<List<String>>,
@@ -130,103 +147,33 @@ private data class FilesClipboard(
 
 private val pathSaver = listSaver<List<String>, String>(save = { it }, restore = { it })
 
+/**
+ * Files tab. Its root lists the user's servers by name; opening one shows that server's own
+ * folder as the root of everything (browsing, search, copy, move, import), so the shared
+ * `servers/<id>` layout behind it is never shown or reachable.
+ */
 @Composable
 fun FilesScreen(
     storageManager: SharedStorageManager,
     servers: List<ServerConfig>?,
+    openServerId: String?,
+    onOpenServer: (String?) -> Unit,
     onStorageChanged: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val resolver = context.contentResolver
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    var path by rememberSaveable(stateSaver = pathSaver) { mutableStateOf(emptyList<String>()) }
     var hasAccess by remember { mutableStateOf(storageManager.repositoryOrNull() != null) }
-    var entries by remember { mutableStateOf<List<SharedDocument>>(emptyList()) }
-    var loading by remember { mutableStateOf(hasAccess) }
-    var loadFailed by remember { mutableStateOf(false) }
     var attachFailed by remember { mutableStateOf(false) }
-    var refreshKey by remember { mutableStateOf(0) }
-
-    var query by rememberSaveable { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-
-    var selection by rememberSaveable(stateSaver = pathSaver) { mutableStateOf(emptyList<String>()) }
-    var clipboard by remember { mutableStateOf<FilesClipboard?>(null) }
-    var overlay by remember { mutableStateOf<FilesOverlay?>(null) }
-    var sheetBusy by remember { mutableStateOf(false) }
-    var sheetError by remember { mutableStateOf<String?>(null) }
-    var busyMessage by remember { mutableStateOf<String?>(null) }
-    var busyProgress by remember { mutableStateOf<Float?>(null) }
-    var pendingExport by remember { mutableStateOf<List<List<String>>>(emptyList()) }
-
-    val serverNames = remember(servers) { servers.orEmpty().associate { it.id to it.name } }
-    fun segmentLabel(index: Int, segment: String): String =
-        if (index == 1 && path.firstOrNull() == SharedStorageRepository.SERVERS_DIR_NAME) {
-            serverNames[segment] ?: segment
-        } else {
-            segment
-        }
-
-    fun navigateTo(newPath: List<String>) {
-        path = newPath
-        selection = emptyList()
-    }
-
-    fun openOverlay(next: FilesOverlay) {
-        if (overlay != null || busyMessage != null) return
-        sheetError = null
-        sheetBusy = false
-        overlay = next
-    }
-
-    fun errorText(error: Throwable): String = when (error) {
-        is SecurityException -> context.getString(R.string.files_permission_denied)
-        else -> error.message?.takeIf { it.isNotBlank() }
-            ?: context.getString(R.string.files_operation_error)
-    }
+    var accessRevision by remember { mutableStateOf(0) }
 
     fun refreshAccess() {
         if (storageManager.repositoryOrNull() != null) {
             hasAccess = true
             attachFailed = false
-            navigateTo(emptyList())
-            refreshKey += 1
+            accessRevision += 1
             onStorageChanged()
         } else {
             attachFailed = true
-        }
-    }
-
-    /** Runs [block] off the main thread with progress, feedback and a refresh afterwards. */
-    fun runOperation(
-        progressText: String,
-        successText: (Any?) -> String,
-        block: (SharedStorageRepository) -> Any?,
-    ) {
-        if (busyMessage != null) return
-        val repository = storageManager.repositoryOrNull()
-        if (repository == null) {
-            hasAccess = false
-            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_permission_denied)) }
-            return
-        }
-        busyMessage = progressText
-        busyProgress = null
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { block(repository) } }
-            busyMessage = null
-            busyProgress = null
-            refreshKey += 1
-            result
-                .onSuccess { snackbarHostState.showSnackbar(successText(it)) }
-                .onFailure {
-                    if (it is SecurityException && storageManager.repositoryOrNull() == null) hasAccess = false
-                    snackbarHostState.showSnackbar(errorText(it))
-                }
         }
     }
 
@@ -246,6 +193,337 @@ fun FilesScreen(
         }
     }
 
+    fun requestStorageAccess() {
+        attachFailed = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            try {
+                allFilesAccessLauncher.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            legacyPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    fun chooseStorage() {
+        attachFailed = false
+        val initial = runCatching {
+            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:")
+        }.getOrNull()
+        try {
+            storageTreeLauncher.launch(initial)
+        } catch (_: ActivityNotFoundException) {
+            attachFailed = true
+        }
+    }
+
+    // A server that no longer exists (deleted elsewhere) cannot stay open.
+    LaunchedEffect(openServerId, servers) {
+        val loaded = servers ?: return@LaunchedEffect
+        if (openServerId != null && loaded.none { it.id == openServerId }) onOpenServer(null)
+    }
+
+    val openServer = openServerId?.let { id -> servers?.firstOrNull { it.id == id } }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        GridBackground(modifier = Modifier.matchParentSize())
+        when {
+            !hasAccess -> Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                ScreenHeader(
+                    title = stringResource(R.string.files_title),
+                    subtitle = stringResource(R.string.files_subtitle),
+                )
+                StorageAccessPrompt(
+                    attachFailed = attachFailed,
+                    onGrantAccess = { requestStorageAccess() },
+                    onChooseStorage = { chooseStorage() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            openServer != null -> key(openServer.id, accessRevision) {
+                ServerFilesBrowser(
+                    storageManager = storageManager,
+                    server = openServer,
+                    onExit = { onOpenServer(null) },
+                    onAccessLost = { hasAccess = false },
+                    onChooseStorage = { chooseStorage() },
+                )
+            }
+            else -> FilesRoot(
+                storageManager = storageManager,
+                servers = servers,
+                accessRevision = accessRevision,
+                onOpenServer = { onOpenServer(it.id) },
+                onAccessLost = { hasAccess = false },
+            )
+        }
+    }
+}
+
+/** Files root: the user's servers, listed by name. */
+@Composable
+private fun FilesRoot(
+    storageManager: SharedStorageManager,
+    servers: List<ServerConfig>?,
+    accessRevision: Int,
+    onOpenServer: (ServerConfig) -> Unit,
+    onAccessLost: () -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var summaries by remember { mutableStateOf<Map<String, DirectoryEntry>>(emptyMap()) }
+    var refreshKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(servers, accessRevision, refreshKey) {
+        val loaded = servers ?: return@LaunchedEffect
+        val repository = storageManager.repositoryOrNull()
+        if (repository == null) {
+            onAccessLost()
+            return@LaunchedEffect
+        }
+        summaries = withContext(Dispatchers.IO) {
+            loaded.mapNotNull { server ->
+                runCatching { repository.serverDirectorySummary(server.id) }.getOrNull()
+                    ?.let { server.id to it }
+            }.toMap()
+        }
+    }
+
+    BackHandler(enabled = query.isNotEmpty()) { query = "" }
+
+    val visible = servers.orEmpty().filter {
+        query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)
+    }
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ScreenHeader(
+                title = stringResource(R.string.files_title),
+                subtitle = stringResource(R.string.files_subtitle),
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { refreshKey += 1 }) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.files_refresh),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        FilesSearchBar(
+            query = query,
+            placeholder = stringResource(R.string.files_search_servers_placeholder),
+            onQueryChange = { query = it },
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Breadcrumbs(labels = emptyList(), onHome = {}, onNavigate = {})
+        Spacer(modifier = Modifier.height(10.dp))
+        when {
+            servers == null -> FilesLoading(modifier = Modifier.weight(1f))
+            servers.isEmpty() -> EmptyState(
+                icon = Icons.Outlined.Folder,
+                title = stringResource(R.string.files_no_servers_title),
+                description = stringResource(R.string.files_no_servers_description),
+                modifier = Modifier.weight(1f),
+            )
+            visible.isEmpty() -> EmptyState(
+                icon = Icons.Outlined.Search,
+                title = stringResource(R.string.files_no_results),
+                description = stringResource(R.string.files_no_servers_match),
+                modifier = Modifier.weight(1f),
+            )
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(visible, key = { it.id }) { server ->
+                    ServerFolderCard(
+                        server = server,
+                        summary = summaries[server.id],
+                        onClick = { onOpenServer(server) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerFolderCard(
+    server: ServerConfig,
+    summary: DirectoryEntry?,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconTile(icon = server.software.icon(), highlighted = true, size = 44)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = server.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detail = summary?.let { folderDetail(context, it.childCount, it.document.lastModified) }
+                    ?: stringResource(server.software.labelRes())
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = primary.copy(alpha = 0.8f),
+            )
+        }
+    }
+}
+
+/** One server's files. The server's folder is the root; nothing above it is reachable. */
+@Composable
+private fun ServerFilesBrowser(
+    storageManager: SharedStorageManager,
+    server: ServerConfig,
+    onExit: () -> Unit,
+    onAccessLost: () -> Unit,
+    onChooseStorage: () -> Unit,
+) {
+    val context = LocalContext.current
+    val resolver = context.contentResolver
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Server-relative path: empty is the server's own folder.
+    var path by rememberSaveable(stateSaver = pathSaver) { mutableStateOf(emptyList<String>()) }
+    var entries by remember { mutableStateOf<List<DirectoryEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var sortMode by rememberSaveable { mutableStateOf(FileSortMode.Name) }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable(stateSaver = pathSaver) { mutableStateOf(emptyList<String>()) }
+    var clipboard by remember { mutableStateOf<FilesClipboard?>(null) }
+    var overlay by remember { mutableStateOf<FilesOverlay?>(null) }
+    var sheetBusy by remember { mutableStateOf(false) }
+    var sheetError by remember { mutableStateOf<String?>(null) }
+    var busyMessage by remember { mutableStateOf<String?>(null) }
+    var busyProgress by remember { mutableStateOf<Float?>(null) }
+    var pendingExport by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+
+    fun filesOrNull(): ServerFiles? =
+        storageManager.repositoryOrNull()?.let { ServerFiles(it, server.id) }
+
+    fun clearSelection() {
+        selection = emptyList()
+        selectionMode = false
+    }
+
+    fun navigateTo(newPath: List<String>) {
+        path = newPath
+        clearSelection()
+    }
+
+    fun goUp() {
+        val parent = ServerFiles.parentOf(path)
+        if (parent == null) onExit() else navigateTo(parent)
+    }
+
+    fun openOverlay(next: FilesOverlay) {
+        if (overlay != null || busyMessage != null) return
+        sheetError = null
+        sheetBusy = false
+        overlay = next
+    }
+
+    /** Closes the current sheet and opens [next] in its place, so two never show together. */
+    fun replaceOverlay(next: FilesOverlay) {
+        overlay = null
+        openOverlay(next)
+    }
+
+    fun errorText(error: Throwable): String = when (error) {
+        is SecurityException -> context.getString(R.string.files_permission_denied)
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.files_operation_error)
+    }
+
+    /** Runs [block] off the main thread with progress, feedback and a refresh afterwards. */
+    fun runOperation(
+        successText: (Any?) -> String,
+        block: (ServerFiles) -> Any?,
+    ) {
+        if (busyMessage != null) return
+        val files = filesOrNull()
+        if (files == null) {
+            onAccessLost()
+            return
+        }
+        busyMessage = context.getString(R.string.files_progress)
+        busyProgress = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { block(files) } }
+            busyMessage = null
+            busyProgress = null
+            refreshKey += 1
+            result
+                .onSuccess { snackbarHostState.showSnackbar(successText(it)) }
+                .onFailure {
+                    if (it is SecurityException && storageManager.repositoryOrNull() == null) onAccessLost()
+                    snackbarHostState.showSnackbar(errorText(it))
+                }
+        }
+    }
+
+    fun launchSafely(launch: () -> Unit) {
+        try {
+            launch()
+        } catch (_: ActivityNotFoundException) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_picker_unavailable)) }
+        }
+    }
+
     val importFilesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -253,10 +531,9 @@ fun FilesScreen(
         val target = path
         val sources = uris.map { UriImportSource(resolver, it) }
         runOperation(
-            progressText = context.getString(R.string.files_progress),
             successText = { context.getString(R.string.files_imported, (it as? Int) ?: 0) },
-        ) { repository ->
-            repository.importItems(sources, target) { done, total ->
+        ) { files ->
+            files.importItems(sources, target) { done, total ->
                 busyMessage = context.getString(R.string.files_importing, done, total)
                 busyProgress = if (total > 0) done.toFloat() / total else null
             }.size
@@ -269,12 +546,11 @@ fun FilesScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val target = path
         runOperation(
-            progressText = context.getString(R.string.files_progress),
             successText = { context.getString(R.string.files_imported, (it as? Int) ?: 0) },
-        ) { repository ->
+        ) { files ->
             val source = TreeImportSource.fromTree(resolver, uri)
             var count = 0
-            repository.importItems(listOf(source), target) { done, total ->
+            files.importItems(listOf(source), target) { done, total ->
                 count = total
                 busyMessage = context.getString(R.string.files_importing, done, total)
                 busyProgress = if (total > 0) done.toFloat() / total else null
@@ -289,13 +565,10 @@ fun FilesScreen(
         val paths = pendingExport
         pendingExport = emptyList()
         if (uri == null || paths.size != 1) return@rememberLauncherForActivityResult
-        runOperation(
-            progressText = context.getString(R.string.files_progress),
-            successText = { context.getString(R.string.files_export_done) },
-        ) { repository ->
+        runOperation(successText = { context.getString(R.string.files_export_done) }) { files ->
             val output = resolver.openOutputStream(uri, "wt")
                 ?: throw IOException(context.getString(R.string.files_export_error))
-            output.use { repository.exportFile(paths.single(), it) }
+            output.use { files.exportFile(paths.single(), it) }
         }
     }
 
@@ -305,366 +578,298 @@ fun FilesScreen(
         val paths = pendingExport
         pendingExport = emptyList()
         if (uri == null || paths.isEmpty()) return@rememberLauncherForActivityResult
-        runOperation(
-            progressText = context.getString(R.string.files_progress),
-            successText = { context.getString(R.string.files_export_done) },
-        ) { repository ->
+        runOperation(successText = { context.getString(R.string.files_export_done) }) { files ->
             val destination: ExportFolder = TreeExportFolder.fromTree(resolver, uri)
-            repository.exportItems(paths, destination)
+            files.exportItems(paths, destination)
         }
     }
 
-    fun requestStorageAccess() {
-        attachFailed = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}"),
-            )
-            try {
-                allFilesAccessLauncher.launch(intent)
-            } catch (_: ActivityNotFoundException) {
-                allFilesAccessLauncher.launch(
-                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                )
-            }
+    fun export(paths: List<List<String>>, documents: List<SharedDocument>) {
+        val single = documents.singleOrNull()
+        pendingExport = paths
+        if (single != null && !single.isDirectory) {
+            launchSafely { exportFileLauncher.launch(single.name) }
         } else {
-            legacyPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            launchSafely { exportTreeLauncher.launch(null) }
         }
     }
 
-    fun chooseStorage() {
-        attachFailed = false
-        val initial = runCatching {
-            DocumentsContract.buildDocumentUri(
-                "com.android.externalstorage.documents",
-                "primary:",
-            )
-        }.getOrNull()
-        storageTreeLauncher.launch(initial)
-    }
-
-    fun launchSafely(launch: () -> Unit) {
-        try {
-            launch()
-        } catch (_: ActivityNotFoundException) {
-            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_picker_unavailable)) }
+    fun zip(paths: List<List<String>>) {
+        val target = path
+        runOperation(successText = { context.getString(R.string.files_zip_done) }) { files ->
+            files.zip(paths, target)
         }
     }
 
-    LaunchedEffect(path, hasAccess, refreshKey) {
-        if (!hasAccess) {
-            loading = false
-            entries = emptyList()
-            loadFailed = false
-            return@LaunchedEffect
-        }
-        val repository = storageManager.repositoryOrNull()
-        if (repository == null) {
-            hasAccess = false
-            loading = false
-            entries = emptyList()
-            loadFailed = false
+    LaunchedEffect(path, refreshKey) {
+        val files = filesOrNull()
+        if (files == null) {
+            onAccessLost()
             return@LaunchedEffect
         }
         if (entries.isEmpty()) loading = true
         loadFailed = false
+        val target = path
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                repository.ensureBaseDirectories()
-                repository.listDirectory(path)
+                if (target.isEmpty()) files.ensureExists()
+                files.listEntries(target)
             }
         }
         loading = false
         result.onSuccess { loaded ->
             entries = loaded
-            val names = loaded.map { it.name }.toSet()
+            val names = loaded.map { it.document.name }.toSet()
             selection = selection.filter { it in names }
         }.onFailure {
             entries = emptyList()
-            selection = emptyList()
+            clearSelection()
             loadFailed = true
-            if (storageManager.repositoryOrNull() == null) hasAccess = false
+            if (storageManager.repositoryOrNull() == null) onAccessLost()
         }
     }
 
-    LaunchedEffect(query, path, hasAccess, refreshKey) {
+    LaunchedEffect(query, path, refreshKey) {
         val trimmed = query.trim()
-        if (!hasAccess || trimmed.isEmpty()) {
+        if (trimmed.isEmpty()) {
             searchResults = emptyList()
             searching = false
             return@LaunchedEffect
         }
         searching = true
         delay(250)
-        val repository = storageManager.repositoryOrNull()
+        val files = filesOrNull()
+        val target = path
         val result = withContext(Dispatchers.IO) {
-            runCatching { repository?.search(path, trimmed).orEmpty() }
+            runCatching { files?.search(target, trimmed).orEmpty() }
         }
         searching = false
         searchResults = result.getOrDefault(emptyList())
     }
 
-    // Back: close selection first, then search, then go up one folder. Sheets handle their own back.
-    BackHandler(enabled = path.isNotEmpty() && selection.isEmpty() && query.isEmpty()) {
-        navigateTo(path.dropLast(1))
-    }
-    BackHandler(enabled = query.isNotEmpty() && selection.isEmpty()) { query = "" }
-    BackHandler(enabled = selection.isNotEmpty()) { selection = emptyList() }
+    val inSelection = selectionMode || selection.isNotEmpty()
 
+    // Back: leave selection first, then search, then go up; at the server root, back to the server list.
+    BackHandler(enabled = !inSelection && query.isEmpty()) { goUp() }
+    BackHandler(enabled = query.isNotEmpty() && !inSelection) { query = "" }
+    BackHandler(enabled = inSelection) { clearSelection() }
+
+    val sortedEntries = remember(entries, sortMode) { ServerFiles.sort(entries, sortMode) }
     val selectedPaths = selection.map { path + it }
-    val selectedDocuments = entries.filter { it.name in selection }
-    val anyProtected = selectedPaths.any { SharedStorageRepository.isProtectedPath(it) }
+    val selectedDocuments = entries.map { it.document }.filter { it.name in selection }
+    val anyProtected = selectedPaths.any { ServerFiles.isProtected(it) }
     val canRemove = selectedDocuments.isNotEmpty() && !anyProtected && selectedDocuments.all { it.canDelete }
-    val canCreateHere = SharedStorageRepository.canCreateIn(path)
     val busy = busyMessage != null
-    val addTargetName = when {
-        path.size >= 2 && path.first() == SharedStorageRepository.SERVERS_DIR_NAME -> segmentLabel(1, path[1])
-        path.isEmpty() -> SharedStorageRepository.APP_DIR_NAME
-        else -> path.last()
-    }
+    val hasSelection = selection.isNotEmpty()
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        GridBackground(modifier = Modifier.matchParentSize())
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            if (selection.isNotEmpty()) {
+            if (inSelection) {
                 SelectionHeader(
                     count = selection.size,
-                    allSelected = selection.size == entries.size,
-                    onClear = { selection = emptyList() },
-                    onSelectAll = { selection = entries.map { it.name } },
+                    allSelected = entries.isNotEmpty() && selection.size == entries.size,
+                    onClose = { clearSelection() },
+                    onSelectAll = { selection = entries.map { it.document.name } },
+                    onClearAll = { selection = emptyList() },
                 )
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (path.isNotEmpty()) {
-                        IconButton(onClick = { navigateTo(path.dropLast(1)) }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.files_up),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        ScreenHeader(
-                            title = stringResource(R.string.files_title),
-                            subtitle = stringResource(R.string.files_subtitle),
+                    IconButton(onClick = { goUp() }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.files_up),
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    if (hasAccess) {
-                        IconButton(onClick = { refreshKey += 1 }, enabled = !busy) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.files_refresh),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ScreenHeader(
+                        title = stringResource(R.string.files_title),
+                        subtitle = server.name,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { refreshKey += 1 }, enabled = !busy) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.files_refresh),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.weight(1f)) {
+                    FilesSearchBar(
+                        query = query,
+                        placeholder = stringResource(R.string.files_search_placeholder),
+                        onQueryChange = {
+                            query = it
+                            if (it.isNotEmpty()) clearSelection()
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                ToolbarIconButton(
+                    icon = Icons.Outlined.CheckBox,
+                    description = stringResource(R.string.files_select_mode),
+                    active = inSelection,
+                    enabled = !busy && query.isEmpty() && !loadFailed,
+                    onClick = { if (inSelection) clearSelection() else selectionMode = true },
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                ToolbarIconButton(
+                    icon = Icons.Filled.Add,
+                    description = stringResource(R.string.files_add),
+                    active = false,
+                    enabled = !busy && !loadFailed,
+                    onClick = { openOverlay(FilesOverlay.Add) },
+                )
+            }
+            if (query.isBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SortChips(selected = sortMode, onSelect = { sortMode = it })
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Breadcrumbs(
+                labels = listOf(server.name) + path,
+                onHome = { onExit() },
+                onNavigate = { depth -> navigateTo(path.take(depth)) },
+            )
+            busyMessage?.let { message ->
+                Spacer(modifier = Modifier.height(8.dp))
+                OperationProgress(message = message, progress = busyProgress)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                when {
+                    query.isNotBlank() -> SearchResultsList(
+                        results = searchResults,
+                        searching = searching,
+                        locationLabel = { result ->
+                            (listOf(server.name) + result.path.dropLast(1)).joinToString(" › ")
+                        },
+                        onOpen = { result ->
+                            query = ""
+                            if (result.document.isDirectory) {
+                                navigateTo(result.path)
+                            } else {
+                                navigateTo(result.path.dropLast(1))
+                                openOverlay(FilesOverlay.ItemActions(result.path, DirectoryEntry(result.document, null)))
+                            }
+                        },
+                    )
+                    loading -> FilesLoading(modifier = Modifier.fillMaxSize())
+                    loadFailed -> FilesLoadFailed(
+                        onRetry = { refreshKey += 1 },
+                        onChooseStorage = onChooseStorage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    entries.isEmpty() -> EmptyState(
+                        icon = Icons.Outlined.Folder,
+                        title = stringResource(R.string.files_empty_title),
+                        description = stringResource(R.string.files_empty_description),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(sortedEntries, key = { it.document.id }) { entry ->
+                            val name = entry.document.name
+                            val selected = name in selection
+                            FileRow(
+                                entry = entry,
+                                selected = selected,
+                                selectionMode = inSelection,
+                                onClick = {
+                                    when {
+                                        busy -> Unit
+                                        inSelection -> selection = if (selected) selection - name else selection + name
+                                        entry.document.isDirectory -> navigateTo(path + name)
+                                        else -> openOverlay(FilesOverlay.ItemActions(path + name, entry))
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!busy) {
+                                        selectionMode = true
+                                        selection = if (selected) selection - name else selection + name
+                                    }
+                                },
+                                onMore = { openOverlay(FilesOverlay.ItemActions(path + name, entry)) },
                             )
                         }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            if (!hasAccess) {
-                StorageAccessPrompt(
-                    attachFailed = attachFailed,
-                    onGrantAccess = { requestStorageAccess() },
-                    onChooseStorage = { chooseStorage() },
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                FilesSearchBar(
-                    query = query,
-                    onQueryChange = {
-                        query = it
-                        if (it.isNotEmpty()) selection = emptyList()
+            val currentClipboard = clipboard
+            if (inSelection) {
+                Spacer(modifier = Modifier.height(8.dp))
+                SelectionToolbar(
+                    enabled = !busy && hasSelection,
+                    actions = buildList {
+                        add(ToolbarAction(Icons.Outlined.ContentCopy, R.string.files_action_copy) {
+                            clipboard = FilesClipboard(ClipboardMode.Copy, selectedPaths)
+                            clearSelection()
+                        })
+                        if (!hasSelection || canRemove) {
+                            add(ToolbarAction(Icons.Outlined.ContentCut, R.string.files_action_cut) {
+                                clipboard = FilesClipboard(ClipboardMode.Cut, selectedPaths)
+                                clearSelection()
+                            })
+                            add(ToolbarAction(Icons.AutoMirrored.Outlined.DriveFileMove, R.string.files_action_move) {
+                                openOverlay(FilesOverlay.MoveTo(selectedPaths))
+                            })
+                        }
+                        add(ToolbarAction(Icons.Outlined.FolderZip, R.string.files_action_zip) {
+                            zip(selectedPaths)
+                            clearSelection()
+                        })
+                        add(ToolbarAction(Icons.Outlined.FileUpload, R.string.files_action_export) {
+                            export(selectedPaths, selectedDocuments)
+                        })
+                        val single = selectedDocuments.singleOrNull()
+                        if (single != null && single.canRename && !anyProtected) {
+                            add(ToolbarAction(Icons.Outlined.DriveFileRenameOutline, R.string.files_action_rename) {
+                                openOverlay(FilesOverlay.NameInput(NameSheetMode.Rename, single.name))
+                            })
+                        }
+                        if (!hasSelection || canRemove) {
+                            add(ToolbarAction(Icons.Outlined.Delete, R.string.files_action_delete, destructive = true) {
+                                openOverlay(FilesOverlay.ConfirmDelete(selectedPaths))
+                            })
+                        }
                     },
                 )
+            } else if (currentClipboard != null) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Breadcrumbs(
-                    segments = path.mapIndexed { index, segment -> segmentLabel(index, segment) },
-                    onNavigate = { depth -> navigateTo(path.take(depth)) },
-                )
-                busyMessage?.let { message ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OperationProgress(message = message, progress = busyProgress)
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        query.isNotBlank() -> SearchResultsList(
-                            results = searchResults,
-                            searching = searching,
-                            nameLabel = { result ->
-                                val p = result.path
-                                if (p.size == 2 && p.first() == SharedStorageRepository.SERVERS_DIR_NAME) {
-                                    serverNames[p[1]] ?: p[1]
-                                } else {
-                                    p.last()
-                                }
-                            },
-                            fullPathLabel = { result ->
-                                result.path.dropLast(1).mapIndexed { index, segment ->
-                                    if (index == 1 && result.path.first() == SharedStorageRepository.SERVERS_DIR_NAME) {
-                                        serverNames[segment] ?: segment
-                                    } else {
-                                        segment
-                                    }
-                                }.joinToString(" / ").ifEmpty { SharedStorageRepository.APP_DIR_NAME }
-                            },
-                            onOpen = { result ->
-                                query = ""
-                                if (result.document.isDirectory) {
-                                    navigateTo(result.path)
-                                } else {
-                                    navigateTo(result.path.dropLast(1))
-                                    selection = listOf(result.path.last())
-                                }
-                            },
-                        )
-                        loading -> FilesLoading(modifier = Modifier.fillMaxSize())
-                        loadFailed -> FilesLoadFailed(
-                            onRetry = { refreshKey += 1 },
-                            onChooseStorage = { chooseStorage() },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        entries.isEmpty() -> EmptyState(
-                            icon = Icons.Outlined.Folder,
-                            title = stringResource(R.string.files_empty_title),
-                            description = stringResource(R.string.files_empty_description),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 88.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(entries, key = { it.id }) { entry ->
-                                val selected = entry.name in selection
-                                FileRow(
-                                    entry = entry,
-                                    label = segmentLabel(path.size, entry.name),
-                                    selected = selected,
-                                    selectionMode = selection.isNotEmpty(),
-                                    onClick = {
-                                        when {
-                                            busy -> Unit
-                                            selection.isNotEmpty() -> selection = if (selected) {
-                                                selection - entry.name
-                                            } else {
-                                                selection + entry.name
-                                            }
-                                            entry.isDirectory -> navigateTo(path + entry.name)
-                                            else -> selection = listOf(entry.name)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!busy) {
-                                            selection = if (selected) selection - entry.name else selection + entry.name
-                                        }
-                                    },
+                ClipboardBar(
+                    clipboard = currentClipboard,
+                    canPaste = !busy && !loadFailed,
+                    onPaste = {
+                        val target = path
+                        val pending = currentClipboard
+                        runOperation(
+                            successText = {
+                                context.getString(
+                                    if (pending.mode == ClipboardMode.Copy) R.string.files_copied else R.string.files_moved,
                                 )
+                            },
+                        ) { files ->
+                            if (pending.mode == ClipboardMode.Copy) {
+                                files.copy(pending.paths, target)
+                            } else {
+                                files.move(pending.paths, target)
                             }
                         }
-                    }
-                    if (selection.isEmpty() && clipboard == null && query.isBlank() && canCreateHere && !loadFailed) {
-                        FloatingActionButton(
-                            onClick = { openOverlay(FilesOverlay.Add) },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = 8.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = RoundedCornerShape(18.dp),
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.files_add))
-                        }
-                    }
-                }
-                val currentClipboard = clipboard
-                if (selection.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    SelectionToolbar(
-                        enabled = !busy,
-                        actions = buildList {
-                            add(ToolbarAction(Icons.Outlined.ContentCopy, R.string.files_action_copy) {
-                                clipboard = FilesClipboard(ClipboardMode.Copy, selectedPaths)
-                                selection = emptyList()
-                            })
-                            if (canRemove) {
-                                add(ToolbarAction(Icons.Outlined.ContentCut, R.string.files_action_cut) {
-                                    clipboard = FilesClipboard(ClipboardMode.Cut, selectedPaths)
-                                    selection = emptyList()
-                                })
-                                add(ToolbarAction(Icons.AutoMirrored.Outlined.DriveFileMove, R.string.files_action_move) {
-                                    openOverlay(FilesOverlay.MoveTo(selectedPaths))
-                                })
-                            }
-                            if (canCreateHere) {
-                                add(ToolbarAction(Icons.Outlined.FolderZip, R.string.files_action_zip) {
-                                    val sources = selectedPaths
-                                    runOperation(
-                                        progressText = context.getString(R.string.files_progress),
-                                        successText = { context.getString(R.string.files_zip_done) },
-                                    ) { repository -> repository.zipItems(sources, path) }
-                                    selection = emptyList()
-                                })
-                            }
-                            add(ToolbarAction(Icons.Outlined.FileUpload, R.string.files_action_export) {
-                                val single = selectedDocuments.singleOrNull()
-                                pendingExport = selectedPaths
-                                if (single != null && !single.isDirectory) {
-                                    launchSafely { exportFileLauncher.launch(single.name) }
-                                } else {
-                                    launchSafely { exportTreeLauncher.launch(null) }
-                                }
-                            })
-                            val single = selectedDocuments.singleOrNull()
-                            if (single != null && single.canRename && !anyProtected) {
-                                add(ToolbarAction(Icons.Outlined.DriveFileRenameOutline, R.string.files_action_rename) {
-                                    openOverlay(FilesOverlay.NameInput(NameSheetMode.Rename, single.name))
-                                })
-                            }
-                            if (canRemove) {
-                                add(ToolbarAction(Icons.Outlined.Delete, R.string.files_action_delete, destructive = true) {
-                                    openOverlay(FilesOverlay.ConfirmDelete(selectedPaths))
-                                })
-                            }
-                        },
-                    )
-                } else if (currentClipboard != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ClipboardBar(
-                        clipboard = currentClipboard,
-                        canPaste = canCreateHere && !busy && !loadFailed,
-                        onPaste = {
-                            val target = path
-                            val pending = currentClipboard
-                            runOperation(
-                                progressText = context.getString(R.string.files_progress),
-                                successText = {
-                                    context.getString(
-                                        if (pending.mode == ClipboardMode.Copy) R.string.files_copied else R.string.files_moved,
-                                    )
-                                },
-                            ) { repository ->
-                                if (pending.mode == ClipboardMode.Copy) {
-                                    repository.copyItems(pending.paths, target)
-                                } else {
-                                    repository.moveItems(pending.paths, target)
-                                }
-                            }
-                            clipboard = null
-                        },
-                        onCancel = { clipboard = null },
-                    )
-                }
+                        clipboard = null
+                    },
+                    onCancel = { clipboard = null },
+                )
             }
         }
         SnackbarHost(
@@ -678,7 +883,7 @@ fun FilesScreen(
     when (val current = overlay) {
         null -> Unit
         FilesOverlay.Add -> AddToServerSheet(
-            targetName = addTargetName,
+            serverName = server.name,
             onImportFiles = {
                 overlay = null
                 launchSafely { importFilesLauncher.launch(arrayOf("*/*")) }
@@ -687,14 +892,8 @@ fun FilesScreen(
                 overlay = null
                 launchSafely { importFolderLauncher.launch(null) }
             },
-            onNewFolder = {
-                overlay = null
-                openOverlay(FilesOverlay.NameInput(NameSheetMode.NewFolder, ""))
-            },
-            onNewTextFile = {
-                overlay = null
-                openOverlay(FilesOverlay.NameInput(NameSheetMode.NewTextFile, ""))
-            },
+            onNewFolder = { replaceOverlay(FilesOverlay.NameInput(NameSheetMode.NewFolder, "")) },
+            onNewTextFile = { replaceOverlay(FilesOverlay.NameInput(NameSheetMode.NewTextFile, "")) },
             onDismiss = { overlay = null },
         )
         is FilesOverlay.NameInput -> NameInputSheet(
@@ -703,8 +902,8 @@ fun FilesScreen(
             busy = sheetBusy,
             error = sheetError,
             onConfirm = { name ->
-                val repository = storageManager.repositoryOrNull()
-                if (repository == null) {
+                val files = filesOrNull()
+                if (files == null) {
                     sheetError = context.getString(R.string.files_permission_denied)
                     return@NameInputSheet
                 }
@@ -715,16 +914,16 @@ fun FilesScreen(
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
                             when (current.mode) {
-                                NameSheetMode.NewFolder -> repository.createDirectory(target, name)
-                                NameSheetMode.NewTextFile -> repository.createTextFile(target, name)
-                                NameSheetMode.Rename -> repository.renameItem(target + current.initialName, name)
+                                NameSheetMode.NewFolder -> files.createDirectory(target, name)
+                                NameSheetMode.NewTextFile -> files.createTextFile(target, name)
+                                NameSheetMode.Rename -> files.rename(target + current.initialName, name)
                             }
                         }
                     }
                     sheetBusy = false
                     result.onSuccess {
                         overlay = null
-                        selection = emptyList()
+                        clearSelection()
                         refreshKey += 1
                         snackbarHostState.showSnackbar(
                             context.getString(
@@ -741,19 +940,16 @@ fun FilesScreen(
             onDismiss = { overlay = null },
         )
         is FilesOverlay.MoveTo -> MoveDestinationSheet(
-            repositoryProvider = { storageManager.repositoryOrNull() },
+            filesProvider = { filesOrNull() },
+            serverName = server.name,
             startPath = path,
             sourcePaths = current.sources,
-            segmentLabel = { index, segment ->
-                if (index == 1) serverNames[segment] ?: segment else segment
-            },
             onMove = { destination ->
                 overlay = null
-                selection = emptyList()
-                runOperation(
-                    progressText = context.getString(R.string.files_progress),
-                    successText = { context.getString(R.string.files_moved) },
-                ) { repository -> repository.moveItems(current.sources, destination) }
+                clearSelection()
+                runOperation(successText = { context.getString(R.string.files_moved) }) { files ->
+                    files.move(current.sources, destination)
+                }
             },
             onDismiss = { overlay = null },
         )
@@ -761,12 +957,55 @@ fun FilesScreen(
             count = current.paths.size,
             onConfirm = {
                 overlay = null
-                selection = emptyList()
-                runOperation(
-                    progressText = context.getString(R.string.files_progress),
-                    successText = { context.getString(R.string.files_deleted) },
-                ) { repository -> repository.deleteItems(current.paths) }
+                clearSelection()
+                runOperation(successText = { context.getString(R.string.files_deleted) }) { files ->
+                    files.delete(current.paths)
+                }
             },
+            onDismiss = { overlay = null },
+        )
+        is FilesOverlay.ItemActions -> {
+            val document = current.entry.document
+            val protectedItem = ServerFiles.isProtected(current.path)
+            val removable = !protectedItem && document.canDelete
+            ItemActionsSheet(
+                icon = fileIcon(document),
+                highlighted = document.isDirectory,
+                name = document.name,
+                detail = itemDetail(context, current.entry, withDate = true),
+                canMove = removable,
+                canRename = !protectedItem && document.canRename,
+                canDelete = removable,
+                onCopy = {
+                    overlay = null
+                    clipboard = FilesClipboard(ClipboardMode.Copy, listOf(current.path))
+                },
+                onCut = {
+                    overlay = null
+                    clipboard = FilesClipboard(ClipboardMode.Cut, listOf(current.path))
+                },
+                onMove = { replaceOverlay(FilesOverlay.MoveTo(listOf(current.path))) },
+                onZip = {
+                    overlay = null
+                    zip(listOf(current.path))
+                },
+                onRename = { replaceOverlay(FilesOverlay.NameInput(NameSheetMode.Rename, document.name)) },
+                onExport = {
+                    overlay = null
+                    export(listOf(current.path), listOf(document))
+                },
+                onSelect = {
+                    overlay = null
+                    selectionMode = true
+                    selection = listOf(document.name)
+                },
+                onDetails = { replaceOverlay(FilesOverlay.Details(current.path, current.entry)) },
+                onDelete = { replaceOverlay(FilesOverlay.ConfirmDelete(listOf(current.path))) },
+                onDismiss = { overlay = null },
+            )
+        }
+        is FilesOverlay.Details -> DetailsDialog(
+            rows = detailRows(context, server.name, current.path, current.entry),
             onDismiss = { overlay = null },
         )
     }
@@ -780,11 +1019,101 @@ private class ToolbarAction(
 )
 
 @Composable
+private fun ToolbarIconButton(
+    icon: ImageVector,
+    description: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(52.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (active) primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    active -> primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortChips(
+    selected: FileSortMode,
+    onSelect: (FileSortMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FileSortMode.entries.forEach { mode ->
+            val active = mode == selected
+            val primary = MaterialTheme.colorScheme.primary
+            Surface(
+                onClick = { onSelect(mode) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (active) primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (active) primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = when (mode) {
+                            FileSortMode.Name -> Icons.Outlined.SortByAlpha
+                            FileSortMode.Newest -> Icons.Outlined.Schedule
+                            FileSortMode.Largest -> Icons.Outlined.DataUsage
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            when (mode) {
+                                FileSortMode.Name -> R.string.files_sort_name
+                                FileSortMode.Newest -> R.string.files_sort_newest
+                                FileSortMode.Largest -> R.string.files_sort_largest
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelectionHeader(
     count: Int,
     allSelected: Boolean,
-    onClear: () -> Unit,
+    onClose: () -> Unit,
     onSelectAll: () -> Unit,
+    onClearAll: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -792,10 +1121,10 @@ private fun SelectionHeader(
             .height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onClear) {
+        IconButton(onClick = onClose) {
             Icon(
                 imageVector = Icons.Outlined.Close,
-                contentDescription = stringResource(R.string.files_clear_selection),
+                contentDescription = stringResource(R.string.files_exit_selection),
             )
         }
         Text(
@@ -805,15 +1134,16 @@ private fun SelectionHeader(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
+        if (count > 0) {
+            TextButton(onClick = onClearAll) {
+                Text(stringResource(R.string.files_clear_selection))
+            }
+        }
         if (!allSelected) {
             TextButton(onClick = onSelectAll) {
                 Icon(Icons.Outlined.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(stringResource(R.string.files_select_all))
-            }
-        } else {
-            TextButton(onClick = onClear) {
-                Text(stringResource(R.string.files_clear_selection))
             }
         }
     }
@@ -822,6 +1152,7 @@ private fun SelectionHeader(
 @Composable
 private fun FilesSearchBar(
     query: String,
+    placeholder: String,
     onQueryChange: (String) -> Unit,
 ) {
     OutlinedTextField(
@@ -830,7 +1161,7 @@ private fun FilesSearchBar(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
-        placeholder = { Text(stringResource(R.string.files_search_placeholder)) },
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Outlined.Search,
@@ -857,65 +1188,54 @@ private fun FilesSearchBar(
     )
 }
 
+/**
+ * "Home › {server} › folder…" trail. [labels] start with the server name; [onNavigate] receives
+ * the server-relative depth (0 is the server root). "Home" returns to the server list.
+ */
 @Composable
 private fun Breadcrumbs(
-    segments: List<String>,
+    labels: List<String>,
+    onHome: () -> Unit,
     onNavigate: (depth: Int) -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(segments) { scrollState.animateScrollTo(scrollState.maxValue) }
+    LaunchedEffect(labels) { scrollState.animateScrollTo(scrollState.maxValue) }
+    val all = listOf(stringResource(R.string.files_home)) + labels
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(scrollState),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val all = listOf(SharedStorageRepository.APP_DIR_NAME) + segments
         all.forEachIndexed { index, label ->
             val current = index == all.lastIndex
-            Surface(
-                onClick = { onNavigate(index) },
-                enabled = !current,
-                shape = RoundedCornerShape(10.dp),
-                color = if (current) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (current) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (index == 0) {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 180.dp),
-                    )
-                }
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = 180.dp)
+                    .then(
+                        if (current) {
+                            Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
+                        } else {
+                            Modifier
+                                .clickable {
+                                    if (index == 0) onHome() else onNavigate(index - 1)
+                                }
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                        },
+                    ),
+            )
             if (!current) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }
@@ -1054,8 +1374,7 @@ private fun ClipboardBar(
 private fun SearchResultsList(
     results: List<SearchResult>,
     searching: Boolean,
-    nameLabel: (SearchResult) -> String,
-    fullPathLabel: (SearchResult) -> String,
+    locationLabel: (SearchResult) -> String,
     onOpen: (SearchResult) -> Unit,
 ) {
     when {
@@ -1080,13 +1399,13 @@ private fun SearchResultsList(
             }
             items(results, key = { it.path.joinToString("/") }) { result ->
                 FileRow(
-                    entry = result.document,
-                    label = nameLabel(result),
-                    detailOverride = stringResource(R.string.files_search_in, fullPathLabel(result)),
+                    entry = DirectoryEntry(result.document, null),
+                    detailOverride = stringResource(R.string.files_search_in, locationLabel(result)),
                     selected = false,
                     selectionMode = false,
                     onClick = { onOpen(result) },
                     onLongClick = null,
+                    onMore = null,
                 )
             }
         }
@@ -1096,14 +1415,16 @@ private fun SearchResultsList(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
-    entry: SharedDocument,
-    label: String,
+    entry: DirectoryEntry,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    onMore: (() -> Unit)?,
     detailOverride: String? = null,
 ) {
+    val context = LocalContext.current
+    val document = entry.document
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         modifier = Modifier
@@ -1118,74 +1439,81 @@ private fun FileRow(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = if (entry.isDirectory || selected) {
-                    primary.copy(alpha = 0.14f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = fileIcon(entry),
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                        tint = if (entry.isDirectory || selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            IconTile(icon = fileIcon(document), highlighted = document.isDirectory || selected, size = 42)
             Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = label,
+                    text = document.name,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val detail = detailOverride ?: when {
-                    entry.isDirectory -> stringResource(R.string.files_folder_label)
-                    entry.sizeBytes != null -> formatFileSize(entry.sizeBytes)
-                    else -> null
-                }
-                if (detail != null) {
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = detailOverride ?: itemDetail(context, entry, withDate = false),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             when {
-                selectionMode -> Icon(
-                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
-                    tint = if (selected) primary else MaterialTheme.colorScheme.outline,
-                )
-                entry.isDirectory -> Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                selectionMode -> Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
+                        tint = if (selected) primary else MaterialTheme.colorScheme.outline,
+                    )
+                }
+                onMore != null -> IconButton(onClick = onMore) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.files_more_actions, document.name),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                document.isDirectory -> Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
 }
 
-private fun fileIcon(entry: SharedDocument): ImageVector {
-    if (entry.isDirectory) return Icons.Outlined.Folder
-    return when (entry.name.substringAfterLast('.', "").lowercase(Locale.US)) {
+@Composable
+private fun IconTile(icon: ImageVector, highlighted: Boolean, size: Int) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        modifier = Modifier.size(size.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (highlighted) BorderStroke(1.dp, primary.copy(alpha = 0.35f)) else null,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size((size / 2).dp),
+                tint = if (highlighted) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+internal fun fileIcon(document: SharedDocument): ImageVector {
+    if (document.isDirectory) return Icons.Outlined.Folder
+    return when (extensionOf(document.name)) {
         "txt", "log", "md" -> Icons.Outlined.Description
         "json", "properties", "cfg", "ini", "toml", "yml", "yaml", "xml", "conf" -> Icons.Outlined.Settings
         "zip", "rar", "7z", "gz", "tar" -> Icons.Outlined.FolderZip
@@ -1196,6 +1524,102 @@ private fun fileIcon(entry: SharedDocument): ImageVector {
         "wld", "twld" -> Icons.Outlined.Public
         "tmod", "dll" -> Icons.Outlined.Extension
         else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+    }
+}
+
+private fun extensionOf(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.US)
+
+private fun fileTypeLabel(context: Context, document: SharedDocument): String {
+    if (document.isDirectory) return context.getString(R.string.files_type_folder)
+    val res = when (extensionOf(document.name)) {
+        "txt", "md" -> R.string.files_type_text
+        "log" -> R.string.files_type_log
+        "json" -> R.string.files_type_json
+        "properties", "cfg", "ini", "toml", "yml", "yaml", "xml", "conf" -> R.string.files_type_config
+        "zip", "rar", "7z", "gz", "tar" -> R.string.files_type_archive
+        "png", "jpg", "jpeg", "gif", "webp", "bmp" -> R.string.files_type_image
+        "mp3", "ogg", "wav", "flac", "m4a" -> R.string.files_type_audio
+        "mp4", "mkv", "webm", "mov" -> R.string.files_type_video
+        "cs", "kt", "java", "lua", "js", "sh", "py" -> R.string.files_type_code
+        "wld", "twld" -> R.string.files_type_world
+        "tmod", "dll" -> R.string.files_type_mod
+        else -> R.string.files_type_file
+    }
+    return context.getString(res)
+}
+
+private fun relativeTime(time: Long): String =
+    DateUtils.getRelativeTimeSpanString(
+        time,
+        System.currentTimeMillis(),
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE,
+    ).toString()
+
+private fun folderDetail(context: Context, childCount: Int?, lastModified: Long?): String {
+    val parts = ArrayList<String>(2)
+    parts += if (childCount != null) {
+        context.resources.getQuantityString(R.plurals.files_item_count, childCount, childCount)
+    } else {
+        context.getString(R.string.files_type_folder)
+    }
+    lastModified?.let { parts += relativeTime(it) }
+    return parts.joinToString(" · ")
+}
+
+/** "1 item · 5 hr. ago" for folders, "9 B · Text" for files (optionally with the date). */
+private fun itemDetail(context: Context, entry: DirectoryEntry, withDate: Boolean): String {
+    val document = entry.document
+    if (document.isDirectory) return folderDetail(context, entry.childCount, document.lastModified)
+    val parts = ArrayList<String>(3)
+    document.sizeBytes?.let { parts += formatFileSize(it) }
+    parts += fileTypeLabel(context, document)
+    if (withDate) document.lastModified?.let { parts += relativeTime(it) }
+    return parts.joinToString(" · ")
+}
+
+private fun detailRows(
+    context: Context,
+    serverName: String,
+    path: List<String>,
+    entry: DirectoryEntry,
+): List<Pair<String, String>> {
+    val document = entry.document
+    val unknown = context.getString(R.string.files_details_unknown)
+    return buildList {
+        add(context.getString(R.string.files_details_name) to document.name)
+        add(context.getString(R.string.files_details_type) to fileTypeLabel(context, document))
+        if (document.isDirectory) {
+            add(
+                context.getString(R.string.files_details_contents) to (
+                    entry.childCount?.let {
+                        context.resources.getQuantityString(R.plurals.files_item_count, it, it)
+                    } ?: unknown
+                ),
+            )
+        } else {
+            add(
+                context.getString(R.string.files_details_size) to (
+                    document.sizeBytes?.let {
+                        String.format(Locale.US, "%s (%,d B)", formatFileSize(it), it)
+                    } ?: unknown
+                ),
+            )
+        }
+        add(
+            context.getString(R.string.files_details_modified) to (
+                document.lastModified?.let {
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
+                } ?: unknown
+            ),
+        )
+        add(
+            context.getString(R.string.files_details_location) to
+                (listOf(context.getString(R.string.files_home), serverName) + path.dropLast(1)).joinToString(" › "),
+        )
+        if (ServerFiles.isProtected(path)) {
+            add(context.getString(R.string.files_details_protected) to context.getString(R.string.files_details_protected_value))
+        }
     }
 }
 
@@ -1319,7 +1743,7 @@ private fun FilesLoadFailed(
     }
 }
 
-private fun formatFileSize(bytes: Long): String {
+internal fun formatFileSize(bytes: Long): String {
     val kb = 1024.0
     val mb = kb * 1024.0
     val gb = mb * 1024.0

@@ -74,6 +74,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var selectedServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSettingsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    // The server whose files are open in the Files tab; null shows the server list.
+    var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     val stateHolder = rememberSaveableStateHolder()
 
     LaunchedEffect(repository) {
@@ -180,7 +182,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     servers = servers,
                     loadFailed = loadFailed,
                     onOpenServer = { selectedServerId = it.id },
-                    onOpenFiles = { selectedTab = MainTab.Files },
+                    onOpenFiles = { server ->
+                        filesServerId = server.id
+                        selectedTab = MainTab.Files
+                    },
                     onOpenServerSettings = { selectedSettingsServerId = it.id },
                     modifier = screenModifier,
                 )
@@ -188,6 +193,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 MainTab.Files -> FilesScreen(
                     storageManager = storageManager,
                     servers = servers,
+                    openServerId = filesServerId,
+                    onOpenServer = { filesServerId = it },
                     onStorageChanged = { storageRevision += 1 },
                     modifier = screenModifier,
                 )

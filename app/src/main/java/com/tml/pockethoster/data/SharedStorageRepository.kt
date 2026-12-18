@@ -17,6 +17,14 @@ data class SharedDocument(
     val canRename: Boolean = true,
     /** Whether the storage provider reports that this item can be deleted. */
     val canDelete: Boolean = true,
+    /** Last modification time in epoch milliseconds, when the provider reports one. */
+    val lastModified: Long? = null,
+)
+
+/** A listed item plus, for folders, how many direct children it has (null when unknown). */
+data class DirectoryEntry(
+    val document: SharedDocument,
+    val childCount: Int?,
 )
 
 interface SharedDocumentStore {
@@ -100,6 +108,38 @@ class SharedStorageRepository(
         val directory = resolveDirectory(path)
         return sorted(store.listChildren(directory.id))
     }
+
+    /**
+     * Lists [path] like [listDirectory] and also counts the direct children of each folder.
+     * A folder whose children cannot be read gets a null count instead of failing the listing.
+     */
+    fun listDirectoryEntries(path: List<String>): List<DirectoryEntry> =
+        listDirectory(path).map { document ->
+            DirectoryEntry(
+                document = document,
+                childCount = if (document.isDirectory) {
+                    runCatching { visibleChildCount(document.id) }.getOrNull()
+                } else {
+                    null
+                },
+            )
+        }
+
+    /**
+     * Returns the server's own directory with its item count, or null when it does not exist
+     * yet. Never creates anything.
+     */
+    fun serverDirectorySummary(serverId: String): DirectoryEntry? {
+        val id = requireValidServerId(serverId)
+        val serversDir = store.findChild(rootDocumentId, SERVERS_DIR_NAME) ?: return null
+        if (!serversDir.isDirectory) return null
+        val serverDir = store.findChild(serversDir.id, id) ?: return null
+        if (!serverDir.isDirectory) return null
+        return DirectoryEntry(serverDir, runCatching { visibleChildCount(serverDir.id) }.getOrNull())
+    }
+
+    private fun visibleChildCount(directoryId: String): Int =
+        store.listChildren(directoryId).count { isSafeSegment(it.name) }
 
     fun migrateLegacyFiles(serverId: String, legacyDir: File) {
         if (!legacyDir.isDirectory) return
@@ -200,6 +240,7 @@ class SharedStorageRepository(
      */
     fun copyItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
         val (sourceParentPath, sourceName) = splitParent(sourcePath)
+        requireSameServer(sourcePath, targetPath)
         val source = resolveDocument(sourceParentPath, sourceName)
         val target = resolveWritableDirectory(targetPath)
         if (source.isDirectory && isPathInside(targetPath, sourcePath)) {
@@ -220,6 +261,7 @@ class SharedStorageRepository(
      */
     fun moveItem(sourcePath: List<String>, targetPath: List<String>): SharedDocument {
         requireModifiable(sourcePath)
+        requireSameServer(sourcePath, targetPath)
         val (sourceParentPath, sourceName) = splitParent(sourcePath)
         val sourceParent = resolveDirectory(sourceParentPath)
         val source = findChildOrThrow(sourceParent, sourceName)
@@ -276,6 +318,7 @@ class SharedStorageRepository(
         require(sourcePaths.isNotEmpty()) { "Nothing to archive" }
         val target = resolveWritableDirectory(targetPath)
         val sources = sourcePaths.map { path ->
+            requireSameServer(path, targetPath)
             val (parentPath, name) = splitParent(path)
             val document = resolveDocument(parentPath, name)
             if (document.isDirectory && isPathInside(targetPath, path)) {
@@ -532,10 +575,28 @@ class SharedStorageRepository(
             )
 
     private fun resolveWritableDirectory(path: List<String>): SharedDocument {
+        if (path.any { !isSafeSegment(it) }) throw IllegalArgumentException("Invalid path segment")
         if (!canCreateIn(path)) {
-            throw InvalidDestinationException("Items cannot be added to the servers folder")
+            throw InvalidDestinationException("Items can only be added inside a server's folder")
         }
         return resolveDirectory(path)
+    }
+
+    /** Copies, moves and archives never cross from one server's folder into another's. */
+    private fun requireSameServer(sourcePath: List<String>, targetPath: List<String>) {
+        if (sourcePath.any { !isSafeSegment(it) } || targetPath.any { !isSafeSegment(it) }) {
+            throw IllegalArgumentException("Invalid path segment")
+        }
+        listOf(sourcePath, targetPath).forEach { path ->
+            if (path.size >= 2 && path[0] == SERVERS_DIR_NAME && !isValidServerId(path[1])) {
+                throw IllegalArgumentException("Invalid server ID")
+            }
+        }
+        val sourceServer = serverIdOf(sourcePath)
+        val targetServer = serverIdOf(targetPath)
+        if (sourceServer == null || targetServer == null || sourceServer != targetServer) {
+            throw InvalidDestinationException("Items can only be copied or moved within the same server")
+        }
     }
 
     private fun requireModifiable(path: List<String>) {
@@ -615,17 +676,24 @@ class SharedStorageRepository(
             return serverId
         }
 
+        /** The server ID when [path] is a server's folder or something inside it, else null. */
+        fun serverIdOf(path: List<String>): String? {
+            if (path.size < 2 || path[0] != SERVERS_DIR_NAME) return null
+            return path[1].takeIf { isValidServerId(it) }
+        }
+
+        /**
+         * Whether new items may be created directly in [path]. Only a server's own folder (or a
+         * folder inside it) may receive new items; the managed root and `servers/` hold only
+         * app-managed structure.
+         */
+        fun canCreateIn(path: List<String>): Boolean = serverIdOf(path) != null
+
         /**
          * True for items that make up the managed layout: `servers/`, each `servers/<uuid>/`
          * and its standard subfolders. They may be browsed, copied, zipped and exported but
          * never renamed, moved or deleted from the Files screen.
          */
-        /**
-         * Whether new items may be created directly in [path]. The `servers/` folder only holds
-         * server directories managed by the app, so nothing else may be added there.
-         */
-        fun canCreateIn(path: List<String>): Boolean = path != listOf(SERVERS_DIR_NAME)
-
         fun isProtectedPath(path: List<String>): Boolean {
             if (path.isEmpty()) return true
             if (path.first() != SERVERS_DIR_NAME) return false

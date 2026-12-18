@@ -76,25 +76,29 @@ Existing profiles keep their private metadata. When shared access is granted, no
 
 ### Files screen
 
-The Files tab browses the managed shared directory with a search bar, tappable breadcrumbs (server folders are shown by server name), and folders and files as rounded cards with type-specific icons. Real names and sizes are shown where the storage provider reports them. Android back closes the selection, then clears the search, then goes up one folder; open sheets close first.
+The Files tab is organised by server, never by storage folder. Its root lists your servers **by name** (from the saved server profiles) as cards showing the item count and when the folder last changed, with a search bar that filters the list. Tapping a server, or the folder icon on its Home card, opens that server's own folder as the root: `world`, `config`, `mods`, `logs` and anything you added. The shared `servers/<uuid>` layout behind it is never shown, and you cannot browse up into it or into another server's folder.
 
-- **Add (+):** opens the "Add to {server name}" sheet with Import files (system file picker, multiple selection), Import a folder (system folder picker, structure preserved), New folder and New text file. The last two open a "New file or folder" sheet with name validation, Create and Cancel.
-- **Selection:** long-press an item (or tap a file) to select it, tap to add or remove items, Select all and Clear selection, with the selected count and green-outlined cards.
-- **Selection toolbar:** Copy, Cut (paste in another folder), Move to… (folder picker limited to the managed directory), ZIP, Export, Rename (single item) and Delete (with confirmation). Cut, Move, Rename and Delete are hidden when the provider reports the item cannot be renamed or deleted, and for the managed structure (`servers/`, each server folder and its `world`, `config`, `mods`, `logs` folders).
-- **Search:** recursive, case-insensitive name search under the current folder that updates as you type; opening a folder result navigates into it and a file result opens its folder with the file selected.
+- **Navigation:** breadcrumbs read `Home › {server name} › subfolder…`; tapping Home returns to the server list. Android back leaves selection first, then clears the search, then goes up one folder, and from a server's root returns to the server list. Open sheets close first.
+- **Listing:** folders and files are rounded cards with type icons; folders show `N items · 5 hr. ago`, files show size and type (e.g. `9 B · Text`, `1.3 KB · Config`). Sort chips: Name, Newest, Largest (folders always first).
+- **Add (+):** the + button next to the search bar opens the "Add to {server name}" sheet with exactly four actions: Import files ("Upload one or more files from your phone."), Import a folder ("Upload a whole folder from your phone."), New folder ("Create a new folder.") and New text file ("Create a new text file."). The last two open the "New file or folder" sheet: the relevant icon, a name field, a Create button and Cancel below it. The bottom-navigation Create button is unchanged and still creates servers.
+- **Item menu (⋮, or tap a file):** header with icon, name, size/type and date; quick Copy, Cut, Move and ZIP; then Rename, Export ("Save a copy to your phone"), Select, Details and Delete.
+- **Selection:** long-press an item or use the select button, tap to add or remove items, Select all, Clear and ✕ to exit, with the selected count and green-outlined cards.
+- **Selection toolbar:** Copy, Cut (paste in another folder of the same server), Move to... (folder picker limited to this server), ZIP, Export, Rename (single item) and Delete (with confirmation). Cut, Move, Rename and Delete are hidden for items the provider cannot rename or delete and for the server's `world`, `config`, `mods` and `logs` folders.
+- **Search:** recursive, case-insensitive name search inside the current server folder only, updating as you type, with a clear button. Opening a folder result navigates into it; a file result opens its folder and its item menu.
 - **Feedback:** long operations show a progress bar (determinate for imports), results and errors appear as snackbars, and the listing refreshes after every operation.
 
 ### File operations and safety
 
-All operations go through `SharedStorageRepository` on top of either direct file access or the persisted SAF tree:
+All operations go through `ServerFiles` (scoped to one server) and `SharedStorageRepository`, on top of either direct file access or the persisted SAF tree:
 
+- `ServerFiles` takes only paths relative to the server's folder and validates every segment before joining it onto `servers/<uuid>`, so browsing, search, copy, cut/paste, Move to..., ZIP, import and export cannot leave that server. The repository additionally refuses any copy, move or ZIP whose source and destination are in different servers, and refuses creating items outside a server folder.
 - Every path segment is validated, so `..`, separators and control characters are rejected and nothing outside `tML Pocket Hoster/` can be reached. File names are also checked for reserved characters, trailing dots or spaces and length.
 - Nothing is overwritten: creating or renaming onto an existing name fails, while copy, move, ZIP, import and export pick a free `name (1).ext` style name.
 - Copy is recursive. A failed copy, ZIP or import removes its partial output and leaves the source untouched.
 - Move uses the provider's native move when supported and otherwise copies and then deletes. The original is deleted only after the copy succeeded, and if it cannot be deleted the copy is removed instead. Folders cannot be copied or moved into themselves or their subfolders.
 - ZIP writes a real archive that preserves the folder structure (one item is named after itself, several become `Archive.zip`).
 - Export uses the system document picker: a single file is saved with "Create document", anything else is written into a folder you choose. No broad storage access is assumed.
-- Nothing can be added directly to `servers/`, which only holds app-managed server folders.
+- Nothing can be added to the managed root or directly to `servers/`, which only hold app-managed structure.
 - Revoked permissions are reported as such and return the screen to the storage access prompt.
 
 ## Runtime compatibility
@@ -112,4 +116,4 @@ Server profile creation, details, editing, deletion, persistence, shared storage
 
 ## Tests
 
-Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-then-delete fallback, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation, UUID/path-traversal rejection, missing directories, safe legacy-file migration, shared-storage profile integration, and file operations (folder and empty text-file creation, invalid and duplicate names, rename, delete, recursive copy, move with native and copy-then-delete fallback, ZIP contents, import/export, search, invalid destinations, failed operations and permission failures), and server confinement (cross-server and out-of-server destinations rejected, navigation stops at the server root, search scoped to one server, sort modes) (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.

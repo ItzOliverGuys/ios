@@ -142,6 +142,7 @@ internal class DirectFileDocumentStore(baseDirectory: File) : SharedDocumentStor
         name = name,
         isDirectory = isDirectory,
         sizeBytes = if (isFile) length() else null,
+        lastModified = lastModified().takeIf { it > 0L },
     )
 
     private fun requireSafeName(name: String) {

@@ -630,6 +630,8 @@ class SharedStorageFileOperationsTest {
         assertFalse(SharedStorageRepository.isProtectedPath(listOf("servers", id, "notes.txt")))
         assertFalse(SharedStorageRepository.canCreateIn(listOf("servers")))
         assertTrue(SharedStorageRepository.canCreateIn(listOf("servers", id)))
-        assertTrue(SharedStorageRepository.canCreateIn(emptyList()))
+        assertFalse(SharedStorageRepository.canCreateIn(emptyList()))
+        assertFalse(SharedStorageRepository.canCreateIn(listOf("servers", "not-a-uuid")))
+        assertTrue(SharedStorageRepository.canCreateIn(listOf("servers", id, "world")))
     }
 }

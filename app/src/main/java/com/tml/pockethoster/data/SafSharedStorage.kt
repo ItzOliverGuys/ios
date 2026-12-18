@@ -265,6 +265,7 @@ private val DOCUMENT_PROJECTION = arrayOf(
     DocumentsContract.Document.COLUMN_MIME_TYPE,
     DocumentsContract.Document.COLUMN_SIZE,
     DocumentsContract.Document.COLUMN_FLAGS,
+    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
 )
 
 private const val GENERIC_MIME_TYPE = "application/octet-stream"
@@ -277,6 +278,8 @@ private fun Cursor.toSharedDocument(): SharedDocument? {
     val size = if (isNull(sizeIndex)) null else getLong(sizeIndex).takeIf { it >= 0 }
     val flagsIndex = getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
     val flags = if (flagsIndex >= 0 && !isNull(flagsIndex)) getInt(flagsIndex) else null
+    val modifiedIndex = getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+    val modified = if (modifiedIndex >= 0 && !isNull(modifiedIndex)) getLong(modifiedIndex).takeIf { it > 0L } else null
     return SharedDocument(
         id = id,
         name = name,
@@ -284,6 +287,7 @@ private fun Cursor.toSharedDocument(): SharedDocument? {
         sizeBytes = size,
         canRename = flags == null || (flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0,
         canDelete = flags == null || (flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0,
+        lastModified = modified,
     )
 }
 
