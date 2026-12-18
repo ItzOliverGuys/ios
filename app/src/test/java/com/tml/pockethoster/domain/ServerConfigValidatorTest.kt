@@ -72,7 +72,7 @@ class ServerConfigValidatorTest {
         )
         assertEquals(
             ValidationIssue.SEED_INVALID,
-            ServerConfigValidator.validateSeed("seed\r\n"),
+            ServerConfigValidator.validateSeed("seed\nline"),
         )
     }
 
