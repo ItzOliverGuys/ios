@@ -197,23 +197,63 @@ private class SafDocumentStore(
     }
 
     override fun renameDocument(documentId: String, parentId: String, newName: String): SharedDocument {
-        val newUri = DocumentsContract.renameDocument(
+        if (parentId != DocumentsContract.getDocumentId(documentUri(documentId))) {
+            throw IOException("Unable to rename item: $newName")
+        }
+        val renamedUri = DocumentsContract.renameDocument(
             resolver,
             documentUri(documentId),
-            documentUri(parentId),
             newName,
         ) ?: throw IOException("Unable to rename item: $newName")
-        return readDocument(newUri, newName)
+        return readDocument(renamedUri, newName)
     }
 
     override fun moveDocument(documentId: String, newParentId: String, newName: String): SharedDocument {
-        val newUri = DocumentsContract.renameDocument(
+        val sourceUri = documentUri(documentId)
+        val destinationUri = documentUri(newParentId)
+        val sourceId = DocumentsContract.getDocumentId(sourceUri)
+        if (sourceId == newParentId) {
+            throw IOException("Cannot move an item into itself")
+        }
+        val name = newName ?: DocumentsContract.getDisplayName(sourceUri)
+        val existing = resolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, newParentId),
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME + " = ?",
+            arrayOf(name),
+            null,
+        )?.use { cursor -> cursor.moveToFirst() } ?: false
+        if (existing) {
+            throw IOException("An item with that name already exists: $name")
+        }
+        val mime = resolver.query(
+            sourceUri,
+            arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null,
+            null,
+            null,
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            ?: return throw IOException("Unable to move item")
+        val destination = DocumentsContract.createDocument(
             resolver,
-            documentUri(documentId),
-            documentUri(newParentId),
-            newName,
-        ) ?: throw IOException("Unable to move item: $newName")
-        return readDocument(newUri, newName)
+            destinationUri,
+            mime,
+            name,
+        ) ?: throw IOException("Unable to move item")
+        val copiedId = DocumentsContract.getDocumentId(destination)
+        resolver.openInputStream(sourceUri)?.use { input ->
+            resolver.openOutputStream(destination)?.use { output ->
+                input.copyTo(output)
+            }
+        } ?: run {
+            deleteDocument(copiedId)
+            throw IOException("Unable to move item")
+        }
+        if (!deleteDocument(documentId)) {
+            deleteDocument(copiedId)
+            throw IOException("Unable to move item")
+        }
+        return readDocument(destination, name)
     }
 
     override fun deleteDocument(documentId: String): Boolean {
@@ -272,4 +312,6 @@ private class SafDocumentStore(
 
     private fun documentUri(documentId: String): Uri =
         DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+
+    private fun documentIdFromUri(uri: Uri): String = DocumentsContract.getDocumentId(uri)
 }

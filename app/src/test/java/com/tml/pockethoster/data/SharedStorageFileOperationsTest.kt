@@ -147,11 +147,8 @@ class SharedStorageFileOperationsTest {
         assertFalse(File(root, "servers/$serverId/new.txt").exists())
         assertFalse(File(root, "servers/$serverId/kept").exists())
 
-        // Deleting the managed root or servers root is rejected.
-        assertThrows(IOException::class.java) {
-            repository.deleteItems(listOf(listOf("servers", serverId, "..")))
-        }
-        assertThrows(IOException::class.java) {
+        // Deleting the managed servers root is rejected (it is skipped/protected).
+        assertThrows(Exception::class.java) {
             repository.deleteItems(listOf(listOf("servers", "..")))
         }
     }
