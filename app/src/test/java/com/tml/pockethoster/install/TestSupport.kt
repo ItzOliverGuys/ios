@@ -1,11 +1,15 @@
 package com.tml.pockethoster.install
 
-import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
@@ -14,80 +18,121 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
 
 /**
- * A local HTTP server for installer tests: serves byte payloads with optional Range support,
- * can drop the connection part-way through, and records the Range header of each request.
+ * A minimal local HTTP/1.1 server for installer tests (plain sockets, since Android unit tests
+ * compile against android.jar, which has no com.sun.net.httpserver). Serves byte payloads with
+ * optional Range support, can drop the connection part-way through, follows /redirect/<path>,
+ * and records the Range header of each request.
  */
 class TestServer : AutoCloseable {
     class Resource(
         @Volatile var bytes: ByteArray,
         @Volatile var supportsRange: Boolean = true,
-        /** Close the connection after this many body bytes on the next N requests. */
+        /** Close the connection after this many body bytes on the next [cutTimes] requests. */
         @Volatile var cutAfter: Long? = null,
         @Volatile var cutTimes: Int = 0,
         @Volatile var status: Int = 200,
         @Volatile var etag: String? = "\"v1\"",
     )
 
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val resources = HashMap<String, Resource>()
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "test-http").apply { isDaemon = true } }
     val rangeHeaders = CopyOnWriteArrayList<String?>()
     val requestCount = AtomicInteger()
 
     init {
-        server.createContext("/") { exchange ->
-            requestCount.incrementAndGet()
-            val path = exchange.requestURI.path
-            if (path.startsWith("/redirect/")) {
-                exchange.responseHeaders.add("Location", path.removePrefix("/redirect"))
-                exchange.sendResponseHeaders(302, -1)
-                exchange.close()
-                return@createContext
-            }
-            val res = synchronized(resources) { resources[path] }
-            if (res == null || res.status != 200) {
-                exchange.sendResponseHeaders(res?.status ?: 404, -1)
-                exchange.close()
-                return@createContext
-            }
-            val range = exchange.requestHeaders.getFirst("Range")
-            rangeHeaders += range
-            val bytes = res.bytes
-            res.etag?.let { exchange.responseHeaders.add("ETag", it) }
-            var start = 0L
-            var status = 200
-            if (res.supportsRange) {
-                exchange.responseHeaders.add("Accept-Ranges", "bytes")
-                val m = range?.let { Regex("bytes=(\\d+)-").matchEntire(it) }
-                if (m != null) {
-                    start = m.groupValues[1].toLong()
-                    if (start >= bytes.size) {
-                        exchange.responseHeaders.add("Content-Range", "bytes */${bytes.size}")
-                        exchange.sendResponseHeaders(416, -1)
-                        exchange.close()
-                        return@createContext
-                    }
-                    status = 206
-                    exchange.responseHeaders.add("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
+        pool.execute {
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
+                } catch (_: IOException) {
+                    break
                 }
+                pool.execute { runCatching { client.use { handle(it) } } }
             }
-            val length = bytes.size - start
-            if (exchange.requestMethod == "HEAD") {
-                exchange.responseHeaders.add("Content-Length", length.toString())
-                exchange.sendResponseHeaders(status, -1)
-                exchange.close()
-                return@createContext
-            }
-            exchange.sendResponseHeaders(status, length)
-            val cut = if (res.cutTimes > 0) res.cutAfter else null
-            if (cut != null) res.cutTimes--
-            exchange.responseBody.use { out ->
-                val end = if (cut != null) minOf(bytes.size.toLong(), start + cut) else bytes.size.toLong()
-                out.write(bytes, start.toInt(), (end - start).toInt())
-                out.flush()
-            }
-            exchange.close()
         }
-        server.start()
+    }
+
+    private fun handle(client: Socket) {
+        val input = BufferedInputStream(client.getInputStream())
+        val requestLine = readLine(input) ?: return
+        val headers = HashMap<String, String>()
+        while (true) {
+            val line = readLine(input) ?: return
+            if (line.isEmpty()) break
+            val i = line.indexOf(':')
+            if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+        }
+        requestCount.incrementAndGet()
+        val (method, path) = requestLine.split(' ').let { it[0] to it[1] }
+        val out = client.getOutputStream()
+        fun respond(status: Int, extra: Map<String, String>, length: Long?) {
+            val sb = StringBuilder("HTTP/1.1 $status X\r\nConnection: close\r\n")
+            extra.forEach { (k, v) -> sb.append("$k: $v\r\n") }
+            if (length != null) sb.append("Content-Length: $length\r\n")
+            sb.append("\r\n")
+            out.write(sb.toString().toByteArray())
+        }
+        if (path.startsWith("/redirect/")) {
+            respond(302, mapOf("Location" to path.removePrefix("/redirect")), 0)
+            out.flush()
+            return
+        }
+        val res = synchronized(resources) { resources[path] }
+        if (res == null || res.status != 200) {
+            respond(res?.status ?: 404, emptyMap(), 0)
+            out.flush()
+            return
+        }
+        val range = headers["range"]
+        rangeHeaders += range
+        val bytes = res.bytes
+        val extra = LinkedHashMap<String, String>()
+        res.etag?.let { extra["ETag"] = it }
+        var start = 0L
+        var status = 200
+        if (res.supportsRange) {
+            extra["Accept-Ranges"] = "bytes"
+            val m = range?.let { Regex("bytes=(\\d+)-").matchEntire(it) }
+            if (m != null) {
+                start = m.groupValues[1].toLong()
+                if (start >= bytes.size) {
+                    extra["Content-Range"] = "bytes */${bytes.size}"
+                    respond(416, extra, 0)
+                    out.flush()
+                    return
+                }
+                status = 206
+                extra["Content-Range"] = "bytes $start-${bytes.size - 1}/${bytes.size}"
+            }
+        }
+        val length = bytes.size - start
+        respond(status, extra, length)
+        if (method == "HEAD") {
+            out.flush()
+            return
+        }
+        val cut = synchronized(res) {
+            if (res.cutTimes > 0) {
+                res.cutTimes--
+                res.cutAfter
+            } else {
+                null
+            }
+        }
+        val end = if (cut != null) minOf(bytes.size.toLong(), start + cut) else bytes.size.toLong()
+        out.write(bytes, start.toInt(), (end - start).toInt())
+        out.flush()
+    }
+
+    private fun readLine(input: BufferedInputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            sb.append(c.toChar())
+        }
     }
 
     fun put(path: String, resource: Resource): String {
@@ -97,10 +142,11 @@ class TestServer : AutoCloseable {
 
     fun put(path: String, bytes: ByteArray): String = put(path, Resource(bytes))
 
-    fun url(path: String) = "http://127.0.0.1:${server.address.port}$path"
+    fun url(path: String) = "http://127.0.0.1:${socket.localPort}$path"
 
     override fun close() {
-        server.stop(0)
+        socket.close()
+        pool.shutdownNow()
     }
 }
 
