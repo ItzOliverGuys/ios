@@ -23,7 +23,10 @@ import java.util.UUID
  * Layout: `<filesDir>/servers/<serverId>/server.properties`.
  * Each server gets its own app-owned data directory which will hold world and runtime files later.
  */
-class ServerRepository(filesDir: File) {
+class ServerRepository(
+    filesDir: File,
+    private val sharedStorage: (() -> SharedStorageRepository?)? = null,
+) {
     private val serversDir = File(filesDir, "servers")
 
     fun loadServers(): List<ServerConfig> {
@@ -69,8 +72,10 @@ class ServerRepository(filesDir: File) {
                 createdAt = System.currentTimeMillis(),
             )
             writeConfig(serverDir, server)
+            sharedStorage?.invoke()?.ensureServerDirectory(id)
             return server
         } catch (error: Exception) {
+            runCatching { sharedStorage?.invoke()?.deleteServerDirectory(id) }
             serverDir.deleteRecursively()
             throw if (error is IOException) error else IOException("Unable to save server configuration", error)
         }
@@ -114,9 +119,19 @@ class ServerRepository(filesDir: File) {
 
     fun deleteServer(id: String) {
         val serverDir = resolveServerDir(id) ?: throw IllegalArgumentException("Invalid server ID")
+        sharedStorage?.invoke()?.deleteServerDirectory(id)
         if (!serverDir.exists()) return
         if (!serverDir.deleteRecursively() || serverDir.exists()) {
             throw IOException("Unable to delete server data directory")
+        }
+    }
+
+    fun syncSharedServerDirectories() {
+        val storage = sharedStorage?.invoke() ?: return
+        storage.ensureBaseDirectories()
+        loadServers().forEach { server ->
+            storage.ensureServerDirectory(server.id)
+            storage.migrateLegacyFiles(server.id, File(serversDir, server.id))
         }
     }
 

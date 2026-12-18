@@ -55,7 +55,7 @@
     <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>
     <string name="delete_server">Delete server</string>
     <string name="delete_server_confirm_title">Delete server?</string>
-    <string name="delete_server_confirm_description">This permanently deletes “%1$s”, its saved profile, and its app-owned data directory. This cannot be undone.</string>
+    <string name="delete_server_confirm_description">This permanently deletes “%1$s”, its saved profile, and its server files folder in shared storage when accessible. This cannot be undone.</string>
     <string name="deleting_profile">Deleting…</string>
     <string name="delete_failed">Could not delete this server. Nothing was removed.</string>
 
@@ -138,9 +138,20 @@
     <string name="console_empty_description">Start a server to see its console. A server runtime is not available yet.</string>
 
     <string name="files_title">Files</string>
-    <string name="files_subtitle">Browse worlds and server files.</string>
-    <string name="files_empty_title">No files to show</string>
-    <string name="files_empty_description">Files will appear here after a server profile and runtime are available.</string>
+    <string name="files_subtitle">Browse shared server files.</string>
+    <string name="files_up">Parent folder</string>
+    <string name="files_refresh">Refresh files</string>
+    <string name="files_choose_storage">Choose storage location</string>
+    <string name="files_storage_access_title">Shared storage not connected</string>
+    <string name="files_storage_access_description">Choose a shared-storage folder. tML Pocket Hoster will create and manage a “tML Pocket Hoster” folder inside it. On internal storage this is /storage/emulated/0/tML Pocket Hoster/.</string>
+    <string name="files_storage_attach_failed">Could not use that folder. Choose a writable shared-storage folder and try again.</string>
+    <string name="files_loading">Loading files…</string>
+    <string name="files_load_failed_title">Could not open folder</string>
+    <string name="files_load_failed_description">This folder could not be read. It may have been moved, deleted, or storage access may have been revoked.</string>
+    <string name="files_retry">Try again</string>
+    <string name="files_empty_title">Empty folder</string>
+    <string name="files_empty_description">No files or folders in this directory.</string>
+    <string name="files_folder_label">Folder</string>
 
     <string name="settings_title">Profile &amp; Settings</string>
     <string name="settings_subtitle">App preferences and profile options.</string>

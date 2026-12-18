@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.data.SharedStorageManager
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
@@ -59,7 +60,14 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
-    val repository = remember(context) { ServerRepository(context.filesDir) }
+    val storageManager = remember(context) { SharedStorageManager(context) }
+    val repository = remember(context, storageManager) {
+        ServerRepository(
+            filesDir = context.filesDir,
+            sharedStorage = { storageManager.repositoryOrNull() },
+        )
+    }
+    var storageRevision by remember { mutableStateOf(0) }
     var servers by remember { mutableStateOf<List<ServerConfig>?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
@@ -73,6 +81,14 @@ fun MainScreen(modifier: Modifier = Modifier) {
             runCatching { repository.loadServers() }
         }
         result.onSuccess { servers = it }.onFailure { loadFailed = true }
+    }
+
+    LaunchedEffect(storageRevision, servers) {
+        if (storageManager.repositoryOrNull() == null) return@LaunchedEffect
+        if (servers == null) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching { repository.syncSharedServerDirectories() }
+        }
     }
 
     LaunchedEffect(selectedServerId, servers) {
@@ -169,7 +185,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     modifier = screenModifier,
                 )
                 MainTab.Console -> ConsoleScreen(modifier = screenModifier)
-                MainTab.Files -> FilesScreen(modifier = screenModifier)
+                MainTab.Files -> FilesScreen(
+                    storageManager = storageManager,
+                    onStorageChanged = { storageRevision += 1 },
+                    modifier = screenModifier,
+                )
                 MainTab.Settings -> SettingsScreen(modifier = screenModifier)
             }
         }

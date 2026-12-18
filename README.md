@@ -8,7 +8,7 @@ Android app scaffold for tML Pocket Hoster, built with Kotlin, Jetpack Compose a
 - **Minimum SDK:** 26
 - **UI:** Jetpack Compose + Material 3, system light/dark theme with a near-black grid background and lime accent
 - **Navigation:** Floating bottom bar with Home, Console, Create (+) action, Files and Profile
-- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`
+- **Persistence:** App-owned server profiles in `filesDir/servers/<serverId>/server.properties`; user-managed server files in shared storage via Storage Access Framework
 - **Build target:** Android Debug APK
 
 ## Project structure
@@ -56,7 +56,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Server profiles
 
-The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, creates `filesDir/servers/<serverId>/`, and writes the profile atomically. Profiles are reloaded on app start.
+The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, creates `filesDir/servers/<serverId>/`, and writes the profile atomically. Profiles are reloaded on app start. Metadata and settings always remain in private app storage.
 
 Tapping a Home server card opens its details. From there the saved configuration can be edited and validated, or the server profile and its app-owned data directory can be permanently deleted after confirmation. Editing preserves the server ID, creation time, selected software and data directory; software is chosen only during creation and shown read-only afterward. Profile updates use an atomic replace so a failed write does not overwrite the existing configuration.
 
@@ -65,6 +65,16 @@ The settings icon on a server card opens that server's dedicated settings screen
 - **Version selection:** no version discovery is implemented, so no versions are invented or offered. Profiles are saved without a version.
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
+
+## Shared storage and Files
+
+The app uses Android's Storage Access Framework to access shared storage; it does not assume unrestricted filesystem access. Choose a shared-storage folder from the Files tab, and the app creates and manages a `tML Pocket Hoster/` directory inside it. On internal storage this is `/storage/emulated/0/tML Pocket Hoster/`.
+
+Server files use the layout `tML Pocket Hoster/servers/<server-uuid>/{world,config,mods,logs}/`. The server UUID and path segments are validated before resolving directories, and navigation is restricted to the chosen app directory. Missing storage access or revoked permissions are shown as explicit states instead of failing silently.
+
+Existing profiles keep their private metadata. When shared access is granted, non-metadata files from legacy `filesDir/servers/<serverId>/` directories are copied into the matching shared server directory without overwriting existing shared files or deleting the originals.
+
+The Files tab browses the managed shared directory, supports opening folders and navigating back to parents, and displays real names and file sizes where the storage provider reports them.
 
 ## Runtime compatibility
 
@@ -77,8 +87,8 @@ Creating a profile therefore succeeds and persists, but the app reports "Runtime
 
 ## Scope
 
-Server profile creation, details, editing, deletion and persistence only: no downloads, networking, file manager, console output or server runtime yet.
+Server profile creation, details, editing, deletion, persistence, shared storage layout and read-only file browsing only: no downloads, networking, file editing/deletion UI, console output or server runtime yet.
 
 ## Tests
 
-Unit tests cover validation, repository persistence, profile updates and deletion safety (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
+Unit tests cover validation, repository persistence, profile updates, deletion safety, shared directory creation, UUID/path-traversal rejection, missing directories, safe legacy-file migration and shared-storage profile integration (`./gradlew testDebugUnitTest`), and run in the GitHub Actions workflow before building the debug APK.
