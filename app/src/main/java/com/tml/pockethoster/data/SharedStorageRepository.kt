@@ -1,6 +1,5 @@
 package com.tml.pockethoster.data
 
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -80,10 +79,14 @@ data class SearchResult(
 )
 
 /**
- * Manages user-visible server files inside the app-chosen shared-storage directory.
- * Metadata is never stored here; it remains in private app storage.
+ * Manages user-visible server files below a managed root that holds `servers/<uuid>/`.
  *
- * All paths are lists of segments relative to the managed root ("tML Pocket Hoster").
+ * Since Phase 3.5 the managed root is the app's private `filesDir` (see
+ * [PrivateServerStorage.repository]); the store behind it is confined to `servers/`, so profiles
+ * and settings are never reachable here. The name is kept from when the root was a folder in
+ * shared storage; the same logic also reads that old folder during migration.
+ *
+ * All paths are lists of segments relative to the managed root.
  * Every segment is validated, so path traversal outside the managed root is rejected.
  */
 class SharedStorageRepository(
@@ -141,52 +144,6 @@ class SharedStorageRepository(
 
     private fun visibleChildCount(directoryId: String): Int =
         store.listChildren(directoryId).count { isSafeSegment(it.name) }
-
-    fun migrateLegacyFiles(serverId: String, legacyDir: File) {
-        if (!legacyDir.isDirectory) return
-        val serverDir = ensureServerDirectory(serverId)
-        val canonicalLegacyDir = runCatching { legacyDir.canonicalFile }.getOrNull() ?: return
-
-        legacyDir.walkTopDown().forEach { source ->
-            if (!source.isFile) return@forEach
-            val relative = runCatching { source.relativeTo(legacyDir) }.getOrNull()
-                ?: return@forEach
-            val relativePath = relative.invariantSeparatorsPath
-            if (relativePath == "server.properties" || relativePath == "server.properties.tmp") {
-                return@forEach
-            }
-            val canonicalSource = runCatching { source.canonicalFile }.getOrNull()
-                ?: return@forEach
-            if (!canonicalSource.toPath().startsWith(canonicalLegacyDir.toPath())) {
-                return@forEach
-            }
-
-            val segments = relativePath.split('/')
-            if (segments.isEmpty() || segments.any { !isSafeSegment(it) }) {
-                return@forEach
-            }
-
-            var parentId = serverDir.id
-            for (segment in segments.dropLast(1)) {
-                parentId = findOrCreateDirectory(parentId, segment).id
-            }
-            val fileName = segments.last()
-            if (store.findChild(parentId, fileName) != null) {
-                return@forEach
-            }
-            val target = store.createFile(parentId, fileName)
-            try {
-                source.inputStream().use { input ->
-                    store.openOutputStream(target.id).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            } catch (error: Exception) {
-                runCatching { store.deleteDocument(target.id) }
-                throw if (error is IOException) error else IOException("Unable to migrate server files", error)
-            }
-        }
-    }
 
     fun deleteServerDirectory(serverId: String) {
         val id = requireValidServerId(serverId)

@@ -2,6 +2,9 @@ package com.tml.pockethoster.ui.screens
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -68,7 +71,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -78,12 +80,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -104,13 +108,17 @@ import com.tml.pockethoster.data.FileSortMode
 import com.tml.pockethoster.data.SearchResult
 import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.SharedDocument
-import com.tml.pockethoster.data.SharedStorageManager
+import com.tml.pockethoster.data.LegacyMigrationStatus
+import com.tml.pockethoster.data.LegacyStorageMigration
+import com.tml.pockethoster.data.MigrationReport
+import com.tml.pockethoster.data.SharedStorageRepository
 import com.tml.pockethoster.data.TreeExportFolder
 import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.data.UriImportSource
 import com.tml.pockethoster.data.ZipResult
 import com.tml.pockethoster.data.describeFailures
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.ui.components.EmptyState
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
@@ -147,63 +155,23 @@ private val pathSaver = listSaver<List<String>, String>(save = { it }, restore =
 
 /**
  * Files tab. Its root lists the user's servers by name; opening one shows that server's own
- * folder as the root of everything (browsing, search, copy, move, import), so the shared
+ * folder as the root of everything (browsing, search, copy, move, import), so the
  * `servers/<id>` layout behind it is never shown or reachable.
+ *
+ * The files live in private app storage ([storage]); the same files are offered to other apps
+ * through the system file picker by the app's document provider, so no folder has to be
+ * chosen first.
  */
 @Composable
 fun FilesScreen(
-    storageManager: SharedStorageManager,
+    storage: SharedStorageRepository,
+    migration: LegacyStorageMigration,
     servers: List<ServerConfig>?,
     openServerId: String?,
     onOpenServer: (String?) -> Unit,
-    onStorageChanged: () -> Unit,
+    migrationRevision: Int,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var hasAccess by remember { mutableStateOf(storageManager.repositoryOrNull() != null) }
-    // Why the last folder choice did not work, shown under the prompt; null when there is none.
-    var attachError by remember { mutableStateOf<String?>(null) }
-    var attaching by remember { mutableStateOf(false) }
-    var accessRevision by remember { mutableStateOf(0) }
-
-    // Storage is reached only through a folder the user chooses with the system picker
-    // (Storage Access Framework). The grant is persisted, so this is needed once.
-    val storageTreeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        attaching = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { storageManager.attachTree(uri) }
-            attaching = false
-            result.onSuccess {
-                hasAccess = true
-                attachError = null
-                accessRevision += 1
-                onStorageChanged()
-            }.onFailure { error ->
-                attachError = context.getString(
-                    R.string.files_storage_attach_failed,
-                    if (error is SecurityException) {
-                        context.getString(R.string.files_permission_denied)
-                    } else {
-                        error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.files_operation_error)
-                    },
-                )
-            }
-        }
-    }
-
-    fun chooseStorage() {
-        attachError = null
-        try {
-            storageTreeLauncher.launch(storageManager.initialPickerUri())
-        } catch (_: ActivityNotFoundException) {
-            attachError = context.getString(R.string.files_picker_unavailable)
-        }
-    }
-
     // A server that no longer exists (deleted elsewhere) cannot stay open.
     LaunchedEffect(openServerId, servers) {
         val loaded = servers ?: return@LaunchedEffect
@@ -218,69 +186,117 @@ fun FilesScreen(
     ) {
         GridBackground(modifier = Modifier.matchParentSize())
         when {
-            !hasAccess -> Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                ScreenHeader(
-                    title = stringResource(R.string.files_title),
-                    subtitle = stringResource(R.string.files_subtitle),
-                )
-                StorageAccessPrompt(
-                    accessLost = storageManager.accessWasLost(),
-                    attachError = attachError,
-                    attaching = attaching,
-                    onChooseStorage = { chooseStorage() },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            openServer != null -> key(openServer.id, accessRevision) {
+            openServer != null -> key(openServer.id) {
                 ServerFilesBrowser(
-                    storageManager = storageManager,
+                    storage = storage,
                     server = openServer,
                     onExit = { onOpenServer(null) },
-                    onAccessLost = { hasAccess = false },
-                    onChooseStorage = { chooseStorage() },
                 )
             }
             else -> FilesRoot(
-                storageManager = storageManager,
+                storage = storage,
+                migration = migration,
                 servers = servers,
-                accessRevision = accessRevision,
+                migrationRevision = migrationRevision,
                 onOpenServer = { onOpenServer(it.id) },
-                onAccessLost = { hasAccess = false },
             )
         }
     }
 }
 
+/**
+ * Bumps [onChange] whenever another app changes server files through the system file picker
+ * (the document provider notifies its authority). Changes made by this screen itself are
+ * announced with [ServerDocumentsProvider.notifyAll] passing this observer, so they do not
+ * come back here as a second refresh.
+ */
+@Composable
+private fun rememberProviderObserver(onChange: () -> Unit): ContentObserver {
+    val context = LocalContext.current
+    val currentOnChange by rememberUpdatedState(onChange)
+    val observer = remember {
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                currentOnChange()
+            }
+        }
+    }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        runCatching {
+            resolver.registerContentObserver(ServerDocumentsProvider.changesUri(context), true, observer)
+        }
+        onDispose { runCatching { resolver.unregisterContentObserver(observer) } }
+    }
+    return observer
+}
+
 /** Files root: the user's servers, listed by name. */
 @Composable
 private fun FilesRoot(
-    storageManager: SharedStorageManager,
+    storage: SharedStorageRepository,
+    migration: LegacyStorageMigration,
     servers: List<ServerConfig>?,
-    accessRevision: Int,
+    migrationRevision: Int,
     onOpenServer: (ServerConfig) -> Unit,
-    onAccessLost: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var summaries by remember { mutableStateOf<Map<String, DirectoryEntry>>(emptyMap()) }
     var refreshKey by remember { mutableStateOf(0) }
+    var migrationStatus by remember { mutableStateOf<LegacyMigrationStatus?>(null) }
+    var migrating by remember { mutableStateOf(false) }
+    var migrationError by remember { mutableStateOf<String?>(null) }
+    val observer = rememberProviderObserver { refreshKey += 1 }
 
-    LaunchedEffect(servers, accessRevision, refreshKey) {
+    LaunchedEffect(servers, refreshKey, migrationRevision) {
         val loaded = servers ?: return@LaunchedEffect
-        val repository = storageManager.repositoryOrNull()
-        if (repository == null) {
-            onAccessLost()
-            return@LaunchedEffect
-        }
         summaries = withContext(Dispatchers.IO) {
             loaded.mapNotNull { server ->
-                runCatching { repository.serverDirectorySummary(server.id) }.getOrNull()
+                runCatching { storage.serverDirectorySummary(server.id) }.getOrNull()
                     ?.let { server.id to it }
             }.toMap()
+        }
+        migrationStatus = withContext(Dispatchers.IO) { runCatching { migration.status() }.getOrNull() }
+    }
+
+    fun runMigration(block: (Set<String>) -> MigrationReport?) {
+        if (migrating) return
+        val ids = servers.orEmpty().map { it.id }.toSet()
+        migrating = true
+        migrationError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { block(ids) } }
+            migrating = false
+            result.onFailure { error ->
+                migrationError = when (error) {
+                    is SecurityException -> context.getString(R.string.files_permission_denied)
+                    else -> error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.files_operation_error)
+                }
+            }
+            if (result.getOrNull()?.movedAnything == true) {
+                ServerDocumentsProvider.notifyAll(context, observer)
+            }
+            refreshKey += 1
+        }
+    }
+
+    // One-time "Import from old location": the user picks the old shared folder; the grant
+    // from this pick is used once and not kept.
+    val oldFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runMigration { ids -> migration.migrateFromPickedFolder(uri, ids) }
+    }
+
+    fun pickOldFolder() {
+        migrationError = null
+        try {
+            oldFolderLauncher.launch(migration.initialPickerUri())
+        } catch (_: ActivityNotFoundException) {
+            migrationError = context.getString(R.string.files_picker_unavailable)
         }
     }
 
@@ -302,6 +318,13 @@ private fun FilesRoot(
                 subtitle = stringResource(R.string.files_subtitle),
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = { pickOldFolder() }, enabled = !migrating && servers != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                    contentDescription = stringResource(R.string.files_import_old_location),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             IconButton(onClick = { refreshKey += 1 }) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
@@ -310,6 +333,26 @@ private fun FilesRoot(
                 )
             }
         }
+        MigrationNotice(
+            status = migrationStatus,
+            migrating = migrating,
+            error = migrationError,
+            onPick = { pickOldFolder() },
+            onRetry = {
+                if (migrationStatus?.retryNeedsPick != false) {
+                    pickOldFolder()
+                } else {
+                    runMigration { ids -> migration.migratePersisted(ids) }
+                }
+            },
+            onDismiss = {
+                migrationError = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { migration.dismissNotice() } }
+                    refreshKey += 1
+                }
+            },
+        )
         Spacer(modifier = Modifier.height(12.dp))
         FilesSearchBar(
             query = query,
@@ -344,6 +387,126 @@ private fun FilesRoot(
                         summary = summaries[server.id],
                         onClick = { onOpenServer(server) },
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A compact card about moving files from the old shared folder: a request to pick it when the
+ * app can no longer read it, or the outcome of the last move. Shows nothing otherwise.
+ */
+@Composable
+private fun MigrationNotice(
+    status: LegacyMigrationStatus?,
+    migrating: Boolean,
+    error: String?,
+    onPick: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val summary = status?.summary
+    val meaningful = summary != null && (
+        summary.copiedFiles > 0 || summary.alreadyPresent > 0 || summary.conflicts > 0 ||
+            summary.failures > 0 || summary.skippedFolders > 0 || summary.interrupted
+        )
+    val text: String
+    var isProblem = false
+    var showPick = false
+    var showRetry = false
+    when {
+        migrating -> text = stringResource(R.string.files_migration_running)
+        error != null -> {
+            text = stringResource(R.string.files_migration_error, error)
+            isProblem = true
+            showPick = true
+        }
+        status?.needsPick == true && !meaningful -> {
+            text = stringResource(R.string.files_migration_needs_pick)
+            showPick = true
+        }
+        meaningful && summary != null -> {
+            val parts = ArrayList<String>()
+            if (summary.failures > 0 || summary.interrupted) {
+                isProblem = true
+                showRetry = true
+                parts += context.resources.getQuantityString(
+                    R.plurals.files_migration_partial,
+                    summary.failures,
+                    summary.copiedFiles,
+                    summary.failures,
+                    summary.firstFailure ?: context.getString(R.string.files_operation_error),
+                )
+            } else {
+                parts += context.resources.getQuantityString(
+                    R.plurals.files_migration_done,
+                    summary.copiedFiles + summary.alreadyPresent,
+                    summary.copiedFiles + summary.alreadyPresent,
+                )
+            }
+            if (summary.conflicts > 0) {
+                parts += context.resources.getQuantityString(
+                    R.plurals.files_migration_conflicts,
+                    summary.conflicts,
+                    summary.conflicts,
+                )
+            }
+            if (summary.skippedFolders > 0) {
+                parts += context.resources.getQuantityString(
+                    R.plurals.files_migration_skipped,
+                    summary.skippedFolders,
+                    summary.skippedFolders,
+                )
+            }
+            parts += context.getString(R.string.files_migration_originals_kept)
+            text = parts.joinToString(" ")
+        }
+        else -> return
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (isProblem) MaterialTheme.colorScheme.error.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (migrating) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = if (isProblem) Icons.Outlined.ErrorOutline else Icons.AutoMirrored.Outlined.DriveFileMove,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (isProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = text,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (!migrating) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.files_migration_dismiss)) }
+                    if (showRetry) {
+                        TextButton(onClick = onRetry) { Text(stringResource(R.string.files_retry)) }
+                    }
+                    if (showPick) {
+                        TextButton(onClick = onPick) { Text(stringResource(R.string.files_import_old_location)) }
+                    }
                 }
             }
         }
@@ -402,11 +565,9 @@ private fun ServerFolderCard(
 /** One server's files. The server's folder is the root; nothing above it is reachable. */
 @Composable
 private fun ServerFilesBrowser(
-    storageManager: SharedStorageManager,
+    storage: SharedStorageRepository,
     server: ServerConfig,
     onExit: () -> Unit,
-    onAccessLost: () -> Unit,
-    onChooseStorage: () -> Unit,
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -435,8 +596,18 @@ private fun ServerFilesBrowser(
     var busyProgress by remember { mutableStateOf<Float?>(null) }
     var pendingExport by remember { mutableStateOf<List<List<String>>>(emptyList()) }
 
-    fun filesOrNull(): ServerFiles? =
-        storageManager.repositoryOrNull()?.let { ServerFiles(it, server.id) }
+    val serverFiles = remember(storage, server.id) { ServerFiles(storage, server.id) }
+
+    fun filesOrNull(): ServerFiles? = serverFiles
+
+    // Another app changed files through the system picker: show the change.
+    val observer = rememberProviderObserver { refreshKey += 1 }
+
+    /** Reloads this view and tells the system picker (and apps watching it) about our change. */
+    fun changed() {
+        refreshKey += 1
+        ServerDocumentsProvider.notifyAll(context, observer)
+    }
 
     fun clearSelection() {
         selection = emptyList()
@@ -491,18 +662,14 @@ private fun ServerFilesBrowser(
         block: (ServerFiles) -> Any?,
     ) {
         if (busyMessage != null) return
-        val files = filesOrNull()
-        if (files == null) {
-            onAccessLost()
-            return
-        }
+        val files = filesOrNull() ?: return
         busyMessage = context.getString(R.string.files_progress)
         busyProgress = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { block(files) } }
             busyMessage = null
             busyProgress = null
-            refreshKey += 1
+            changed()
             result
                 .onSuccess {
                     val outcome = when (it) {
@@ -510,16 +677,12 @@ private fun ServerFilesBrowser(
                         is ZipResult -> it.items
                         else -> null
                     }
-                    if (outcome?.hasPermissionFailure == true && storageManager.repositoryOrNull() == null) {
-                        onAccessLost()
-                    }
                     snackbarHostState.showSnackbar(
                         message = successText(it),
                         duration = if (outcome?.isComplete == false) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
                 }
                 .onFailure {
-                    if (it is SecurityException && storageManager.repositoryOrNull() == null) onAccessLost()
                     snackbarHostState.showSnackbar(errorText(it))
                 }
         }
@@ -621,11 +784,7 @@ private fun ServerFilesBrowser(
     }
 
     LaunchedEffect(path, refreshKey) {
-        val files = filesOrNull()
-        if (files == null) {
-            onAccessLost()
-            return@LaunchedEffect
-        }
+        val files = filesOrNull() ?: return@LaunchedEffect
         if (entries.isEmpty()) loading = true
         loadFailed = false
         val target = path
@@ -644,7 +803,6 @@ private fun ServerFilesBrowser(
             entries = emptyList()
             clearSelection()
             loadFailed = true
-            if (storageManager.repositoryOrNull() == null) onAccessLost()
         }
     }
 
@@ -784,7 +942,6 @@ private fun ServerFilesBrowser(
                     loading -> FilesLoading(modifier = Modifier.fillMaxSize())
                     loadFailed -> FilesLoadFailed(
                         onRetry = { refreshKey += 1 },
-                        onChooseStorage = onChooseStorage,
                         modifier = Modifier.fillMaxSize(),
                     )
                     entries.isEmpty() -> EmptyState(
@@ -947,7 +1104,7 @@ private fun ServerFilesBrowser(
                     result.onSuccess {
                         overlay = null
                         clearSelection()
-                        refreshKey += 1
+                        changed()
                         snackbarHostState.showSnackbar(
                             context.getString(
                                 when (current.mode) {
@@ -1662,71 +1819,6 @@ private fun detailRows(
 }
 
 @Composable
-private fun StorageAccessPrompt(
-    accessLost: Boolean,
-    attachError: String?,
-    attaching: Boolean,
-    onChooseStorage: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Folder,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(
-                if (accessLost) R.string.files_storage_access_lost_title else R.string.files_storage_access_title,
-            ),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.files_storage_access_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.files_storage_existing_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (attachError != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = attachError,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(modifier = Modifier.height(20.dp))
-        if (attaching) {
-            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-        } else {
-            Button(onClick = onChooseStorage) {
-                Text(stringResource(R.string.files_choose_storage))
-            }
-        }
-    }
-}
-
-@Composable
 private fun FilesLoading(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1749,7 +1841,6 @@ private fun FilesLoading(modifier: Modifier = Modifier) {
 @Composable
 private fun FilesLoadFailed(
     onRetry: () -> Unit,
-    onChooseStorage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1783,10 +1874,6 @@ private fun FilesLoadFailed(
         Spacer(modifier = Modifier.height(18.dp))
         Button(onClick = onRetry) {
             Text(stringResource(R.string.files_retry))
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(onClick = onChooseStorage) {
-            Text(stringResource(R.string.files_choose_storage))
         }
     }
 }

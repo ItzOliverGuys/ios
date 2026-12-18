@@ -55,7 +55,7 @@
     <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>
     <string name="delete_server">Delete server</string>
     <string name="delete_server_confirm_title">Delete server?</string>
-    <string name="delete_server_confirm_description">This permanently deletes “%1$s”, its saved profile, and its server files folder in shared storage when accessible. This cannot be undone.</string>
+    <string name="delete_server_confirm_description">This permanently deletes “%1$s”, its saved profile, and its server files folder. This cannot be undone.</string>
     <string name="deleting_profile">Deleting…</string>
     <string name="delete_failed">Could not delete this server. Nothing was removed.</string>
 
@@ -141,15 +141,9 @@
     <string name="files_subtitle">Your servers and their files.</string>
     <string name="files_up">Parent folder</string>
     <string name="files_refresh">Refresh files</string>
-    <string name="files_choose_storage">Choose storage folder</string>
-    <string name="files_storage_access_title">Choose a storage folder</string>
-    <string name="files_storage_access_lost_title">Storage access was removed</string>
-    <string name="files_storage_access_description">Pick the folder where tML Pocket Hoster keeps your servers\' files. The app only gets access to that folder. Pick or create a folder named “tML Pocket Hoster”, or pick any folder and one will be created inside it. Server profiles and settings stay in private app storage.</string>
-    <string name="files_storage_existing_hint">Used the app before? Pick your existing “tML Pocket Hoster” folder (or the folder that contains it) and your files stay where they are.</string>
-    <string name="files_storage_attach_failed">That folder could not be used: %1$s</string>
     <string name="files_loading">Loading files…</string>
     <string name="files_load_failed_title">Could not open folder</string>
-    <string name="files_load_failed_description">This folder could not be read. It may have been moved, deleted, or storage access may have been revoked.</string>
+    <string name="files_load_failed_description">This folder could not be read. It may have been moved or deleted, for example from another app through the system file picker.</string>
     <string name="files_retry">Try again</string>
     <string name="files_empty_title">Empty folder</string>
     <string name="files_empty_description">No files or folders in this directory.</string>
@@ -281,4 +275,30 @@
     <string name="settings_subtitle">App preferences and profile options.</string>
     <string name="settings_empty_title">Nothing to configure yet</string>
     <string name="settings_empty_description">Profile and settings will be added in a later phase.</string>
+    <string name="files_import_old_location">Import from old location</string>
+    <string name="files_migration_running">Moving server files from the old shared folder into the app…</string>
+    <string name="files_migration_error">Files could not be moved from the old location: %1$s</string>
+    <string name="files_migration_needs_pick">Server files from an earlier version are still in the old shared “tML Pocket Hoster” folder, which the app can no longer read. Pick that folder once to move them into the app.</string>
+    <string name="files_migration_originals_kept">The originals were left in the old folder; you can delete it once you have checked your servers.</string>
+    <string name="files_migration_dismiss">Dismiss</string>
+    <plurals name="files_migration_done">
+        <item quantity="one">%1$d file from the old shared folder is now stored in the app.</item>
+        <item quantity="other">%1$d files from the old shared folder are now stored in the app.</item>
+    </plurals>
+    <plurals name="files_migration_partial">
+        <item quantity="one">Moved %1$d files into the app, but %2$d item could not be moved: %3$s.</item>
+        <item quantity="other">Moved %1$d files into the app, but %2$d items could not be moved, e.g. %3$s.</item>
+    </plurals>
+    <plurals name="files_migration_conflicts">
+        <item quantity="one">%1$d file already existed in the app with different content and was kept; the old copy was not moved.</item>
+        <item quantity="other">%1$d files already existed in the app with different content and were kept; the old copies were not moved.</item>
+    </plurals>
+    <plurals name="files_migration_skipped">
+        <item quantity="one">%1$d folder matched no server here and was left in place.</item>
+        <item quantity="other">%1$d folders matched no server here and were left in place.</item>
+    </plurals>
+    <plurals name="provider_root_summary">
+        <item quantity="one">%1$d server</item>
+        <item quantity="other">%1$d servers</item>
+    </plurals>
 </resources>

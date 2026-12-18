@@ -156,91 +156,63 @@ class SharedStorageRepositoryTest {
     }
 
     @Test
-    fun migratesLegacyFilesWithoutOverwritingOrDeletingExistingData() {
-        val root = tempFolder.newFolder("shared")
-        val privateRoot = tempFolder.newFolder("private")
-        val serverId = UUID.randomUUID().toString()
-        val legacyDir = File(privateRoot, "servers/$serverId").apply { mkdirs() }
-        File(legacyDir, "server.properties").writeText("metadata")
-        File(legacyDir, "server.properties.tmp").writeText("metadata-temp")
-        File(legacyDir, "world.wld").writeText("legacy world")
-        File(legacyDir, "config").mkdirs()
-        File(legacyDir, "config/server.cfg").writeText("legacy config")
-        File(legacyDir, "config/new.cfg").writeText("new config")
-        File(legacyDir, "mods").mkdirs()
-        File(legacyDir, "mods/addon.tmod").writeText("mod")
+    fun privateStorageRepositoryWorksOnServerFoldersCreatedWithProfiles() {
+        val filesDir = tempFolder.newFolder("files")
+        val profiles = ServerRepository(filesDir)
+        val created = profiles.createServer(draft(name = "Created"))
+        val storage = PrivateServerStorage.repository(filesDir)
 
-        val repository = newSharedRepo(root)
-        repository.ensureServerDirectory(serverId)
-        File(root, "servers/$serverId/world.wld").writeText("existing shared world")
-        File(root, "servers/$serverId/config").mkdirs()
-        File(root, "servers/$serverId/config/server.cfg").writeText("existing shared config")
+        // The profile lives outside the exposed tree; the server folder starts empty.
+        assertTrue(File(filesDir, "profiles/${created.id}/server.properties").isFile)
+        assertTrue(File(filesDir, "servers/${created.id}").isDirectory)
+        assertEquals(0, File(filesDir, "servers/${created.id}").list()!!.size)
+        assertEquals(listOf("servers"), storage.listDirectory(emptyList()).map { it.name })
 
-        repository.migrateLegacyFiles(serverId, legacyDir)
+        val files = ServerFiles(storage, created.id)
+        files.createDirectory(emptyList(), "world")
+        files.createTextFile(listOf("world"), "notes.txt")
+        assertTrue(File(filesDir, "servers/${created.id}/world/notes.txt").isFile)
+        assertEquals(1, storage.serverDirectorySummary(created.id)!!.childCount)
 
-        assertEquals(
-            "existing shared world",
-            File(root, "servers/$serverId/world.wld").readText(),
-        )
-        assertEquals(
-            "existing shared config",
-            File(root, "servers/$serverId/config/server.cfg").readText(),
-        )
-        assertEquals(
-            "new config",
-            File(root, "servers/$serverId/config/new.cfg").readText(),
-        )
-        assertEquals(
-            "mod",
-            File(root, "servers/$serverId/mods/addon.tmod").readText(),
-        )
-        assertFalse(File(root, "servers/$serverId/server.properties").exists())
-        assertFalse(File(root, "servers/$serverId/server.properties.tmp").exists())
-        // Migration copies only what the legacy folder holds; it adds no folders of its own.
-        assertEquals(
-            setOf("world.wld", "config", "mods"),
-            File(root, "servers/$serverId").list()!!.toSet(),
-        )
-
-        assertEquals("metadata", File(legacyDir, "server.properties").readText())
-        assertEquals("legacy world", File(legacyDir, "world.wld").readText())
-        assertEquals("legacy config", File(legacyDir, "config/server.cfg").readText())
+        profiles.deleteServer(created.id)
+        assertFalse(File(filesDir, "servers/${created.id}").exists())
+        assertFalse(File(filesDir, "profiles/${created.id}").exists())
     }
 
     @Test
-    fun existingProfilesRemainCompatibleAndCreationUsesSharedStorage() {
-        val filesDir = tempFolder.newFolder("files")
-        val originalRepository = ServerRepository(filesDir)
-        val existing = originalRepository.createServer(draft(name = "Existing"))
-        val legacyWorld = File(filesDir, "servers/${existing.id}/world.wld")
-        legacyWorld.writeText("old world")
+    fun privateStorageStoreCannotReachProfilesOrOtherPrivateData() {
+        val filesDir = tempFolder.newFolder("files").canonicalFile
+        val profile = File(filesDir, "profiles/p/server.properties").apply {
+            parentFile!!.mkdirs()
+            writeText("secret")
+        }
+        File(filesDir, "settings.txt").writeText("private")
+        val store = DirectFileDocumentStore(filesDir, onlyChild = "servers")
+        File(filesDir, "servers").mkdirs()
 
-        val root = tempFolder.newFolder("shared")
-        val sharedRepository = newSharedRepo(root)
-        val repository = ServerRepository(filesDir) { sharedRepository }
+        // The root lists only servers/.
+        assertEquals(listOf("servers"), store.listChildren(filesDir.absolutePath).map { it.name })
+        assertEquals(null, store.findChild(filesDir.absolutePath, "profiles"))
+        assertEquals(null, store.findChild(filesDir.absolutePath, "settings.txt"))
+        assertThrows(IOException::class.java) { store.listChildren(profile.parentFile!!.absolutePath) }
+        assertThrows(IOException::class.java) { store.openInputStream(profile.absolutePath) }
+        assertThrows(IOException::class.java) { store.openOutputStream(File(filesDir, "settings.txt").absolutePath) }
+        assertThrows(IOException::class.java) { store.createDirectory(filesDir.absolutePath, "profiles2") }
+        assertThrows(IOException::class.java) { store.createFile(filesDir.absolutePath, "new.txt") }
+        assertFalse(store.deleteDocument(profile.absolutePath))
+        assertEquals("secret", profile.readText())
 
-        repository.syncSharedServerDirectories()
-
-        assertEquals(listOf(existing), repository.loadServers())
-        assertEquals(existing, repository.loadServer(existing.id))
-        assertEquals(setOf("world.wld"), File(root, "servers/${existing.id}").list()!!.toSet())
-        assertEquals(
-            "old world",
-            File(root, "servers/${existing.id}/world.wld").readText(),
-        )
-        assertTrue(legacyWorld.isFile)
-        assertEquals("old world", legacyWorld.readText())
-
-        val created = repository.createServer(draft(name = "Created"))
-        assertTrue(File(filesDir, "servers/${created.id}/server.properties").isFile)
-        assertFalse(File(root, "servers/${created.id}/server.properties").exists())
-        assertTrue(File(root, "servers/${created.id}").isDirectory)
-        assertEquals(0, File(root, "servers/${created.id}").list()!!.size)
-
-        repository.deleteServer(created.id)
-        assertFalse(File(filesDir, "servers/${created.id}").exists())
-        assertFalse(File(root, "servers/${created.id}").exists())
-        assertEquals(existing, repository.loadServer(existing.id))
+        // A link inside servers/ that points at the profiles cannot be followed.
+        val serverId = UUID.randomUUID().toString()
+        val serverDir = File(filesDir, "servers/$serverId").apply { mkdirs() }
+        val link = File(serverDir, "escape")
+        val linked = runCatching {
+            java.nio.file.Files.createSymbolicLink(link.toPath(), profile.parentFile!!.toPath())
+        }.isSuccess
+        if (linked) {
+            assertTrue(store.listChildren(serverDir.absolutePath).none { it.name == "escape" })
+            assertThrows(IOException::class.java) { store.listChildren(link.absolutePath) }
+        }
     }
 
     @Test

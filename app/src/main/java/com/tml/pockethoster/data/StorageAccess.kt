@@ -5,7 +5,7 @@ import java.io.IOException
 /**
  * Plain-Kotlin storage logic used by the Storage Access Framework (SAF) code. It takes no
  * Android types, so it runs in JVM unit tests with fakes; [SafDocumentStore] and
- * [SharedStorageManager] pass in the real DocumentsContract and ContentResolver calls.
+ * [LegacyStorageMigration] pass in the real DocumentsContract and ContentResolver calls.
  */
 
 /** A persisted URI permission, as reported by `ContentResolver.getPersistedUriPermissions()`. */
@@ -25,37 +25,28 @@ internal object StorageAccess {
         return grants.any { it.uri == treeUri && it.read && it.write }
     }
 
-    /** Persisted grants for folders other than [keepTreeUri]; released after a new folder is chosen. */
-    fun staleGrants(grants: List<UriGrant>, keepTreeUri: String): List<String> =
-        grants.map { it.uri }.filter { it != keepTreeUri }.distinct()
+    /** Whether [treeUri] still has a persisted read grant (enough to copy old files out). */
+    fun hasReadAccess(grants: List<UriGrant>, treeUri: String?): Boolean {
+        if (treeUri.isNullOrBlank()) return false
+        return grants.any { it.uri == treeUri && it.read }
+    }
 
     /**
-     * Picks the managed "tML Pocket Hoster" folder inside the folder the user chose with the
-     * system picker, so an existing folder is adopted instead of duplicated:
-     * - the chosen folder itself when it is named "tML Pocket Hoster" (for example the folder an
-     *   earlier version created at the top of shared storage),
-     * - otherwise its existing "tML Pocket Hoster" child,
-     * - otherwise a new "tML Pocket Hoster" folder created inside it.
-     * Picking the managed `servers` folder by mistake is refused rather than nesting a second
-     * copy inside it. Nothing is ever deleted or overwritten.
+     * Finds the old `servers` folder inside a folder the user picked, so "Import from old
+     * location" works whichever level they pick:
+     * - the picked folder itself when it is named `servers`,
+     * - its `servers` child (they picked "tML Pocket Hoster"),
+     * - `tML Pocket Hoster/servers` below it (they picked the folder containing it).
+     * Returns null when none exists. Nothing is created or changed.
      */
-    fun adoptManagedRoot(store: SharedDocumentStore, pickedId: String, pickedName: String): String {
-        if (pickedName == SharedStorageRepository.APP_DIR_NAME) return pickedId
-        val existing = store.findChild(pickedId, SharedStorageRepository.APP_DIR_NAME)
-        if (existing != null) {
-            if (!existing.isDirectory) {
-                throw IOException("“${SharedStorageRepository.APP_DIR_NAME}” in that folder is a file, not a folder")
-            }
-            return existing.id
-        }
-        if (pickedName == SharedStorageRepository.SERVERS_DIR_NAME &&
-            store.listChildren(pickedId).any { it.isDirectory && SharedStorageRepository.isValidServerId(it.name) }
-        ) {
-            throw IOException(
-                "That is the servers folder. Choose the “${SharedStorageRepository.APP_DIR_NAME}” folder above it.",
-            )
-        }
-        return store.createDirectory(pickedId, SharedStorageRepository.APP_DIR_NAME).id
+    fun findLegacyServersFolder(store: SharedDocumentStore, pickedId: String, pickedName: String): String? {
+        if (pickedName == SharedStorageRepository.SERVERS_DIR_NAME) return pickedId
+        store.findChild(pickedId, SharedStorageRepository.SERVERS_DIR_NAME)
+            ?.takeIf { it.isDirectory }
+            ?.let { return it.id }
+        val app = store.findChild(pickedId, SharedStorageRepository.APP_DIR_NAME)
+            ?.takeIf { it.isDirectory } ?: return null
+        return store.findChild(app.id, SharedStorageRepository.SERVERS_DIR_NAME)?.takeIf { it.isDirectory }?.id
     }
 
     /**

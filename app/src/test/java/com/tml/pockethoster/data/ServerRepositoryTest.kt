@@ -55,7 +55,9 @@ class ServerRepositoryTest {
 
         val serverDir = File(filesDir, "servers/${created.id}")
         assertTrue(serverDir.isDirectory)
-        assertTrue(File(serverDir, "server.properties").isFile)
+        // The profile is kept outside the server's (exposed) files folder, which starts empty.
+        assertTrue(File(filesDir, "profiles/${created.id}/server.properties").isFile)
+        assertEquals(0, serverDir.list()!!.size)
 
         val reloaded = ServerRepository(filesDir).loadServers()
         assertEquals(listOf(created), reloaded)
@@ -101,6 +103,8 @@ class ServerRepositoryTest {
 
         val brokenDir = File(filesDir, "servers/broken").apply { mkdirs() }
         File(brokenDir, "server.properties").writeText("not a valid config")
+        val brokenProfile = File(filesDir, "profiles/broken").apply { mkdirs() }
+        File(brokenProfile, "server.properties").writeText("not a valid config")
 
         val reloaded = repository.loadServers()
         assertEquals(listOf(created), reloaded)
@@ -117,7 +121,7 @@ class ServerRepositoryTest {
         assertNull(repository.loadServer("missing"))
         assertNull(repository.loadServer("../outside"))
 
-        File(filesDir, "servers/${corrupt.id}/server.properties").writeText("not a valid config")
+        File(filesDir, "profiles/${corrupt.id}/server.properties").writeText("not a valid config")
         assertNull(repository.loadServer(corrupt.id))
     }
 
@@ -264,7 +268,7 @@ class ServerRepositoryTest {
         val filesDir = tempFolder.newFolder("files")
         val repository = ServerRepository(filesDir)
         val corrupt = repository.createServer(draft(name = "Corrupt"))
-        val corruptFile = File(filesDir, "servers/${corrupt.id}/server.properties")
+        val corruptFile = File(filesDir, "profiles/${corrupt.id}/server.properties")
         corruptFile.writeText("not a valid config")
 
         assertThrows(IOException::class.java) {
@@ -290,6 +294,7 @@ class ServerRepositoryTest {
         repository.deleteServer(selected.id)
 
         assertFalse(selectedDir.exists())
+        assertFalse(File(filesDir, "profiles/${selected.id}").exists())
         assertNull(repository.loadServer(selected.id))
         assertEquals(other, repository.loadServer(other.id))
         assertTrue(File(filesDir, "servers/${other.id}").isDirectory)
@@ -329,5 +334,118 @@ class ServerRepositoryTest {
         repository.deleteServer("missing")
 
         assertEquals(other, repository.loadServer(other.id))
+    }
+
+    // --- Moving profiles out of the exposed server folders -----------------------------------
+
+    /** Puts [id]'s profile where versions before Phase 3.5 kept it: inside the server folder. */
+    private fun moveProfileToLegacyLocation(filesDir: File, id: String): File {
+        val profile = File(filesDir, "profiles/$id/server.properties")
+        val legacy = File(filesDir, "servers/$id/server.properties")
+        legacy.parentFile!!.mkdirs()
+        profile.copyTo(legacy)
+        File(filesDir, "profiles/$id").deleteRecursively()
+        return legacy
+    }
+
+    @Test
+    fun legacyProfileInsideServerFolderIsMovedOutAndServerFilesStay() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(draft(name = "Old"))
+        val legacy = moveProfileToLegacyLocation(filesDir, created.id)
+        File(legacy.parentFile, "server.properties.tmp").writeText("leftover")
+        val world = File(filesDir, "servers/${created.id}/world.wld").apply { writeText("world") }
+
+        var notified = 0
+        val repository = ServerRepository(filesDir) { notified++ }
+        assertEquals(listOf(created), repository.loadServers())
+
+        assertFalse(legacy.exists())
+        assertFalse(File(legacy.parentFile, "server.properties.tmp").exists())
+        assertTrue(File(filesDir, "profiles/${created.id}/server.properties").isFile)
+        assertEquals("world", world.readText())
+        assertEquals(setOf("world.wld"), File(filesDir, "servers/${created.id}").list()!!.toSet())
+        assertEquals(1, notified)
+
+        // Running it again changes nothing.
+        assertEquals(0, ServerRepository(filesDir).migrateProfilesOutOfServerFolders())
+        assertEquals(created, ServerRepository(filesDir).loadServer(created.id))
+    }
+
+    @Test
+    fun interruptedProfileMoveIsFinishedWithoutLosingTheProfile() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(draft(name = "Halfway"))
+        // Interrupted after the new copy was written but before the old one was removed.
+        File(filesDir, "profiles/${created.id}/server.properties")
+            .copyTo(File(filesDir, "servers/${created.id}/server.properties"))
+
+        val repository = ServerRepository(filesDir)
+        assertEquals(created, repository.loadServer(created.id))
+        assertFalse(File(filesDir, "servers/${created.id}/server.properties").exists())
+        assertTrue(File(filesDir, "profiles/${created.id}/server.properties").isFile)
+    }
+
+    @Test
+    fun serverPropertiesThatIsNotAnAppProfileIsLeftAlone() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(draft(name = "Game"))
+        // A server.properties written by server software, not by this app.
+        val userFile = File(filesDir, "servers/${created.id}/server.properties")
+        userFile.writeText("motd=Hello\nmax-players=8\n")
+
+        val repository = ServerRepository(filesDir)
+        assertEquals(created, repository.loadServer(created.id))
+        assertEquals("motd=Hello\nmax-players=8\n", userFile.readText())
+    }
+
+    @Test
+    fun unreadableProfileInProfilesIsNeverOverwrittenByTheLegacyCopy() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(draft(name = "Keep"))
+        val legacy = moveProfileToLegacyLocation(filesDir, created.id)
+        val broken = File(filesDir, "profiles/${created.id}/server.properties")
+        broken.parentFile!!.mkdirs()
+        broken.writeText("broken")
+
+        ServerRepository(filesDir).migrateProfilesOutOfServerFolders()
+
+        assertEquals("broken", broken.readText())
+        assertTrue(legacy.isFile)
+    }
+
+    @Test
+    fun serverChangesAreAnnouncedForTheDocumentProvider() {
+        val filesDir = tempFolder.newFolder("files")
+        var notified = 0
+        val repository = ServerRepository(filesDir) { notified++ }
+        val created = repository.createServer(draft())
+        assertEquals(1, notified)
+        repository.updateServer(created.id, draft(name = "Renamed"))
+        assertEquals(2, notified)
+        repository.updateServer(created.id, draft(name = "Renamed").copy(maxPlayers = 3))
+        assertEquals(2, notified)
+        repository.deleteServer(created.id)
+        assertEquals(3, notified)
+    }
+
+    @Test
+    fun deleteServerDoesNotFollowLinksOutOfTheServerFolder() {
+        val filesDir = tempFolder.newFolder("files")
+        val outside = tempFolder.newFolder("outside")
+        val keep = File(outside, "keep.txt").apply { writeText("keep") }
+        val repository = ServerRepository(filesDir)
+        val created = repository.createServer(draft())
+        val linked = runCatching {
+            java.nio.file.Files.createSymbolicLink(
+                File(filesDir, "servers/${created.id}/link").toPath(),
+                outside.toPath(),
+            )
+        }.isSuccess
+
+        repository.deleteServer(created.id)
+
+        assertFalse(File(filesDir, "servers/${created.id}").exists())
+        if (linked) assertEquals("keep", keep.readText())
     }
 }

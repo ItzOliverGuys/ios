@@ -13,7 +13,7 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * The Storage Access Framework logic that does not need Android: confirming renames,
- * persisted-permission checks and adopting an existing "tML Pocket Hoster" folder.
+ * persisted-permission checks and finding the old shared `servers` folder to migrate from.
  */
 class StorageAccessTest {
     @get:Rule
@@ -170,13 +170,15 @@ class StorageAccessTest {
     }
 
     @Test
-    fun onlyGrantsForOtherFoldersAreStale() {
-        val grants = listOf(UriGrant("a", true, true), UriGrant("b", true, false), UriGrant("a", true, true))
-        assertEquals(listOf("b"), StorageAccess.staleGrants(grants, "a"))
-        assertEquals(emptyList<String>(), StorageAccess.staleGrants(listOf(UriGrant("a", true, true)), "a"))
+    fun readAccessNeedsAPersistedReadGrantForThatFolder() {
+        val tree = "content://com.android.externalstorage.documents/tree/primary%3AtML%20Pocket%20Hoster"
+        assertFalse(StorageAccess.hasReadAccess(emptyList(), tree))
+        assertFalse(StorageAccess.hasReadAccess(listOf(UriGrant(tree, true, true)), null))
+        assertFalse(StorageAccess.hasReadAccess(listOf(UriGrant(tree, false, true)), tree))
+        assertTrue(StorageAccess.hasReadAccess(listOf(UriGrant(tree, true, false)), tree))
     }
 
-    // --- Adopting an existing folder -----------------------------------------------------------
+    // --- Finding the old servers folder in a picked folder -----------------------------------
 
     private fun existingLayout(): Triple<File, File, String> {
         val storage = tempFolder.newFolder("storage")
@@ -188,57 +190,22 @@ class StorageAccessTest {
     }
 
     @Test
-    fun pickingTheExistingAppFolderUsesItInPlace() {
-        val (storage, app, serverId) = existingLayout()
+    fun oldServersFolderIsFoundWhicheverLevelIsPicked() {
+        val (storage, app, _) = existingLayout()
+        val servers = File(app, "servers")
         val store = DirectFileDocumentStore(storage)
-        val rootId = StorageAccess.adoptManagedRoot(store, app.absolutePath, SharedStorageRepository.APP_DIR_NAME)
-        assertEquals(app.absolutePath, rootId)
-
-        val repository = SharedStorageRepository(store, rootId)
-        repository.ensureBaseDirectories()
-        assertEquals(listOf(serverId), repository.listDirectory(listOf("servers")).map { it.name })
-        assertEquals("world", File(app, "servers/$serverId/world/Main.wld").readText())
-        // No second "tML Pocket Hoster" was nested inside the existing one.
-        assertEquals(listOf("servers"), app.list()!!.toList())
+        assertEquals(servers.absolutePath, StorageAccess.findLegacyServersFolder(store, app.absolutePath, app.name))
+        assertEquals(servers.absolutePath, StorageAccess.findLegacyServersFolder(store, storage.absolutePath, storage.name))
+        assertEquals(servers.absolutePath, StorageAccess.findLegacyServersFolder(store, servers.absolutePath, "servers"))
     }
 
     @Test
-    fun pickingTheParentAdoptsItsExistingAppFolder() {
-        val (storage, app, serverId) = existingLayout()
-        val store = DirectFileDocumentStore(storage)
-        val rootId = StorageAccess.adoptManagedRoot(store, storage.absolutePath, storage.name)
-        assertEquals(app.absolutePath, rootId)
-        assertEquals(listOf(SharedStorageRepository.APP_DIR_NAME), storage.list()!!.toList())
-        assertEquals("world", File(app, "servers/$serverId/world/Main.wld").readText())
-    }
-
-    @Test
-    fun pickingAnotherFolderCreatesTheAppFolderInsideIt() {
+    fun aFolderWithoutOldServerFilesIsNotUsedAndNothingIsCreated() {
         val documents = tempFolder.newFolder("Documents").canonicalFile
         File(documents, "notes.txt").writeText("mine")
+        File(documents, SharedStorageRepository.APP_DIR_NAME).writeText("a file, not a folder")
         val store = DirectFileDocumentStore(documents)
-        val rootId = StorageAccess.adoptManagedRoot(store, documents.absolutePath, "Documents")
-        assertEquals(File(documents, SharedStorageRepository.APP_DIR_NAME).absolutePath, rootId)
-        assertTrue(File(rootId).isDirectory)
-        assertEquals("mine", File(documents, "notes.txt").readText())
-    }
-
-    @Test
-    fun aFileNamedLikeTheAppFolderOrPickingServersIsRefused() {
-        val picked = tempFolder.newFolder("picked").canonicalFile
-        File(picked, SharedStorageRepository.APP_DIR_NAME).writeText("not a folder")
-        val store = DirectFileDocumentStore(picked)
-        assertThrows(IOException::class.java) {
-            StorageAccess.adoptManagedRoot(store, picked.absolutePath, "picked")
-        }
-        assertEquals("not a folder", File(picked, SharedStorageRepository.APP_DIR_NAME).readText())
-
-        val (_, app, _) = existingLayout()
-        val servers = File(app, "servers")
-        val serversStore = DirectFileDocumentStore(servers)
-        assertThrows(IOException::class.java) {
-            StorageAccess.adoptManagedRoot(serversStore, servers.absolutePath, SharedStorageRepository.SERVERS_DIR_NAME)
-        }
-        assertFalse(File(servers, SharedStorageRepository.APP_DIR_NAME).exists())
+        assertEquals(null, StorageAccess.findLegacyServersFolder(store, documents.absolutePath, "Documents"))
+        assertEquals(setOf("notes.txt", SharedStorageRepository.APP_DIR_NAME), documents.list()!!.toSet())
     }
 }
