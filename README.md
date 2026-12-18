@@ -26,6 +26,17 @@ app/src/main/java/com/tml/pockethoster/
     └── theme/       # Material 3 theme and colors
 ```
 
+## Navigation performance note
+
+The first visit to each bottom-navigation tab can feel slightly slower than later visits. This is expected one-time warm-up in the debug build, not expensive app initialization:
+
+- No screens perform I/O, networking, heavy calculations, bitmap decoding or background work during composition.
+- Each destination is composed for the first time when selected, loading its Compose classes, Material icons and Canvas drawing path on demand.
+- The bottom bar and theme recompose with trivial work (five tabs and preallocated color schemes); there are no recomposition loops or animations.
+- Later switches are faster because ART JIT compilation and Compose/Material caches are warm. Release builds with R8 are faster still.
+
+Tab state is preserved with `rememberSaveable` and `SaveableStateHolder`; composition is intentionally not kept alive for all five tabs to avoid holding every screen in memory.
+
 ## Building
 
 The project is built in CI with GitHub Actions (`.github/workflows/android-build.yml`):
