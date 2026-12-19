@@ -31,7 +31,7 @@ data class NotificationSpec(
 object InstallNotificationModel {
     /** Returns the notification for [job], or null when it should be removed. */
     fun map(job: InstallJob): NotificationSpec? {
-        val name = "${job.component.displayName} ${job.version}"
+        val name = job.displayName
         fun spec(
             title: String,
             text: String,
@@ -53,6 +53,7 @@ object InstallNotificationModel {
             actions = actions,
             isFailure = isFailure,
         )
+        if (job.isDependency) dependencySpec(job, name, ::spec)?.let { return it }
         return when (job.phase) {
             JobPhase.QUEUED -> spec("Waiting to install $name", "Queued", null)
             JobPhase.DOWNLOADING -> spec(
@@ -72,6 +73,7 @@ object InstallNotificationModel {
             )
             JobPhase.EXTRACTING -> spec("Extracting $name", percentText(job.phaseProgress, "Unpacking files"), job.phaseProgress)
             JobPhase.INSTALLING -> spec("Installing $name", "Moving files into place", null, actions = emptyList())
+            JobPhase.PREPARING, JobPhase.UPDATING_INDEXES -> spec("${job.phaseLabel}: $name", job.phaseMessage ?: job.phaseLabel, job.phaseProgress)
             JobPhase.PAUSED -> spec(
                 title = "Paused: $name",
                 text = listOfNotNull(
@@ -94,6 +96,29 @@ object InstallNotificationModel {
             )
             JobPhase.COMPLETED -> spec("Installed $name", "Ready in Installations", null, showProgress = false, ongoing = false, actions = emptyList())
             JobPhase.CANCELLED -> null
+        }
+    }
+
+    /**
+     * Dependency jobs (apt inside a distribution): the phase is the title (Updating indexes,
+     * Downloading packages, Installing, Verifying) and the current apt line the text. Cancel is
+     * offered only before dpkg starts changing files; there is no pause.
+     */
+    private fun dependencySpec(
+        job: InstallJob,
+        name: String,
+        spec: (String, String, Double?, Boolean, Boolean, List<NotificationAction>, Boolean) -> NotificationSpec,
+    ): NotificationSpec? {
+        val cancel = listOf(NotificationAction.CANCEL)
+        return when (job.phase) {
+            JobPhase.QUEUED -> spec("Waiting to install $name", "Queued", null, true, true, cancel, false)
+            JobPhase.PREPARING, JobPhase.UPDATING_INDEXES, JobPhase.DOWNLOADING ->
+                spec("${job.phaseLabel}: $name", job.phaseMessage ?: job.packages.joinToString(" "), job.phaseProgress, true, true, cancel, false)
+            JobPhase.INSTALLING, JobPhase.VERIFYING, JobPhase.EXTRACTING ->
+                spec("${job.phaseLabel}: $name", job.phaseMessage ?: job.phaseLabel, job.phaseProgress, true, true, emptyList(), false)
+            JobPhase.PAUSED -> spec("Interrupted: $name", job.pauseReason ?: "Paused", null, false, false, listOf(NotificationAction.RESUME), false)
+            JobPhase.COMPLETED -> spec("Installed $name", "Packages installed and verified", null, false, false, emptyList(), false)
+            else -> null
         }
     }
 
@@ -140,4 +165,18 @@ object Bytes {
         }
         return if (value >= 100) String.format(Locale.US, "%.0f %s", value, units[unit]) else String.format(Locale.US, "%.1f %s", value, units[unit])
     }
+}
+
+/**
+ * When to ask for POST_NOTIFICATIONS before an install (Android 13+, API 33): only when it is not
+ * granted and it was not asked already in this app run. Installs never wait on the answer.
+ */
+object NotificationPermissionPolicy {
+    const val TIRAMISU = 33
+
+    @Volatile
+    var askedThisRun: Boolean = false
+
+    fun shouldRequest(sdkInt: Int, granted: Boolean, alreadyAsked: Boolean): Boolean =
+        sdkInt >= TIRAMISU && !granted && !alreadyAsked
 }

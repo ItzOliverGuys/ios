@@ -10,8 +10,9 @@ data class DeviceInfo(
 
 object CompatibilityChecker {
     const val TMODLOADER_UNVERIFIED =
-        "Not verified on Android ARM64. tModLoader is a .NET program, but its bundled Linux native libraries " +
-            "(Steamworks, FNA) are x86-64 and this app has no launcher yet. Installing only stores the files; nothing can be started."
+        "Not verified on Android ARM64. tModLoader is a .NET program; releases from 2025.09.2.19 on also ship Linux-arm64 " +
+            "native libraries (FNA, SDL2), older ones only x86-64, and Steamworks (libsteam_api) is x86-64 only. This app has no " +
+            "launcher yet. Installing only stores the files; nothing can be started."
 
     /** Bytes an install needs free: the download plus its unpacked size (estimated). */
     fun requiredBytes(artifact: RemoteArtifact): Long? =
@@ -90,6 +91,8 @@ object InstallationsOverview {
         jobs: List<InstallJob>,
         device: DeviceInfo,
     ): List<InstallationSection> {
+        // Dependency jobs (apt inside a distribution) have their own lines (DependencyOverview).
+        val jobs = jobs.filter { it.isArchive }
         fun entry(c: ComponentId) = catalog?.firstOrNull { it.component == c }
         val lines = mutableListOf<InstallationLine>()
 

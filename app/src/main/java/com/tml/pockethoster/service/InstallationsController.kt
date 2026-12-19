@@ -6,6 +6,9 @@ import android.system.Os
 import com.tml.pockethoster.install.Catalog
 import com.tml.pockethoster.install.CatalogEntry
 import com.tml.pockethoster.install.CompatibilityChecker
+import com.tml.pockethoster.install.ComponentCategory
+import com.tml.pockethoster.install.ComponentId
+import com.tml.pockethoster.install.DependencyRecord
 import com.tml.pockethoster.install.DeviceInfo
 import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.FileSystemOps
@@ -16,6 +19,10 @@ import com.tml.pockethoster.install.InstalledComponent
 import com.tml.pockethoster.install.RemoteArtifact
 import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.install.UrlConnectionHttpClient
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
+import com.tml.pockethoster.linux.DpkgDatabase
+import com.tml.pockethoster.linux.ProotAvailability
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +46,11 @@ data class InstallationsSnapshot(
     val installed: List<InstalledComponent> = emptyList(),
     /** False until jobs and manifests have been read from disk at least once. */
     val loaded: Boolean = false,
+    /** The dpkg database of each installed distribution (read on the Android side). */
+    val distroPackages: Map<ComponentId, DpkgDatabase> = emptyMap(),
+    val dependencyRecords: List<DependencyRecord> = emptyList(),
+    /** Whether apt can run in a distribution in this build on this device. */
+    val packageInstall: ProotAvailability = ProotAvailability.Unavailable("Not checked yet"),
 )
 
 data class CatalogState(
@@ -58,6 +70,9 @@ object InstallationsController {
     private val _state = MutableStateFlow(InstallationsSnapshot())
     private val _catalog = MutableStateFlow(CatalogState())
 
+    @Volatile
+    private var appContext: Context? = null
+
     val state: StateFlow<InstallationsSnapshot> = _state.asStateFlow()
     val catalog: StateFlow<CatalogState> = _catalog.asStateFlow()
 
@@ -69,7 +84,9 @@ object InstallationsController {
                 InstallLayout(context.applicationContext.filesDir),
                 UrlConnectionHttpClient(),
                 AndroidFileSystemOps,
+                dependencyExecutor = ProotDependencyExecutor(context.applicationContext),
             )
+            appContext = context.applicationContext
             // First use in this process: nothing can be running yet, so mid-flight jobs from a
             // previous process are marked paused and leftovers are cleaned.
             runCatching { manager.recover() }
@@ -90,7 +107,20 @@ object InstallationsController {
     }
 
     private fun refreshNow(manager: InstallationManager) {
-        runCatching { InstallationsSnapshot(manager.jobs(), manager.installed(), loaded = true) }.onSuccess { _state.value = it }
+        runCatching {
+            val installed = manager.installed()
+            val packages = installed.filter { it.component.category == ComponentCategory.LINUX_DISTRIBUTION }
+                .associate { it.component to DpkgDatabase.read(manager.layout.installDir(it.component, it.version)) }
+            InstallationsSnapshot(
+                jobs = manager.jobs(),
+                installed = installed,
+                loaded = true,
+                distroPackages = packages,
+                dependencyRecords = manager.dependencyRecords.loadAll(),
+                packageInstall = appContext?.let { LinuxTools.packageInstallAvailability(it) }
+                    ?: ProotAvailability.Unavailable("Not checked yet"),
+            )
+        }.onSuccess { _state.value = it }
     }
 
     fun loadCatalog(force: Boolean = false) {
@@ -113,6 +143,37 @@ object InstallationsController {
             if (result is EnqueueResult.Enqueued) InstallService.start(context)
             onResult(result)
         }
+    }
+
+    /**
+     * Queues an apt install of the set's packages the distribution does not have yet. Runs in
+     * InstallService like every other install, with the same notifications.
+     */
+    fun installDependencies(context: Context, distro: ComponentId, setId: DependencySetId, onResult: (EnqueueResult) -> Unit) {
+        val manager = manager(context)
+        io.execute {
+            val set = DependencySets.get(distro, setId)
+            val result = if (set == null) {
+                EnqueueResult.NotInstallable("${setId.title} are not defined for ${distro.displayName}")
+            } else {
+                val db = DpkgDatabase.read(manager.layout.installDir(distro, ""))
+                val availability = LinuxTools.availability(context, distro)
+                if (availability is ProotAvailability.Unavailable) {
+                    EnqueueResult.NotInstallable(availability.reason)
+                } else {
+                    manager.enqueueDependencies(distro, setId, DependencySets.missing(set, db))
+                }
+            }
+            refreshNow(manager)
+            if (result is EnqueueResult.Enqueued) InstallService.start(context)
+            onResult(result)
+        }
+    }
+
+    /** The apt/dpkg output of a dependency job, for its details. */
+    fun jobLog(context: Context, jobId: String, onResult: (String) -> Unit) {
+        val manager = manager(context)
+        io.execute { onResult(manager.jobLog(jobId)) }
     }
 
     fun resume(context: Context, jobId: String) {

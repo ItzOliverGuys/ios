@@ -92,6 +92,10 @@ android {
     }
 
     packaging {
+        // libproot.so and libproot-loader.so (built by native/proot/build-proot.sh, placed in
+        // src/main/jniLibs/arm64-v8a by CI) are executables, not libraries the app loads. They
+        // must be extracted to nativeLibraryDir at install time, the only app folder Android 10+
+        // lets an app execute files from (W^X), so legacy (extracted) packaging is required.
         jniLibs {
             useLegacyPackaging = true
         }

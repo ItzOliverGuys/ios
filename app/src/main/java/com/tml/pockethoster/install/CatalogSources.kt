@@ -203,7 +203,7 @@ object TModLoaderSource : CatalogSource {
                     sourcePage = release.optString("html_url"),
                     publishedAt = release.optString("published_at").ifBlank { null },
                     prerelease = release.optBoolean("prerelease"),
-                    platformNote = "Managed .NET build; bundled Linux native libraries (Libraries/Native/Linux, Steamworks linux-x64) are x86-64",
+                    platformNote = "Managed .NET build. Libraries/Native/Linux is x86-64; Libraries/Native/Linux-arm64 exists from 2025.09.2.19 on; Steamworks is linux-x64 only",
                 )
             }
     }

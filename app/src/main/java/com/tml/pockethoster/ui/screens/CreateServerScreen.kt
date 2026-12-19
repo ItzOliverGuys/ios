@@ -2,6 +2,7 @@ package com.tml.pockethoster.ui.screens
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +62,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.compat.CompatibilityData
+import com.tml.pockethoster.compat.CompatibilityRepository
+import com.tml.pockethoster.compat.DeviceProfile
+import com.tml.pockethoster.compat.RecommendationEngine
+import com.tml.pockethoster.compat.RecommendationInput
+import com.tml.pockethoster.compat.RequiredComponent
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerConfig
@@ -71,16 +79,20 @@ import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.install.CreateServerGate
 import com.tml.pockethoster.install.CreateServerRequirements
+import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import kotlinx.coroutines.withContext
 
 private const val STEP_COUNT = 5
@@ -119,11 +131,22 @@ fun CreateServerScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current.applicationContext
     val installs by InstallationsController.state.collectAsState()
+    val catalog by InstallationsController.catalog.collectAsState()
+    // Bundled, researched compatibility data (assets/compat/compatibility.json).
+    val compat by produceState<CompatibilityData?>(null, context) {
+        value = withContext(Dispatchers.IO) { runCatching { CompatibilityRepository.load(context) }.getOrNull() }
+    }
+    val deviceProfile = remember(context) { DeviceProfile(Build.SUPPORTED_ABIS.toList(), readTotalRamBytes(context)) }
+    val today = remember { LocalDate.now().toString() }
+    var pendingInstall by remember { mutableStateOf<RequiredComponent?>(null) }
+    var installMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         // Reads install manifests and jobs from disk (off the main thread) and keeps them fresh.
         withContext(Dispatchers.IO) { InstallationsController.manager(context) }
         InstallationsController.refresh(context)
+        // Upstream versions, for the recommendation and its Install buttons.
+        InstallationsController.loadCatalog()
     }
     LaunchedEffect(installs.loaded) {
         if (!installs.loaded || defaultsApplied) return@LaunchedEffect
@@ -140,6 +163,43 @@ fun CreateServerScreen(
     val basicsReady = installs.loaded && gate.canContinue
     // The newest installed .NET 8.0 runtime is saved with the profile.
     val dotnetRuntime = gate.runtime.installedVersions.firstOrNull()
+
+    // Recomputed whenever the software, version, Linux environment, installs or catalog change.
+    val recommendation = remember(compat, software, version, linux, installs, catalog.entries, deviceProfile, today) {
+        compat?.let {
+            RecommendationEngine(it).recommend(
+                RecommendationInput(
+                    software = software,
+                    selectedVersion = version,
+                    selectedLinux = linux,
+                    device = deviceProfile,
+                    installed = installs.installed,
+                    jobs = installs.jobs,
+                    catalog = catalog.entries,
+                    today = today,
+                    distroPackages = installs.distroPackages,
+                    packageInstallAvailable = installs.packageInstall is ProotAvailability.Available,
+                    packageInstallUnavailableReason = (installs.packageInstall as? ProotAvailability.Unavailable)?.reason,
+                ),
+            )
+        }
+    }
+    // "Use recommended" only changes the selection, and only to things that are installed.
+    val useRecommended: (() -> Unit)? = recommendation?.let { r ->
+        val changeVersion = r.recommendedVersionInstalled && r.recommendedVersion != null && r.recommendedVersion != version
+        val changeLinux = r.distro != linux
+        if (!changeVersion && !changeLinux) {
+            null
+        } else {
+            {
+                if (changeLinux) {
+                    linux = r.distro
+                    linuxPicked = true
+                }
+                if (changeVersion) pickedVersion = r.recommendedVersion
+            }
+        }
+    }
 
     val successServer = createdServer
     if (successServer != null) {
@@ -233,35 +293,56 @@ fun CreateServerScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (step) {
-                    0 -> BasicInfoStep(
-                        name = name,
-                        onNameChange = {
-                            name = it
-                            showErrors = false
-                        },
-                        software = software,
-                        onSoftwareChange = {
-                            software = it
-                            softwarePicked = true
-                            pickedVersion = null
-                            showErrors = false
-                        },
-                        linux = linux,
-                        onLinuxChange = {
-                            linux = it
-                            linuxPicked = true
-                        },
-                        installsLoaded = installs.loaded,
-                        gate = gate,
-                        onOpenInstallations = onOpenInstallations,
-                        showErrors = showErrors,
-                    )
-                    1 -> VersionStep(
-                        software = software,
-                        versions = installedVersions,
-                        selected = version,
-                        onSelect = { pickedVersion = it },
-                    )
+                    0 -> {
+                        BasicInfoStep(
+                            name = name,
+                            onNameChange = {
+                                name = it
+                                showErrors = false
+                            },
+                            software = software,
+                            onSoftwareChange = {
+                                software = it
+                                softwarePicked = true
+                                pickedVersion = null
+                                showErrors = false
+                            },
+                            linux = linux,
+                            onLinuxChange = {
+                                linux = it
+                                linuxPicked = true
+                            },
+                            installsLoaded = installs.loaded,
+                            gate = gate,
+                            onOpenInstallations = onOpenInstallations,
+                            showErrors = showErrors,
+                        )
+                        RecommendationSection(
+                            recommendation = recommendation,
+                            installsLoaded = installs.loaded,
+                            onUseRecommended = useRecommended,
+                            onInstall = { pendingInstall = it },
+                            onOpenInstallations = onOpenInstallations,
+                            message = installMessage,
+                        )
+                    }
+                    1 -> {
+                        VersionStep(
+                            software = software,
+                            versions = installedVersions,
+                            selected = version,
+                            onSelect = { pickedVersion = it },
+                        )
+                        // Manual selection above stays; the recommendation follows it.
+                        RecommendationSection(
+                            recommendation = recommendation,
+                            installsLoaded = installs.loaded,
+                            onUseRecommended = useRecommended,
+                            onInstall = { pendingInstall = it },
+                            onOpenInstallations = onOpenInstallations,
+                            message = installMessage,
+                        )
+                    }
                     2 -> MemoryStep()
                     3 -> WorldStep(
                         worldName = worldName,
@@ -432,6 +513,78 @@ fun CreateServerScreen(
             }
         }
     }
+
+    RecommendationInstallHost(
+        pending = pendingInstall,
+        onDone = { pendingInstall = null },
+        onResult = { message -> scope.launch { installMessage = message } },
+    )
+}
+
+/**
+ * Confirms and starts an install from the Recommendation card: a download through
+ * InstallationManager, or distribution packages through apt inside the Linux environment (also an
+ * InstallationManager job). Both ask for the notification permission exactly like Installations
+ * (shared [rememberInstallStarter]); a denied permission does not stop the install, which stays
+ * trackable in Profile → Installations. Readiness refreshes when the job finishes, because the
+ * install state flow (and with it the recommendation) is re-read then.
+ */
+@Composable
+private fun RecommendationInstallHost(
+    pending: RequiredComponent?,
+    onDone: () -> Unit,
+    onResult: (String) -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val starter = rememberInstallStarter()
+    val component = pending ?: return
+    val setId = component.dependencySet
+    val distro = component.component
+    if (setId != null && distro != null) {
+        RecommendationPackagesDialog(
+            component = component,
+            onConfirm = {
+                onDone()
+                starter.start {
+                    InstallationsController.installDependencies(context, distro, setId) { result ->
+                        onResult(
+                            when (result) {
+                                is EnqueueResult.Enqueued -> context.getString(R.string.deps_install_started, setId.title, distro.displayName)
+                                is EnqueueResult.AlreadyRunning -> "${distro.displayName} already has an install in progress"
+                                is EnqueueResult.AlreadyInstalled -> "${setId.title} are already installed"
+                                is EnqueueResult.NotInstallable -> result.reason
+                            },
+                        )
+                    }
+                }
+            },
+            onDismiss = onDone,
+        )
+        return
+    }
+    RecommendationInstallDialog(
+        component = component,
+        onConfirm = {
+            onDone()
+            val artifact = component.artifact ?: return@RecommendationInstallDialog
+            // The same path as Profile → Installations: InstallationManager via the controller.
+            starter.start {
+                InstallationsController.install(context, artifact) { result ->
+                    onResult(
+                        when (result) {
+                            is EnqueueResult.Enqueued -> context.getString(
+                                R.string.recommendation_install_started, artifact.component.displayName, artifact.version,
+                            )
+                            is EnqueueResult.AlreadyRunning -> "${artifact.component.displayName} already has an install in progress"
+                            is EnqueueResult.AlreadyInstalled -> "${artifact.component.displayName} ${artifact.version} is already installed"
+                            is EnqueueResult.NotInstallable -> result.reason
+                        },
+                    )
+                }
+            }
+        },
+        onDismiss = onDone,
+    )
 }
 
 @Composable

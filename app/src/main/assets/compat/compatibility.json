@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 1,
+  "researchedOn": "2026-12-19",
+  "dateMeaning": "lastVerified dates in this file are the dates the sources were researched (read). Nothing here has been tested on an Android device, so no entry is Verified.",
+  "runtimes": [
+    {
+      "runtimeType": "dotnet",
+      "runtimeVersion": "8.0",
+      "supportPhase": "eol",
+      "eolDate": "2026-11-10",
+      "installableInApp": true,
+      "note": "Microsoft release metadata lists .NET 8.0 as end of support on 2026-11-10 (latest runtime 8.0.34).",
+      "sources": [
+        "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "runtimeType": "dotnet",
+      "runtimeVersion": "6.0",
+      "supportPhase": "eol",
+      "eolDate": "2024-11-12",
+      "installableInApp": false,
+      "note": "Microsoft release metadata lists .NET 6.0 as end of support on 2024-11-12. This app offers .NET 8 only.",
+      "sources": [
+        "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "runtimeType": "mono",
+      "runtimeVersion": "6.12 (Debian 13) / 6.8 (Ubuntu 24.04)",
+      "supportPhase": null,
+      "eolDate": null,
+      "installableInApp": true,
+      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). The app installs it with apt inside the Linux environment (under PRoot) when the user confirms. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages. Installing Mono does not make Terraria's server installable: its Linux server files are x86-64.",
+      "sources": [
+        "https://packages.debian.org/trixie/mono-runtime",
+        "https://packages.ubuntu.com/noble/mono-runtime",
+        "https://www.mono-project.com/",
+        "https://list.winehq.org/hyperkitty/list/wine-announce@list.winehq.org/message/EMABHOIJQFNXMMTM3YYI6UIN3AL5533P/"
+      ],
+      "lastVerified": "2026-12-19"
+    }
+  ],
+  "distros": [
+    {
+      "distroId": "debian-13",
+      "displayName": "Debian 13 (trixie)",
+      "dotnet8Status": "Supported",
+      "dotnet8Note": "Microsoft's .NET 8 supported OS list includes Debian 13 on Arm64.",
+      "presentPackages": ["libc6", "libgcc-s1", "libssl3t64", "libstdc++6", "tzdata", "zlib1g"],
+      "missingDotnetPackages": ["libicu76"],
+      "monoPackage": "mono-runtime 6.12.0.199+dfsg-6 (arm64)",
+      "sources": [
+        "https://github.com/dotnet/core/blob/main/release-notes/8.0/supported-os.md",
+        "https://github.com/dotnet/core/blob/main/release-notes/8.0/linux-packages.md",
+        "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/c6456e3451089a15330de6fa33c75d47fa1ef247/trixie/slim/rootfs.manifest",
+        "https://packages.debian.org/trixie/libicu76",
+        "https://packages.debian.org/trixie/mono-runtime"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "distroId": "ubuntu-24.04",
+      "displayName": "Ubuntu 24.04 LTS",
+      "dotnet8Status": "Supported",
+      "dotnet8Note": "Microsoft's .NET 8 supported OS list includes Ubuntu 24.04 on Arm64.",
+      "presentPackages": ["libc6", "libgcc-s1", "libssl3t64", "libstdc++6", "zlib1g"],
+      "missingDotnetPackages": ["libicu74"],
+      "monoPackage": "mono-runtime 6.8.0.105+dfsg-3.6ubuntu2 (arm64, universe)",
+      "sources": [
+        "https://github.com/dotnet/core/blob/main/release-notes/8.0/supported-os.md",
+        "https://github.com/dotnet/core/blob/main/release-notes/8.0/linux-packages.md",
+        "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz",
+        "https://packages.ubuntu.com/noble/libicu74",
+        "https://packages.ubuntu.com/noble/mono-runtime"
+      ],
+      "lastVerified": "2026-12-19"
+    }
+  ],
+  "entries": [
+    {
+      "id": "tmodloader-net8-linux-arm64",
+      "softwareId": "tmodloader-server",
+      "versionMin": "2025.09.2.19",
+      "versionMax": "2026.11.2.1",
+      "checkedVersions": ["2025.09.2.19", "2025.09.3.0", "2025.10.2.0", "2025.10.3.1", "2026.06.3.6", "2026.10.3.1", "2026.11.2.1"],
+      "runtimeType": "dotnet",
+      "runtimeVersion": "8.0",
+      "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net8.0, Microsoft.NETCore.App 8.0.0",
+      "distros": {
+        "debian-13": "Unverified",
+        "ubuntu-24.04": "Unverified"
+      },
+      "supportedArchs": ["arm64", "x86_64"],
+      "nativeDependencies": [
+        {
+          "name": "Libraries/Native/Linux-arm64 (libFNA3D, libFAudio, libSDL2, libtheorafile, libnfd)",
+          "archs": ["arm64"],
+          "note": "ELF machine AArch64 (read from the release zip)."
+        },
+        {
+          "name": "libsteam_api.so (Steamworks.NET)",
+          "archs": ["x86_64"],
+          "note": "Only a linux-x64 build is shipped, so Steam features cannot load on ARM64."
+        },
+        {
+          "name": "ICU (libicu, distribution package)",
+          "archs": ["arm64", "x86_64"],
+          "note": ".NET needs ICU unless globalization-invariant mode is enabled; not present in either base Linux environment."
+        }
+      ],
+      "minMemoryMb": null,
+      "status": "Unverified",
+      "reason": "These releases target .NET 8 and ship Linux-arm64 native libraries (added upstream in PR #4826, merged 2025-10-17; a user reports running it on a Linux ARM64 server in issue #5191). Not tested on Android, inside PRoot, or on this device. Releases between the checked ones are assumed to match them.",
+      "sources": [
+        "https://github.com/tModLoader/tModLoader/pull/4826",
+        "https://github.com/tModLoader/tModLoader/issues/5191",
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2025.09.3.0",
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2026.10.3.1",
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2026.11.2.1"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "id": "tmodloader-net8-no-arm64-natives",
+      "softwareId": "tmodloader-server",
+      "versionMin": "2025.06.3.0",
+      "versionMax": "2025.09.2.0",
+      "checkedVersions": ["2025.06.3.0", "2025.08.3.0", "2025.08.3.1", "2025.09.2.0"],
+      "runtimeType": "dotnet",
+      "runtimeVersion": "8.0",
+      "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net8.0, Microsoft.NETCore.App 8.0.0",
+      "distros": {
+        "debian-13": "Unsupported",
+        "ubuntu-24.04": "Unsupported"
+      },
+      "supportedArchs": ["x86_64"],
+      "nativeDependencies": [
+        {
+          "name": "Libraries/Native/Linux (libFNA3D, libFAudio, libSDL2, libsteam_api, ...)",
+          "archs": ["x86_64"],
+          "note": "No Linux-arm64 folder in these release zips; every bundled Linux native library is x86-64."
+        }
+      ],
+      "minMemoryMb": null,
+      "status": "Unsupported",
+      "reason": "These releases ship x86-64 Linux native libraries only. Linux-arm64 natives were added upstream later (PR #4826).",
+      "sources": [
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2025.08.3.1",
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2025.09.2.0",
+        "https://github.com/tModLoader/tModLoader/pull/4826"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "id": "tmodloader-1.4.3-legacy-net6",
+      "softwareId": "tmodloader-server",
+      "versionMin": "2022.09.47.0",
+      "versionMax": "2022.09.48.2",
+      "checkedVersions": ["2022.09.47.89", "2022.09.48.2"],
+      "runtimeType": "dotnet",
+      "runtimeVersion": "6.0",
+      "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net6.0, Microsoft.NETCore.App 6.0.6",
+      "distros": {
+        "debian-13": "Unsupported",
+        "ubuntu-24.04": "Unsupported"
+      },
+      "supportedArchs": ["x86_64"],
+      "nativeDependencies": [
+        {
+          "name": "Libraries/Native/Linux (libFNA3D, libsteam_api, ...)",
+          "archs": ["x86_64"],
+          "note": "No Linux-arm64 native libraries in the release zip."
+        }
+      ],
+      "minMemoryMb": null,
+      "status": "Unsupported",
+      "reason": "Legacy 1.4.3 builds target .NET 6 (end of support 2024-11-12), which this app does not offer, and ship x86-64 natives only.",
+      "sources": [
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2022.09.47.89",
+        "https://github.com/tModLoader/tModLoader/releases/tag/v2022.09.48.2",
+        "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "id": "terraria-bundled-x86_64",
+      "softwareId": "terraria-server",
+      "versionMin": "1.4.4.9",
+      "versionMax": "1.4.6.2",
+      "checkedVersions": ["1.4.4.9", "1.4.6.1", "1.4.6.2"],
+      "runtimeType": "mono-bundled",
+      "runtimeVersion": "bundled (MonoKickstart)",
+      "runtimeDetail": "Linux/TerrariaServer launches TerrariaServer.bin.x86_64, a Mono bundle for x86-64.",
+      "distros": {
+        "debian-13": "Unsupported",
+        "ubuntu-24.04": "Unsupported"
+      },
+      "supportedArchs": ["x86_64"],
+      "nativeDependencies": [
+        {
+          "name": "TerrariaServer.bin.x86_64 and Linux/lib64 (libFNA3D, libFAudio, libSDL3, libGNS_Wrapper, libssl 1.1, ...)",
+          "archs": ["x86_64"],
+          "note": "ELF machine x86-64 (read from the zip); terraria.org publishes no ARM64 build."
+        }
+      ],
+      "minMemoryMb": null,
+      "status": "Unsupported",
+      "reason": "The official Linux server binary and its libraries are x86-64 only.",
+      "sources": [
+        "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
+        "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1461.zip",
+        "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1449.zip"
+      ],
+      "lastVerified": "2026-12-19"
+    },
+    {
+      "id": "terraria-managed-exe-distro-mono",
+      "softwareId": "terraria-server",
+      "versionMin": "1.4.4.9",
+      "versionMax": "1.4.6.2",
+      "checkedVersions": ["1.4.4.9", "1.4.6.1", "1.4.6.2"],
+      "runtimeType": "mono",
+      "runtimeVersion": "distribution mono-runtime",
+      "runtimeDetail": "Linux/TerrariaServer.exe is a managed .NET Framework 4 assembly (CLR header ILONLY, no 32-bit requirement, metadata v4.0.30319).",
+      "distros": {
+        "debian-13": "Unverified",
+        "ubuntu-24.04": "Unverified"
+      },
+      "supportedArchs": ["arm64", "x86_64"],
+      "nativeDependencies": [
+        {
+          "name": "mono-runtime (distribution package)",
+          "archs": ["arm64"],
+          "note": "arm64 packages exist in Debian 13 and Ubuntu 24.04; the app has no way to install them yet."
+        },
+        {
+          "name": "Linux/lib64 native libraries (libGNS_Wrapper, libSDL3, libFNA3D, libFAudio, libssl 1.1, ...)",
+          "archs": ["x86_64"],
+          "note": "Only x86-64 copies ship; whether the server needs any of them at startup is unknown."
+        }
+      ],
+      "minMemoryMb": null,
+      "status": "Unverified",
+      "reason": "The managed TerrariaServer.exe could in principle run under an arm64 Mono, but nobody has shown it works and its bundled native libraries are x86-64 only. Mono itself can be installed in the Linux environment, but the Terraria server files cannot be installed on ARM64 (the official Linux package is x86-64).",
+      "sources": [
+        "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
+        "https://packages.debian.org/trixie/mono-runtime",
+        "https://packages.ubuntu.com/noble/mono-runtime",
+        "https://list.winehq.org/hyperkitty/list/wine-announce@list.winehq.org/message/EMABHOIJQFNXMMTM3YYI6UIN3AL5533P/"
+      ],
+      "lastVerified": "2026-12-19"
+    }
+  ],
+  "versionMatching": {
+    "terraria-server": {
+      "note": "Players can only join a server running exactly the same Terraria version, so the newest official server (what updated clients run) is recommended.",
+      "sources": [
+        "https://terraria.wiki.gg/wiki/Server",
+        "https://forums.terraria.org/index.php?threads%2Fmobile-dedicated-server.148288%2F"
+      ]
+    },
+    "tmodloader-server": {
+      "note": "Players need exactly the same tModLoader version as the server. tModLoader's wiki says stable releases (Steam default) are where most players play and preview releases are not intended for players, so previews are not recommended.",
+      "sources": [
+        "https://github.com/tModLoader/tModLoader/wiki/Debugging-Multiplayer-Usage-Issues",
+        "https://github.com/tModLoader/tModLoader/wiki/tModLoader-Release-Cycle"
+      ]
+    }
+  }
+}
