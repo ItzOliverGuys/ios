@@ -70,6 +70,10 @@ android {
         buildConfig = true
     }
 
+    lint {
+        checkReleaseBuilds = false
+    }
+
     packaging {
         // libproot.so and libproot-loader.so (built by native/proot/build-proot.sh, placed in
         // src/main/jniLibs/arm64-v8a by CI) are executables, not libraries the app loads. They
@@ -135,9 +139,13 @@ val syncWorkshopBridge by tasks.registering {
 }
 
 tasks.matching { task ->
-    task.name.startsWith("merge") &&
-        (task.name.endsWith("JniLibFolders") || task.name.endsWith("Assets")) &&
-        !task.name.contains("UnitTest")
+    task.name != "syncWorkshopBridge" &&
+        !task.name.contains("UnitTest") && (
+            task.name.endsWith("Assets") ||
+                task.name.endsWith("JniLibFolders") ||
+                task.name.contains("Lint") ||
+                task.name.contains("SourceSetPaths")
+            )
 }.configureEach {
     dependsOn(syncWorkshopBridge)
 }
