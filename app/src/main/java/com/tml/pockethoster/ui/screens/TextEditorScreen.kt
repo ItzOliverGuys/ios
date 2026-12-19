@@ -994,7 +994,8 @@ private fun ViewerArea(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val contentWidth = gutterWidth + with(density) { (charWidthPx * (longestLine + 2)).toDp() } + 24.dp
-            val listModifier = if (wrap || contentWidth <= maxWidth) {
+            val fitsWidth = wrap || contentWidth <= maxWidth
+            val listModifier = if (fitsWidth) {
                 Modifier.fillMaxSize()
             } else {
                 Modifier
@@ -1005,7 +1006,7 @@ private fun ViewerArea(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 10.dp),
-                    modifier = if (wrap || contentWidth <= maxWidth) {
+                    modifier = if (fitsWidth) {
                         Modifier.fillMaxSize()
                     } else {
                         Modifier
