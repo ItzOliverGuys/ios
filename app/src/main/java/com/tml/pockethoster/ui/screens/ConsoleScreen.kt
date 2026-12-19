@@ -2,6 +2,7 @@ package com.tml.pockethoster.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,8 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,17 +28,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,9 +46,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,166 +62,236 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.data.ConsoleSessionMeta
+import com.tml.pockethoster.data.ConsoleSessionStore
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
-import androidx.compose.foundation.text.selection.SelectionContainer
 import com.tml.pockethoster.service.ConsoleCommandAction
 import com.tml.pockethoster.service.ConsoleCommands
 import com.tml.pockethoster.service.ConsoleLine
-import com.tml.pockethoster.ui.components.ServerRunButtons
 import com.tml.pockethoster.service.ServerRunState
-import com.tml.pockethoster.service.ServerRuntimeSnapshot
-import com.tml.pockethoster.ui.components.EmptyState
-import com.tml.pockethoster.ui.components.ScreenHeader
+import com.tml.pockethoster.service.ServerRunStatus
+import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.ServerRunButtons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val QuickCommands = listOf("playing", "save", "dawn", "dusk", "version", "exit")
+private const val LIVE_SESSION_KEY = "__live__"
 
+/**
+ * Per-server Console overlay opened directly from Home (or Server Details).
+ *
+ * Consoles are strictly isolated per server:
+ * - Only streams live output if [runStatus.activeServerId] == [server.id].
+ * - Saves and lists this server's own past console sessions from `logs/sessions/`.
+ */
 @Composable
 fun ConsoleScreen(
-    servers: List<ServerConfig>,
-    selectedServer: ServerConfig?,
-    onSelectServer: (ServerConfig) -> Unit,
-    runtimeSnapshot: ServerRuntimeSnapshot,
-    linuxReady: Boolean,
-    hasTmlInstalled: Boolean,
+    server: ServerConfig,
+    runStatus: ServerRunStatus,
+    liveConsoleLines: StateFlow<List<ConsoleLine>>,
     onOpenMods: (ServerConfig) -> Unit,
     onStartServer: (ServerConfig) -> Unit,
     onStopServer: () -> Unit,
     onRestartServer: () -> Unit,
     onForceKillServer: () -> Unit,
     onSendCommand: (String) -> Unit,
-    /** Shows an app message ("[Pocket Hoster] …") in the Console; nothing reaches the server. */
     onLocalMessage: (String) -> Unit,
     onClearConsole: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var commandText by rememberSaveable { mutableStateOf("") }
-    var historicalLines by remember { mutableStateOf<List<ConsoleLine>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    val sessionStore = remember(server.id) {
+        ConsoleSessionStore(ServerRuntimePaths.logsDir(context.filesDir, server.id))
+    }
+
+    val isThisServerActive = runStatus.activeServerId == server.id
+    val isThisServerBusy = isThisServerActive && (
+        runStatus.state == ServerRunState.RUNNING ||
+            runStatus.state == ServerRunState.STARTING ||
+            runStatus.state == ServerRunState.STOPPING
+        )
+    val anyOtherRunning = runStatus.activeServerId != null &&
+        !isThisServerActive &&
+        (runStatus.state == ServerRunState.RUNNING ||
+            runStatus.state == ServerRunState.STARTING ||
+            runStatus.state == ServerRunState.STOPPING)
+
+    // Collect batched console lines ONLY inside this Console overlay
+    val activeLines by liveConsoleLines.collectAsState()
+
+    var sessions by remember(server.id) { mutableStateOf<List<ConsoleSessionMeta>>(emptyList()) }
+    var selectedSessionId by rememberSaveable(server.id) {
+        mutableStateOf(if (isThisServerActive) LIVE_SESSION_KEY else "")
+    }
+    var sessionLines by remember(server.id) { mutableStateOf<List<ConsoleLine>>(emptyList()) }
+    var sessionsRefreshTick by remember { mutableIntStateOf(0) }
+    var commandText by rememberSaveable(server.id) { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    val isSelectedActive = selectedServer != null && runtimeSnapshot.activeServerId == selectedServer.id
-    val displayLines = if (isSelectedActive && runtimeSnapshot.consoleLines.isNotEmpty()) {
-        runtimeSnapshot.consoleLines
-    } else if (runtimeSnapshot.activeServerId != null && selectedServer == null) {
-        runtimeSnapshot.consoleLines
-    } else {
-        historicalLines
+    BackHandler { onBack() }
+
+    // Automatically jump to Live when this server starts or restarts
+    LaunchedEffect(isThisServerActive, runStatus.activeSessionId, runStatus.state) {
+        if (isThisServerActive && (runStatus.state == ServerRunState.STARTING || runStatus.state == ServerRunState.RUNNING)) {
+            selectedSessionId = LIVE_SESSION_KEY
+        }
+        sessionsRefreshTick++
     }
 
-    LaunchedEffect(selectedServer?.id, isSelectedActive, runtimeSnapshot.state) {
-        if (selectedServer != null && !isSelectedActive) {
-            val loaded = withContext(Dispatchers.IO) {
-                ServerRuntimePaths.readRecentLogs(context.filesDir, selectedServer.id).map { raw ->
-                    ConsoleLine(timestamp = "", text = raw, isError = raw.contains("[ERR]"))
-                }
+    // Load this server's saved sessions list
+    LaunchedEffect(server.id, sessionsRefreshTick) {
+        val loaded = withContext(Dispatchers.IO) { sessionStore.listSessions() }
+        sessions = loaded
+        if (selectedSessionId.isEmpty() ||
+            (selectedSessionId != LIVE_SESSION_KEY && loaded.none { it.id == selectedSessionId })
+        ) {
+            selectedSessionId = when {
+                isThisServerActive -> LIVE_SESSION_KEY
+                loaded.isNotEmpty() -> loaded.first().id
+                else -> ""
             }
-            historicalLines = loaded
         }
     }
 
-    LaunchedEffect(displayLines.size) {
+    // Load historical lines when viewing a saved session
+    LaunchedEffect(server.id, selectedSessionId, sessionsRefreshTick) {
+        if (selectedSessionId.isNotEmpty() && selectedSessionId != LIVE_SESSION_KEY) {
+            sessionLines = withContext(Dispatchers.IO) {
+                sessionStore.readSessionLines(selectedSessionId)
+            }
+        }
+    }
+
+    val viewingLive = selectedSessionId == LIVE_SESSION_KEY && isThisServerActive
+    val displayLines = if (viewingLive) activeLines else sessionLines
+
+    // Snap smoothly without piling up overlapping smooth-scroll animations during log bursts
+    LaunchedEffect(displayLines.size, viewingLive) {
         if (displayLines.isNotEmpty()) {
-            listState.animateScrollToItem(displayLines.lastIndex)
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearBottom = displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8
+            if (nearBottom || !viewingLive) {
+                listState.scrollToItem(displayLines.lastIndex)
+            }
         }
     }
-
-    val isRunningOrStarting = isSelectedActive && (
-        runtimeSnapshot.state == ServerRunState.RUNNING ||
-            runtimeSnapshot.state == ServerRunState.STARTING ||
-            runtimeSnapshot.state == ServerRunState.STOPPING
-        )
-    val anyOtherRunning = runtimeSnapshot.activeServerId != null &&
-        !isSelectedActive &&
-        (runtimeSnapshot.state == ServerRunState.RUNNING || runtimeSnapshot.state == ServerRunState.STARTING)
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        GridBackground(modifier = Modifier.matchParentSize())
         Column(
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
-            ScreenHeader(
-                title = stringResource(R.string.console_title),
-                subtitle = runtimeSnapshot.statusDetail
-                    ?.takeIf { isSelectedActive }
-                    ?: stringResource(R.string.console_subtitle),
-            )
-
-            if (servers.isEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                EmptyState(
-                    icon = Icons.Outlined.Terminal,
-                    title = stringResource(R.string.console_empty_title),
-                    description = stringResource(R.string.console_empty_description),
-                    modifier = Modifier.weight(1f),
-                )
-                return@Column
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Server selector strip
+            // Single-server header with Back arrow
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                servers.forEach { server ->
-                    FilterChip(
-                        selected = server.id == selectedServer?.id,
-                        onClick = { onSelectServer(server) },
-                        label = {
-                            val suffix = if (runtimeSnapshot.activeServerId == server.id &&
-                                runtimeSnapshot.state == ServerRunState.RUNNING
-                            ) " ●" else ""
-                            Text("${server.name}$suffix")
-                        },
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back),
                     )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = runStatus.statusDetail
+                            ?.takeIf { isThisServerActive }
+                            ?: if (sessions.isNotEmpty()) {
+                                "${sessions.size} saved session(s)"
+                            } else {
+                                stringResource(R.string.console_subtitle)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isThisServerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (server.software.supportsMods) {
+                    OutlinedButton(
+                        onClick = { onOpenMods(server) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(stringResource(R.string.action_mods), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Controls bar: Start · Stop · Restart · Force stop in one compact row, enabled by state.
-            if (selectedServer != null && selectedServer.software == ServerSoftware.TMODLOADER) {
+            // Controls bar for THIS server only
+            if (server.software == ServerSoftware.TMODLOADER) {
                 ServerRunButtons(
-                    state = runtimeSnapshot.state,
-                    isThisServer = isSelectedActive,
+                    state = runStatus.state,
+                    isThisServer = isThisServerActive,
                     startEnabled = !anyOtherRunning,
-                    onStart = { onStartServer(selectedServer) },
+                    onStart = { onStartServer(server) },
                     onStop = onStopServer,
                     onRestart = onRestartServer,
                     onForceStop = onForceKillServer,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             }
+
+            // Per-server saved sessions strip + Copy / Delete actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (selectedServer != null && selectedServer.software.supportsMods) {
-                    OutlinedButton(onClick = { onOpenMods(selectedServer) }) {
-                        Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_mods))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isThisServerActive) {
+                        FilterChip(
+                            selected = selectedSessionId == LIVE_SESSION_KEY,
+                            onClick = { selectedSessionId = LIVE_SESSION_KEY },
+                            label = { Text("● Live") },
+                        )
                     }
+                    sessions
+                        .filterNot { isThisServerBusy && it.id == runStatus.activeSessionId }
+                        .forEach { session ->
+                            FilterChip(
+                                selected = selectedSessionId == session.id,
+                                onClick = { selectedSessionId = session.id },
+                                label = { Text(session.formatLabel()) },
+                            )
+                        }
                 }
-
-                Spacer(modifier = Modifier.weight(1f))
 
                 IconButton(
                     onClick = {
@@ -225,7 +299,7 @@ fun ConsoleScreen(
                             if (line.timestamp.isNotEmpty()) "[${line.timestamp}] ${line.text}" else line.text
                         }
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Server Console", joined))
+                        cm?.setPrimaryClip(ClipData.newPlainText("${server.name} Console", joined))
                     },
                     enabled = displayLines.isNotEmpty(),
                 ) {
@@ -237,9 +311,19 @@ fun ConsoleScreen(
 
                 IconButton(
                     onClick = {
-                        if (isSelectedActive) onClearConsole() else historicalLines = emptyList()
+                        if (viewingLive) {
+                            onClearConsole()
+                        } else if (selectedSessionId.isNotEmpty()) {
+                            val idToDelete = selectedSessionId
+                            scope.launch {
+                                withContext(Dispatchers.IO) { sessionStore.deleteSession(idToDelete) }
+                                sessionLines = emptyList()
+                                selectedSessionId = ""
+                                sessionsRefreshTick++
+                            }
+                        }
                     },
-                    enabled = displayLines.isNotEmpty(),
+                    enabled = displayLines.isNotEmpty() || (!viewingLive && selectedSessionId.isNotEmpty()),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,
@@ -248,7 +332,7 @@ fun ConsoleScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Monospace terminal surface
             Surface(
@@ -267,42 +351,46 @@ fun ConsoleScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(R.string.console_empty_description),
+                            text = if (isThisServerBusy) {
+                                "Waiting for output from ${server.name}…"
+                            } else {
+                                "No saved console session for ${server.name} yet. Tap Start to launch."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF8EA184),
                             fontFamily = FontFamily.Monospace,
                         )
                     }
                 } else {
-                    // Output can be selected and copied.
                     SelectionContainer {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        items(displayLines) { line ->
-                            val textColor = when {
-                                line.isError -> Color(0xFFFF8A80)
-                                line.text.startsWith("> ") -> Color(0xFFB4F04A)
-                                line.text.startsWith(ConsoleCommands.APP_PREFIX) || line.text.startsWith("[Hoster]") -> Color(0xFF80D8FF)
-                                else -> Color(0xFFE3ECE0)
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            items(displayLines) { line ->
+                                val textColor = when {
+                                    line.isError -> Color(0xFFFF8A80)
+                                    line.text.startsWith("> ") -> Color(0xFFB4F04A)
+                                    line.text.startsWith(ConsoleCommands.APP_PREFIX) ||
+                                        line.text.startsWith("[Hoster]") -> Color(0xFF80D8FF)
+                                    else -> Color(0xFFE3ECE0)
+                                }
+                                val formatted = if (line.timestamp.isNotEmpty()) {
+                                    "[${line.timestamp}] ${line.text}"
+                                } else {
+                                    line.text
+                                }
+                                Text(
+                                    text = formatted,
+                                    color = textColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
                             }
-                            val formatted = if (line.timestamp.isNotEmpty()) {
-                                "[${line.timestamp}] ${line.text}"
-                            } else {
-                                line.text
-                            }
-                            Text(
-                                text = formatted,
-                                color = textColor,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                            )
                         }
-                    }
                     }
                 }
             }
@@ -319,7 +407,7 @@ fun ConsoleScreen(
                 QuickCommands.forEach { cmd ->
                     AssistChip(
                         onClick = { onSendCommand(cmd) },
-                        enabled = isSelectedActive && runtimeSnapshot.state == ServerRunState.RUNNING,
+                        enabled = viewingLive && runStatus.state == ServerRunState.RUNNING,
                         label = {
                             Text(
                                 text = cmd,
@@ -333,33 +421,30 @@ fun ConsoleScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Command input bar
-            // A hint shows where the user is looking: the live console, or this server's last log.
             fun showAppMessage(message: String) {
-                if (isSelectedActive) {
+                if (viewingLive) {
                     onLocalMessage(message)
                 } else {
                     val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-                    historicalLines = historicalLines + ConsoleLine(stamp, message)
+                    sessionLines = sessionLines + ConsoleLine(stamp, message)
                 }
             }
 
-            // `start` and `restart` are handled by the app (tModLoader has neither command).
             fun dispatchCommand() {
                 val trimmed = commandText.trim()
-                if (trimmed.isEmpty() || selectedServer == null) return
+                if (trimmed.isEmpty()) return
                 commandText = ""
                 when (
                     val action = ConsoleCommands.interpret(
                         input = trimmed,
-                        state = runtimeSnapshot.state,
-                        isSelectedServerActive = isSelectedActive,
-                        serverHasRestartCommand = runtimeSnapshot.serverHasRestartCommand,
+                        state = runStatus.state,
+                        isSelectedServerActive = isThisServerActive,
+                        serverHasRestartCommand = runStatus.serverHasRestartCommand,
                     )
                 ) {
                     is ConsoleCommandAction.SendToServer -> onSendCommand(action.line)
                     ConsoleCommandAction.StartServer ->
-                        if (anyOtherRunning) showAppMessage(ConsoleCommands.HINT_OTHER_RUNNING) else onStartServer(selectedServer)
+                        if (anyOtherRunning) showAppMessage(ConsoleCommands.HINT_OTHER_RUNNING) else onStartServer(server)
                     ConsoleCommandAction.RestartServer -> onRestartServer()
                     is ConsoleCommandAction.Hint -> showAppMessage(action.message)
                     ConsoleCommandAction.Ignore -> Unit
@@ -376,7 +461,6 @@ fun ConsoleScreen(
                     onValueChange = { commandText = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    enabled = selectedServer != null,
                     placeholder = {
                         Text(
                             text = stringResource(R.string.console_command_placeholder),
@@ -388,7 +472,7 @@ fun ConsoleScreen(
                 )
                 IconButton(
                     onClick = { dispatchCommand() },
-                    enabled = selectedServer != null && commandText.isNotBlank(),
+                    enabled = commandText.isNotBlank(),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,

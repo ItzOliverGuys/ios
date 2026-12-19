@@ -39,7 +39,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,15 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,7 +131,7 @@ fun MainScreen(
     val catalog by InstallationsController.catalog.collectAsState()
     val installStarter = rememberInstallStarter()
     val runtimeController = remember(context) { ServerRuntimeController(context) }
-    val runtimeSnapshot by runtimeController.snapshot.collectAsState()
+    val runStatus by runtimeController.status.collectAsState()
     val copyJobs by ServerCopyController.state.collectAsState()
     val copier = remember(context) { TmlServerCopier(context.filesDir) }
     var copyPresent by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -156,18 +151,17 @@ fun MainScreen(
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
 
-    // Additive overlays for our Mod System and Console selection
-    var showModsScreen by rememberSaveable { mutableStateOf(false) }
+    // Per-server Console overlay (opened from Home card Start/Console or Server Details)
+    var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Mods tab state (selected server + optional jump into Steam Workshop)
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
-    // True when the Mods screen was opened from the Files tab's Workshop button: it opens on
-    // the Steam Workshop browser and Back returns to the same Files folder.
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
+    var modsReturnToFiles by rememberSaveable { mutableStateOf(false) }
     // Set once the user pressed Install in the required-components dialog: from then on, a step
     // that becomes installable (the .NET 8 dependencies once Debian 13 lands) is queued too.
     var linuxSetupRequested by rememberSaveable { mutableStateOf(false) }
     // Shown when Start is pressed for a tModLoader server with no tModLoader package installed.
     var showTmlMissing by remember { mutableStateOf(false) }
-    var consoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
     // The "Server created" message on Home after Create; cleared when dismissed or that server starts.
     var createdNotice by remember { mutableStateOf<CreatedNotice?>(null) }
 
@@ -194,10 +188,9 @@ fun MainScreen(
         pendingLaunchServer = null
         pendingLaunchNotice = null
         if (pending != null) {
-            consoleServerId = pending.id
             selectedServerId = null
             runtimeController.startServer(pending.id, pending.name, notice)
-            selectedTab = MainTab.Console
+            openConsoleServerId = pending.id
         }
     }
 
@@ -211,10 +204,9 @@ fun MainScreen(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             return
         }
-        consoleServerId = server.id
         selectedServerId = null
         runtimeController.startServer(server.id, server.name, notice)
-        selectedTab = MainTab.Console
+        openConsoleServerId = server.id
     }
 
     val linuxSetup = remember(installs, catalog.entries) {
@@ -276,7 +268,7 @@ fun MainScreen(
     }
 
     fun requestRestartServer() {
-        val active = runtimeSnapshot.activeServerId?.let { id -> servers?.firstOrNull { it.id == id } }
+        val active = runStatus.activeServerId?.let { id -> servers?.firstOrNull { it.id == id } }
         if (active == null) {
             runtimeController.restartServer()
             return
@@ -305,12 +297,16 @@ fun MainScreen(
         }
     }
 
-    fun openModsFor(server: ServerConfig, workshop: Boolean = false) {
+    fun openModsFor(server: ServerConfig, workshop: Boolean = false, returnToFiles: Boolean = false) {
         if (!server.software.supportsMods) return
         modsServerId = server.id
         modsOpenedForWorkshop = workshop
         modsWorkshopSearch = null
-        showModsScreen = true
+        modsReturnToFiles = returnToFiles
+        openConsoleServerId = null
+        selectedServerId = null
+        selectedSettingsServerId = null
+        selectedTab = MainTab.Mods
     }
 
     DisposableEffect(runtimeController) {
@@ -373,7 +369,7 @@ fun MainScreen(
 
     // Which tModLoader servers already hold their own tModLoader copy (read from disk), merged
     // with copies running now, for the server cards.
-    LaunchedEffect(servers, copyJobs, runtimeSnapshot.state) {
+    LaunchedEffect(servers, copyJobs, runStatus.state) {
         val list = servers ?: return@LaunchedEffect
         copyPresent = withContext(Dispatchers.IO) {
             list.filter { it.software == ServerSoftware.TMODLOADER }.associate { it.id to copier.isCopyPresent(it.id) }
@@ -389,19 +385,24 @@ fun MainScreen(
     }
 
     val serverList = servers.orEmpty()
-    val anyServerActive = runtimeSnapshot.state == ServerRunState.RUNNING ||
-        runtimeSnapshot.state == ServerRunState.STARTING ||
-        runtimeSnapshot.state == ServerRunState.STOPPING
+    val anyServerActive = runStatus.state == ServerRunState.RUNNING ||
+        runStatus.state == ServerRunState.STARTING ||
+        runStatus.state == ServerRunState.STOPPING
 
     BackHandler(
         enabled = !showCreate &&
             !showInstallations &&
-            !showModsScreen &&
+            openConsoleServerId == null &&
             selectedServerId == null &&
             selectedSettingsServerId == null &&
             selectedTab != MainTab.Home,
     ) {
-        selectedTab = MainTab.Home
+        if (selectedTab == MainTab.Mods && modsReturnToFiles) {
+            modsReturnToFiles = false
+            selectedTab = MainTab.Files
+        } else {
+            selectedTab = MainTab.Home
+        }
     }
 
     // Launch-time "Install required components" dialog for the Linux engine: Debian 13, the
@@ -542,34 +543,22 @@ fun MainScreen(
         return
     }
 
-    // Overlay 3: Dedicated Mods & Steam Workshop Screen (Installed | Steam Mods | Steam Plugins).
-    // Only servers that can load mods (tModLoader) are offered here.
-    if (showModsScreen) {
-        val moddableServers = serverList.filter { it.software.supportsMods }
-        val activeModServer = modsServerId?.let { id -> moddableServers.firstOrNull { it.id == id } }
-            ?: selectedServerId?.let { id -> moddableServers.firstOrNull { it.id == id } }
-            ?: moddableServers.firstOrNull()
-        ModsScreen(
-            servers = moddableServers,
-            selectedServer = activeModServer,
-            linuxReady = linuxSetup.allInstalled,
-            openOnWorkshop = modsOpenedForWorkshop,
-            workshopSearch = modsWorkshopSearch,
-            onSelectServer = { modsServerId = it.id },
-            onOpenFiles = { server ->
-                filesServerId = server.id
-                showModsScreen = false
-                modsOpenedForWorkshop = false
-                modsWorkshopSearch = null
-                selectedServerId = null
-                selectedTab = MainTab.Files
-            },
-            onModsChanged = { modsRefreshTick++ },
-            onBack = {
-                showModsScreen = false
-                modsOpenedForWorkshop = false
-                modsWorkshopSearch = null
-            },
+    // Overlay 3: Isolated Per-Server Console (opened from Home Start/Console or Server Details).
+    val openConsoleServer = openConsoleServerId?.let { id -> serverList.firstOrNull { it.id == id } }
+    if (openConsoleServer != null) {
+        ConsoleScreen(
+            server = openConsoleServer,
+            runStatus = runStatus,
+            liveConsoleLines = runtimeController.consoleLines,
+            onOpenMods = { server -> openModsFor(server) },
+            onStartServer = ::requestStartServer,
+            onStopServer = { runtimeController.stopServer() },
+            onRestartServer = { requestRestartServer() },
+            onForceKillServer = { runtimeController.forceKillServer() },
+            onSendCommand = { runtimeController.sendCommand(it) },
+            onLocalMessage = { runtimeController.appendLocalLine(it) },
+            onClearConsole = { runtimeController.clearLocalConsole() },
+            onBack = { openConsoleServerId = null },
             modifier = modifier,
         )
         return
@@ -642,13 +631,13 @@ fun MainScreen(
         servers?.firstOrNull { it.id == id }
     }
     if (selectedServer != null) {
-        val isThisActive = runtimeSnapshot.activeServerId == selectedServer.id
+        val isThisActive = runStatus.activeServerId == selectedServer.id
         ServerDetailsScreen(
             server = selectedServer,
             repository = repository,
             enabledModsCount = enabledModCounts[selectedServer.id] ?: 0,
             isActiveServer = isThisActive,
-            runState = runtimeSnapshot.state,
+            runState = runStatus.state,
             anotherServerRunning = anyServerActive && !isThisActive,
             linuxReady = linuxSetup.allInstalled,
             hasTmlInstalled = installedTmlVersions.isNotEmpty(),
@@ -658,9 +647,7 @@ fun MainScreen(
             onForceStopServer = { runtimeController.forceKillServer() },
             onOpenMods = { openModsFor(selectedServer) },
             onOpenConsole = {
-                consoleServerId = selectedServer.id
-                selectedServerId = null
-                selectedTab = MainTab.Console
+                openConsoleServerId = selectedServer.id
             },
             onServerUpdated = { updated ->
                 servers = servers?.map { server ->
@@ -693,17 +680,16 @@ fun MainScreen(
         )
     }
 
-    val activeConsoleServer = remember(serverList, consoleServerId, runtimeSnapshot.activeServerId) {
-        serverList.firstOrNull { it.id == consoleServerId }
-            ?: serverList.firstOrNull { it.id == runtimeSnapshot.activeServerId }
-            ?: serverList.firstOrNull()
+    val focusManager = LocalFocusManager.current
+    val moddableServers = remember(serverList) { serverList.filter { it.software.supportsMods } }
+    val activeModServer = remember(moddableServers, modsServerId) {
+        modsServerId?.let { id -> moddableServers.firstOrNull { it.id == id } }
+            ?: moddableServers.firstOrNull()
     }
 
-    val focusManager = LocalFocusManager.current
-
-    // Oliver's EXACT 4-tab Scaffold + FloatingBottomNav (Home, Console, (+), Files, Profile)
+    // 4-tab Scaffold + FloatingBottomNav: Home · Mods · (+) · Files · Profile
     Box(modifier = modifier.fillMaxSize()) {
-        // One shared backdrop: switching tabs must not tear down and restart the Liquid Glass loop.
+        // Hardware-accelerated Rust OpenGL ES 3.0 shared backdrop (zero Compose redraw loop).
         GridBackground(modifier = Modifier.matchParentSize())
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -712,8 +698,15 @@ fun MainScreen(
                 FloatingBottomNav(
                     selectedTab = selectedTab,
                     onSelect = { tab ->
-                        if (tab != selectedTab) focusManager.clearFocus()
-                        selectedTab = tab
+                        if (tab != selectedTab) {
+                            focusManager.clearFocus()
+                            if (tab == MainTab.Mods) {
+                                modsOpenedForWorkshop = false
+                                modsWorkshopSearch = null
+                                modsReturnToFiles = false
+                            }
+                            selectedTab = tab
+                        }
                     },
                     onCreate = { showCreate = true },
                 )
@@ -724,97 +717,61 @@ fun MainScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                // Keep every tab composition alive after startup so the first click does not pay
-                // debug-build class loading/JIT. Only the selected tab is drawn, hit-tested and
-                // exposed to accessibility; the rest stay composed off-screen in the same box.
-                MainTab.entries.forEach { tab ->
-                    val active = tab == selectedTab
-                    key(tab) {
-                        stateHolder.SaveableStateProvider(tab.name) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(if (active) 1f else 0f)
-                                    .then(
-                                        if (active) {
-                                            Modifier.pointerInput(Unit) {
-                                                // Blocks pointer hits from reaching hidden tabs below.
-                                                awaitPointerEventScope {
-                                                    while (true) awaitPointerEvent()
-                                                }
-                                            }
-                                        } else {
-                                            Modifier
-                                                .drawWithContent { /* hidden tab: skip drawing */ }
-                                                .clearAndSetSemantics {}
-                                        },
-                                    ),
-                            ) {
-                                when (tab) {
-                                    MainTab.Home -> HomeScreen(
-                                        servers = servers,
-                                        loadFailed = loadFailed,
-                                        onOpenServer = { selectedServerId = it.id },
-                                        onDeleteServer = { deleteServerId = it.id },
-                                        onOpenFiles = { server ->
-                                            filesServerId = server.id
-                                            selectedTab = MainTab.Files
-                                        },
-                                        onOpenServerSettings = { selectedSettingsServerId = it.id },
-                                        runtimeSnapshot = runtimeSnapshot,
-                                        linuxReady = linuxSetup.allInstalled,
-                                        hasTmlInstalled = installedTmlVersions.isNotEmpty(),
-                                        copyStates = serverCopyStates(serverList, copyPresent, copyJobs),
-                                        onStartServer = ::requestStartServer,
-                                        onStopServer = { runtimeController.stopServer() },
-                                        onRestartServer = { requestRestartServer() },
-                                        onForceStopServer = { runtimeController.forceKillServer() },
-                                        notice = createdNotice?.text,
-                                        onDismissNotice = { createdNotice = null },
-                                    )
-                                    MainTab.Console -> ConsoleScreen(
-                                        servers = serverList,
-                                        selectedServer = activeConsoleServer,
-                                        onSelectServer = { consoleServerId = it.id },
-                                        runtimeSnapshot = runtimeSnapshot,
-                                        linuxReady = linuxSetup.allInstalled,
-                                        hasTmlInstalled = installedTmlVersions.isNotEmpty(),
-                                        onOpenMods = { server -> openModsFor(server) },
-                                        onStartServer = ::requestStartServer,
-                                        onStopServer = { runtimeController.stopServer() },
-                                        onRestartServer = { requestRestartServer() },
-                                        onForceKillServer = { runtimeController.forceKillServer() },
-                                        onSendCommand = { runtimeController.sendCommand(it) },
-                                        onLocalMessage = { runtimeController.appendLocalLine(it) },
-                                        onClearConsole = { runtimeController.clearLocalConsole() },
-                                    )
-                                    MainTab.Files -> FilesScreen(
-                                        storage = storage,
-                                        migration = migration,
-                                        servers = servers,
-                                        openServerId = filesServerId,
-                                        onOpenServer = { filesServerId = it },
-                                        migrationRevision = migrationRevision,
-                                        onOpenWorkshop = { server -> openModsFor(server, workshop = true) },
-                                        externalRefresh = modsRefreshTick,
-                                        runningServerId = runtimeSnapshot.activeServerId.takeIf { anyServerActive },
-                                    )
-                                    MainTab.Settings -> SettingsScreen(
-                                        appearance = appearance,
-                                        onAppearanceChange = onAppearanceChange,
-                                        onOpenInstallations = { showInstallations = true },
-                                        onOpenModsWorkshop = {
-                                            val moddable = serverList.filter { it.software.supportsMods }
-                                            modsServerId = modsServerId?.takeIf { id -> moddable.any { it.id == id } }
-                                                ?: moddable.firstOrNull()?.id
-                                            modsOpenedForWorkshop = false
-                                            modsWorkshopSearch = null
-                                            showModsScreen = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                // Compose only the active tab so hidden tabs never consume memory or CPU.
+                stateHolder.SaveableStateProvider(selectedTab.name) {
+                    when (selectedTab) {
+                        MainTab.Home -> HomeScreen(
+                            servers = servers,
+                            loadFailed = loadFailed,
+                            onOpenServer = { selectedServerId = it.id },
+                            onDeleteServer = { deleteServerId = it.id },
+                            onOpenConsole = { openConsoleServerId = it.id },
+                            onOpenFiles = { server ->
+                                filesServerId = server.id
+                                selectedTab = MainTab.Files
+                            },
+                            onOpenServerSettings = { selectedSettingsServerId = it.id },
+                            runStatus = runStatus,
+                            linuxReady = linuxSetup.allInstalled,
+                            hasTmlInstalled = installedTmlVersions.isNotEmpty(),
+                            copyStates = serverCopyStates(serverList, copyPresent, copyJobs),
+                            onStartServer = ::requestStartServer,
+                            onStopServer = { runtimeController.stopServer() },
+                            onRestartServer = { requestRestartServer() },
+                            onForceStopServer = { runtimeController.forceKillServer() },
+                            notice = createdNotice?.text,
+                            onDismissNotice = { createdNotice = null },
+                        )
+                        MainTab.Mods -> ModsScreen(
+                            servers = moddableServers,
+                            selectedServer = activeModServer,
+                            linuxReady = linuxSetup.allInstalled,
+                            openOnWorkshop = modsOpenedForWorkshop,
+                            workshopSearch = modsWorkshopSearch,
+                            onSelectServer = { modsServerId = it.id },
+                            onOpenFiles = { server ->
+                                filesServerId = server.id
+                                selectedTab = MainTab.Files
+                            },
+                            onModsChanged = { modsRefreshTick++ },
+                            onBack = null,
+                        )
+                        MainTab.Files -> FilesScreen(
+                            storage = storage,
+                            migration = migration,
+                            servers = servers,
+                            openServerId = filesServerId,
+                            onOpenServer = { filesServerId = it },
+                            migrationRevision = migrationRevision,
+                            onOpenWorkshop = { server -> openModsFor(server, workshop = true, returnToFiles = true) },
+                            externalRefresh = modsRefreshTick,
+                            runningServerId = runStatus.activeServerId.takeIf { anyServerActive },
+                        )
+                        MainTab.Settings -> SettingsScreen(
+                            appearance = appearance,
+                            onAppearanceChange = onAppearanceChange,
+                            onOpenInstallations = { showInstallations = true },
+                        )
                     }
                 }
             }
@@ -892,7 +849,7 @@ private fun FloatingBottomNav(
                             onClick = { onSelect(tab) },
                             modifier = Modifier.weight(1f),
                         )
-                        if (tab == MainTab.Console) {
+                        if (tab == MainTab.Mods) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }

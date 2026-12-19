@@ -119,6 +119,11 @@ fun ModsScreen(
     var subTab by rememberSaveable {
         mutableStateOf(if (openOnWorkshop || workshopSearch != null) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
     }
+    LaunchedEffect(openOnWorkshop, workshopSearch) {
+        if (openOnWorkshop || workshopSearch != null) {
+            subTab = ModsSubTab.STEAM_MODS
+        }
+    }
     var mods by remember { mutableStateOf<List<InstalledModItem>>(emptyList()) }
     var packs by remember { mutableStateOf<List<ModPack>>(emptyList()) }
     var serverMemory by remember { mutableStateOf(ServerModMemoryState()) }

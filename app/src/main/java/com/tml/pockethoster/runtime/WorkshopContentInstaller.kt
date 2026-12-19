@@ -29,7 +29,7 @@ object WorkshopContentInstaller {
         serverId: String,
         download: WorkshopDownloadResult,
         isPlugin: Boolean,
-        autoEnable: Boolean = true,
+        autoEnable: Boolean = false,
     ): WorkshopInstallOutcome {
         ServerRuntimePaths.ensureSubdirectories(filesDir, serverId)
         val payload = download.payloadFile
@@ -98,7 +98,7 @@ object WorkshopContentInstaller {
 
             val kindLabel = if (isPlugin) "plugin" else "mod"
             return WorkshopInstallOutcome(
-                summaryMessage = "Installed $kindLabel ${meta.cleanTitle} v${meta.version}",
+                summaryMessage = if (autoEnable && meta.side.isServerRelevant) "Installed & enabled $kindLabel ${meta.cleanTitle} v${meta.version}" else "Installed $kindLabel ${meta.cleanTitle} v${meta.version} (toggle ON in Installed to activate)",
                 installedModId = meta.name,
             )
         } finally {

@@ -1,0 +1,6 @@
+{
+    global:
+        Java_com_tml_pockethoster_ui_rust_RustBackdropBridge_*;
+    local:
+        *;
+};

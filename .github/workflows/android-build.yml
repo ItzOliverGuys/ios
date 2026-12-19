@@ -184,9 +184,57 @@ jobs:
           path: hide-android-out/
           if-no-files-found: error
 
+  rust-ui:
+    name: Build Rust GLES3 UI renderer (arm64, armv7, x86_64)
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '28.2.13676358'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path native/hoster-ui-rs/Cargo.toml --offline
+
+      - name: Cache Rust UI build
+        id: cache
+        uses: actions/cache@v5
+        with:
+          path: rust-ui-out
+          key: rust-ui-${{ env.NDK_VERSION }}-${{ hashFiles('native/hoster-ui-rs/**') }}
+
+      - name: Install Android Rust targets
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+
+      - name: Install Android NDK ${{ env.NDK_VERSION }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build libhoster_ui.so for Android ABIs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x native/hoster-ui-rs/build-hoster-ui.sh
+          native/hoster-ui-rs/build-hoster-ui.sh "$PWD/rust-ui-out" arm64-v8a armeabi-v7a x86_64
+
+      - name: Verify 16 KB ELF alignment on arm64-v8a
+        run: |
+          file rust-ui-out/*/*.so
+          python3 native/proot/verify_elf.py --machine aarch64 --min-align 16384 rust-ui-out/arm64-v8a/libhoster_ui.so
+
+      - name: Upload Rust UI libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-ui-libs
+          path: rust-ui-out/
+          if-no-files-found: error
+
   build-apk:
     name: Build ${{ matrix.abi }} Debug APK
-    needs: [unit-tests, proot, runtime-check, hide-android]
+    needs: [unit-tests, proot, runtime-check, hide-android, rust-ui]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -209,6 +257,19 @@ jobs:
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
+
+      - name: Download Rust UI native libraries
+        uses: actions/download-artifact@v8
+        with:
+          name: rust-ui-libs
+          path: rust-ui-artifact
+
+      - name: Place libhoster_ui.so in jniLibs
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+            cp "rust-ui-artifact/rust-ui-out/$abi/libhoster_ui.so" "app/src/main/jniLibs/$abi/"
+          done
 
       - name: Download runtime check program
         uses: actions/download-artifact@v8
@@ -266,6 +327,7 @@ jobs:
         if: matrix.abi == 'arm64-v8a'
         run: |
           unzip -l app/build/outputs/apk/debug/*.apk | grep -E 'lib/arm64-v8a/libproot(-loader)?\.so'
+          unzip -l app/build/outputs/apk/debug/*.apk | grep 'lib/arm64-v8a/libhoster_ui.so'
           unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/runtime-check/RuntimeCheck.dll'
           unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/linux/hide_android.so'
           unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/workshop/workshop.zip'
@@ -289,7 +351,7 @@ jobs:
 
   instrumented-tests:
     name: Instrumented tests (emulator)
-    needs: [unit-tests, proot, runtime-check, hide-android]
+    needs: [unit-tests, proot, runtime-check, hide-android, rust-ui]
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -307,6 +369,19 @@ jobs:
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
+
+      - name: Download Rust UI native libraries
+        uses: actions/download-artifact@v8
+        with:
+          name: rust-ui-libs
+          path: rust-ui-artifact
+
+      - name: Place libhoster_ui.so in jniLibs
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+            cp "rust-ui-artifact/rust-ui-out/$abi/libhoster_ui.so" "app/src/main/jniLibs/$abi/"
+          done
 
       - name: Download runtime check program
         uses: actions/download-artifact@v8

@@ -171,6 +171,16 @@ class ModRepository(private val modsDir: File) {
         return ModDependencyResolver.check(infos)
     }
 
+    /**
+     * Ensures `enabled.json` exists inside this server's `Mods/` directory (writing `[]` if missing)
+     * so tModLoader strictly loads ONLY the mods explicitly chosen for this server.
+     */
+    fun ensureEnabledFileExists() {
+        if (!enabledFile.isFile) {
+            writeEnabledIds(emptySet())
+        }
+    }
+
     fun readEnabledIds(): List<String> {
         if (!enabledFile.isFile) return emptyList()
         return runCatching {

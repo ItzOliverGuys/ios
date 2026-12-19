@@ -217,7 +217,7 @@ fun SteamWorkshopPanel(
                                 serverId = server.id,
                                 download = depDl,
                                 isPlugin = false,
-                                autoEnable = true,
+                                autoEnable = false,
                             )
                             installedMessages.add(depRes.summaryMessage)
                         }
@@ -233,7 +233,7 @@ fun SteamWorkshopPanel(
                         serverId = server.id,
                         download = mainDl,
                         isPlugin = isPluginInstall,
-                        autoEnable = true,
+                        autoEnable = false,
                     )
                     installedMessages.add(mainRes.summaryMessage)
                     installedMessages.last()

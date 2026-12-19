@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.ui.components.ScreenHeader
+import com.tml.pockethoster.ui.rust.RustBackdropBridge
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
@@ -58,7 +58,6 @@ fun SettingsScreen(
     appearance: AppAppearanceConfig,
     onAppearanceChange: (AppAppearanceConfig) -> Unit,
     onOpenInstallations: () -> Unit,
-    onOpenModsWorkshop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showNotices by remember { mutableStateOf(false) }
@@ -92,16 +91,6 @@ fun SettingsScreen(
 
             // Battery optimization, notifications and (Xiaomi) Autostart, each with a fix.
             item { BackgroundAccessCard() }
-
-            // Additive entry card: Mods & Steam Workshop
-            item {
-                ProfileNavigationCard(
-                    icon = Icons.Outlined.Extension,
-                    title = stringResource(R.string.mods_workshop_entry_title),
-                    subtitle = stringResource(R.string.mods_workshop_entry_description),
-                    onClick = onOpenModsWorkshop,
-                )
-            }
 
             // Open-source licenses for PRoot/libtalloc shipped in the APK
             item {
@@ -138,12 +127,24 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Theme & Appearance",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Theme & Appearance",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (RustBackdropBridge.isAvailable) "Rust GLES3" else "Static",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
