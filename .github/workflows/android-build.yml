@@ -267,8 +267,14 @@ jobs:
       - name: Place libhoster_ui.so in jniLibs
         run: |
           for abi in arm64-v8a armeabi-v7a x86_64; do
+            src=$(find rust-ui-artifact -type f -path "*/$abi/libhoster_ui.so" | head -n 1)
+            if [ -z "$src" ]; then
+              echo "Missing libhoster_ui.so for $abi; contents of rust-ui-artifact:" >&2
+              find rust-ui-artifact -maxdepth 4 >&2
+              exit 1
+            fi
             mkdir -p "app/src/main/jniLibs/$abi"
-            cp "rust-ui-artifact/rust-ui-out/$abi/libhoster_ui.so" "app/src/main/jniLibs/$abi/"
+            cp "$src" "app/src/main/jniLibs/$abi/libhoster_ui.so"
           done
 
       - name: Download runtime check program
@@ -379,8 +385,14 @@ jobs:
       - name: Place libhoster_ui.so in jniLibs
         run: |
           for abi in arm64-v8a armeabi-v7a x86_64; do
+            src=$(find rust-ui-artifact -type f -path "*/$abi/libhoster_ui.so" | head -n 1)
+            if [ -z "$src" ]; then
+              echo "Missing libhoster_ui.so for $abi; contents of rust-ui-artifact:" >&2
+              find rust-ui-artifact -maxdepth 4 >&2
+              exit 1
+            fi
             mkdir -p "app/src/main/jniLibs/$abi"
-            cp "rust-ui-artifact/rust-ui-out/$abi/libhoster_ui.so" "app/src/main/jniLibs/$abi/"
+            cp "$src" "app/src/main/jniLibs/$abi/libhoster_ui.so"
           done
 
       - name: Download runtime check program
