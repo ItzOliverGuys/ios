@@ -50,6 +50,14 @@
     <string name="edit_server_title">Edit server</string>
     <string name="cancel">Cancel</string>
     <string name="save_changes">Save changes</string>
+    <string name="ram_allocation_title">RAM allocation</string>
+    <string name="ram_phone_line">Your phone: %1$s RAM · %2$s free now</string>
+    <string name="ram_phone_unknown">Your phone\'s RAM could not be read.</string>
+    <string name="ram_automatic_label">Automatic</string>
+    <string name="ram_automatic_hint">Half of the phone\'s RAM, 768 MB to 4 GB: %1$s on this phone</string>
+    <string name="ram_warning_high" formatted="false">More than 70% of the phone\'s RAM. Android may close other apps, or stop the server when memory runs short.</string>
+    <string name="ram_warning_above_device">More than the phone has. The server may fail to start or be killed by Android under load.</string>
+    <string name="ram_allocation_hint">The most memory this server\'s .NET runtime may use (its GC heap limit). Applies the next time the server starts.</string>
     <string name="saving_changes">Saving…</string>
     <string name="edit_failed_title">Could not update server profile</string>
     <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>

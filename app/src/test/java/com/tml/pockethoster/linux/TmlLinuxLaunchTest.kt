@@ -48,6 +48,7 @@ class TmlLinuxLaunchTest {
         assertTrue("DOTNET_gcServer=0" in a)
         assertTrue("DOTNET_GCHeapHardLimit=0x100000000" in a)
         assertTrue("TERM=dumb" in a)
+        assertTrue("HIDE_ANDROID_DEBUG=1" in a)
         // Exactly one TERM, the server command last.
         assertEquals(1, a.count { it.startsWith("TERM=") })
         assertEquals(TmlLinuxLaunch.guestCommand(), a.takeLast(8))
@@ -74,5 +75,75 @@ class TmlLinuxLaunchTest {
         val line = TmlLinuxLaunch.describe(inv)
         assertTrue(line.startsWith("/data/app/x/lib/arm64/libproot.so --kill-on-exit"))
         assertTrue(line.endsWith("/opt/dotnet/dotnet tModLoader.dll -server -nosteam -config /srv/server/serverconfig.txt -tmlsavedirectory /srv/server/SaveData"))
+    }
+
+    @Test
+    fun runtimeServerAndShimAreAlsoBoundAtTheirHostPaths() {
+        // MonoMod dlopen()s libclrjit by the host path it reads in /proc/self/maps.
+        val a = TmlLinuxLaunch.build(base, serverDir, dotnetDir, shimDir, 8 * gib).argv
+        for (dir in listOf(dotnetDir, serverDir, shimDir)) {
+            val user0 = dir.absolutePath
+            val dataData = user0.replace("/data/user/0/", "/data/data/")
+            assertTrue("--bind=$user0" in a)
+            assertTrue("--bind=$user0:$dataData" in a)
+        }
+        // Nothing is ever bound at /system, so MonoMod's Android test (/data + /system/build.prop) stays false.
+        val guestPaths = a.filter { it.startsWith("--bind=") }.map { it.removePrefix("--bind=").substringAfter(':') }
+        assertTrue(guestPaths.none { it == "/system" || it.startsWith("/system/") })
+        assertEquals(guestPaths.size, guestPaths.toSet().size)
+    }
+
+    @Test
+    fun hostAliasesCoverBothAndroidSpellingsOfAppData() {
+        assertEquals(
+            listOf("/data/user/0/p/files/x", "/data/data/p/files/x"),
+            TmlLinuxLaunch.hostAliases(File("/data/user/0/p/files/x")).take(2),
+        )
+        assertEquals(
+            listOf("/data/data/p/files/x", "/data/user/0/p/files/x"),
+            TmlLinuxLaunch.hostAliases(File("/data/data/p/files/x")).take(2),
+        )
+    }
+
+    @Test
+    fun chosenRamAllocationSetsTheGcLimit() {
+        val a = TmlLinuxLaunch.build(base, serverDir, dotnetDir, shimDir, 4 * gib, memoryLimitMb = 3072).argv
+        assertTrue("DOTNET_GCHeapHardLimit=0xc0000000" in a)
+        val auto = TmlLinuxLaunch.build(base, serverDir, dotnetDir, shimDir, 4 * gib, memoryLimitMb = null).argv
+        assertTrue("DOTNET_GCHeapHardLimit=0x80000000" in auto)
+        val big = TmlLinuxLaunch.build(base, serverDir, dotnetDir, shimDir, 4 * gib, memoryLimitMb = 99_999).argv
+        assertTrue("DOTNET_GCHeapHardLimit=0x400000000" in big)
+    }
+
+    @Test
+    fun diagnosticsRunWithoutThePreloadAndCheckWhatMonoModChecks() {
+        val cmd = TmlLinuxLaunch.diagnosticCommand("8.0.34")
+        assertEquals(listOf("/bin/sh", "-c"), cmd.take(2))
+        val script = cmd[2]
+        assertTrue(script.contains("uname -m"))
+        assertTrue(script.contains("/system/build.prop"))
+        assertTrue(script.contains("/proc/self/maps"))
+        assertTrue(script.contains("/opt/dotnet/shared/Microsoft.NETCore.App/8.0.34/libclrjit.so"))
+        assertTrue(script.contains("/opt/dotnet/dotnet --info"))
+        val env = TmlLinuxLaunch.diagnosticEnv(4 * gib, 1024)
+        assertTrue("LD_PRELOAD" !in env)
+        assertEquals("0x40000000", env["DOTNET_GCHeapHardLimit"])
+    }
+
+    @Test
+    fun preloadFailureAndServerLogExcerpt() {
+        assertTrue(TmlLinuxLaunch.isPreloadFailure("ERROR: ld.so: object '/opt/x.so' from LD_PRELOAD cannot be preloaded (cannot open shared object file): ignored."))
+        assertTrue(!TmlLinuxLaunch.isPreloadFailure("[hide_android] active in pid 3: hiding /data"))
+        val log = listOf(
+            "[12:00:01] [Main Thread/INFO] [tML]: Starting tModLoader",
+            "[12:00:02] [Main Thread/FATAL] [tML]: Main engine crash",
+            "System.TypeInitializationException: The type initializer for 'MonoMod.Core.DetourFactory' threw an exception.",
+            " ---> System.PlatformNotSupportedException: Could not open clrjit library",
+            "   at MonoMod.Core.Platforms.Runtimes.CoreBaseRuntime.GetJitObject()",
+        )
+        val ex = TmlLinuxLaunch.exceptionExcerpt(log)
+        assertEquals(log[2], ex.first())
+        assertEquals(3, ex.size)
+        assertTrue(TmlLinuxLaunch.exceptionExcerpt(listOf("all fine")).isEmpty())
     }
 }

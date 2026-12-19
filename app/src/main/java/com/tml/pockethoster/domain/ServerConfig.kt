@@ -46,6 +46,11 @@ data class ServerConfig(
     val linuxEnvironment: LinuxEnvironment? = null,
     /** The .NET runtime version chosen at creation (e.g. "8.0.34"); null for older profiles. */
     val dotnetRuntime: String? = null,
+    /**
+     * RAM allocation for the server's .NET runtime in MiB (its GC heap limit), set in Server
+     * settings; null means automatic (see linux.MemoryAllocation).
+     */
+    val memoryLimitMb: Int? = null,
 )
 
 data class ServerDraft(
