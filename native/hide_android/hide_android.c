@@ -16,7 +16,12 @@
  * Intercepted: stat/lstat/fstatat (+64), the glibc < 2.33 __xstat/__lxstat/__fxstatat (+64)
  * entry points older binaries such as the .NET 8 host link against, statx, access, faccessat,
  * euidaccess/eaccess, open/openat (+64 and the _FORTIFY_SOURCE __open_2 variants), fopen,
- * opendir and readlink/readlinkat.
+ * opendir, readlink/readlinkat and realpath/canonicalize_file_name.
+ *
+ * With HIDE_ANDROID_DEBUG=1 a constructor prints one line to stderr when the shim is loaded into a
+ * process ("[hide_android] active in pid N: hiding /data /system/build.prop"), so a console shows
+ * that the preload really happened. If ld.so cannot preload it, glibc prints
+ * "ERROR: ld.so: object … cannot be preloaded" instead, and the app flags that line.
  *
  * Build (CI, Ubuntu runner): aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -o hide_android.so
  *                            hide_android.c -ldl
@@ -81,6 +86,21 @@ static int normalise(const char *path, char *out, size_t size) {
     if (n == 0) { if (size < 2) return 0; out[n++] = '/'; }
     out[n] = '\0';
     return 1;
+}
+
+__attribute__((constructor)) static void announce(void) {
+    const char *debug = getenv("HIDE_ANDROID_DEBUG");
+    if (!debug || strcmp(debug, "1") != 0) return;
+    load_hidden();
+    char line[1024];
+    int n = snprintf(line, sizeof line, "[hide_android] active in pid %d: hiding", (int)getpid());
+    for (int i = 0; i < hidden_count && n > 0 && (size_t)n < sizeof line; i++) {
+        n += snprintf(line + n, sizeof line - (size_t)n, " %s", hidden[i]);
+    }
+    if (n > 0 && (size_t)n < sizeof line - 1) { line[n++] = '\n'; }
+    else { n = (int)strlen(line); }
+    ssize_t ignored = write(2, line, (size_t)n);
+    (void)ignored;
 }
 
 static int is_hidden(const char *path) {
@@ -332,4 +352,21 @@ ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t size) {
     REAL(readlinkat, readlinkat_fn);
     if (!real_readlinkat) { errno = ENOSYS; return -1; }
     return real_readlinkat(dirfd, path, buf, size);
+}
+
+typedef char *(*realpath_fn)(const char *, char *);
+typedef char *(*canonicalize_fn)(const char *);
+
+char *realpath(const char *path, char *resolved) {
+    if (is_hidden(path)) { errno = ENOENT; return NULL; }
+    REAL(realpath, realpath_fn);
+    if (!real_realpath) { errno = ENOSYS; return NULL; }
+    return real_realpath(path, resolved);
+}
+
+char *canonicalize_file_name(const char *path) {
+    if (is_hidden(path)) { errno = ENOENT; return NULL; }
+    REAL(canonicalize_file_name, canonicalize_fn);
+    if (!real_canonicalize_file_name) { errno = ENOSYS; return NULL; }
+    return real_canonicalize_file_name(path);
 }

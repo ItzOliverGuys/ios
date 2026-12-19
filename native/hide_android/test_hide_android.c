@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -32,6 +33,7 @@ static int exists_all_ways(const char *p, int is_dir) {
     errno = 0; ok &= faccessat(AT_FDCWD, p, F_OK, 0) == 0;
     errno = 0; fd = open(p, O_RDONLY); ok &= fd >= 0; if (fd >= 0) close(fd);
     errno = 0; fd = openat(AT_FDCWD, p, O_RDONLY); ok &= fd >= 0; if (fd >= 0) close(fd);
+    { char *r = realpath(p, NULL); ok &= r != NULL; free(r); }
     if (is_dir) { DIR *d = opendir(p); ok &= d != NULL; if (d) closedir(d); }
     else { FILE *f = fopen(p, "r"); ok &= f != NULL; if (f) fclose(f); }
     return ok;
@@ -48,6 +50,7 @@ static int missing_all_ways(const char *p, int is_dir) {
     errno = 0; ok &= open(p, O_RDONLY) == -1 && errno == ENOENT;
     errno = 0; ok &= openat(AT_FDCWD, p, O_RDONLY) == -1 && errno == ENOENT;
     char buf[64]; errno = 0; ok &= readlink(p, buf, sizeof buf) == -1 && errno == ENOENT;
+    errno = 0; ok &= realpath(p, NULL) == NULL && errno == ENOENT;
     if (is_dir) { errno = 0; ok &= opendir(p) == NULL && errno == ENOENT; }
     else { errno = 0; ok &= fopen(p, "r") == NULL && errno == ENOENT; }
     return ok;

@@ -533,4 +533,26 @@ class ServerRepositoryTest {
         assertEquals("8.0.34", updated.dotnetRuntime)
         assertEquals(updated, ServerRepository(filesDir).loadServer(created.id))
     }
+
+    @Test
+    fun ramAllocationIsSavedClampedKeptByEditsAndCanReturnToAutomatic() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val server = repository.createServer(draft())
+        assertNull(server.memoryLimitMb)
+
+        assertEquals(3072, repository.setMemoryLimit(server.id, 3072).memoryLimitMb)
+        assertEquals(3072, ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+
+        // Editing other settings keeps it.
+        repository.updateServer(server.id, draft(name = "Renamed"))
+        assertEquals(3072, ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+
+        // Out-of-range values are clamped to 512 MB .. 16 GB.
+        assertEquals(16384, repository.setMemoryLimit(server.id, 50_000).memoryLimitMb)
+        assertEquals(512, repository.setMemoryLimit(server.id, 1).memoryLimitMb)
+
+        assertNull(repository.setMemoryLimit(server.id, null).memoryLimitMb)
+        assertNull(ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+    }
 }

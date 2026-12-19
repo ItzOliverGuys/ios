@@ -8,6 +8,7 @@ import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.linux.MemoryAllocation
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -139,6 +140,7 @@ class ServerRepository(
             // Editing never changes the environment; an older profile without one keeps none.
             linuxEnvironment = existing.linuxEnvironment,
             dotnetRuntime = existing.dotnetRuntime,
+            memoryLimitMb = existing.memoryLimitMb,
         )
 
         try {
@@ -147,6 +149,25 @@ class ServerRepository(
             throw if (error is IOException) error else IOException("Unable to update server configuration", error)
         }
         if (updated.name != existing.name) notifyChanged()
+        return updated
+    }
+
+    /**
+     * Sets the server's RAM allocation in MiB (clamped to MemoryAllocation's range and steps), or
+     * back to automatic with null. Only this setting changes.
+     */
+    fun setMemoryLimit(id: String, memoryLimitMb: Int?): ServerConfig {
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(memoryLimitMb = memoryLimitMb?.let(MemoryAllocation::clamp))
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
         return updated
     }
 
@@ -236,6 +257,7 @@ class ServerRepository(
             // Written only when set, so a profile saved without one reads back unchanged.
             server.linuxEnvironment?.let { setProperty(KEY_LINUX_ENVIRONMENT, it.storageKey) }
             server.dotnetRuntime?.let { setProperty(KEY_DOTNET_RUNTIME, it) }
+            server.memoryLimitMb?.let { setProperty(KEY_MEMORY_LIMIT_MB, it.toString()) }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -298,6 +320,8 @@ class ServerRepository(
         // newer app version) is read as "not set" rather than hiding the whole profile.
         val linuxEnvironment = LinuxEnvironment.fromStorageKey(properties.getProperty(KEY_LINUX_ENVIRONMENT))
         val dotnetRuntime = properties.getProperty(KEY_DOTNET_RUNTIME)?.trim()?.takeIf { it.isNotEmpty() }
+        // Optional; an unreadable value is treated as automatic.
+        val memoryLimitMb = properties.getProperty(KEY_MEMORY_LIMIT_MB)?.trim()?.toIntOrNull()?.let(MemoryAllocation::clamp)
 
         if (ServerConfigValidator.validateName(name) != null ||
             ServerConfigValidator.validateWorldName(worldName) != null ||
@@ -324,6 +348,7 @@ class ServerRepository(
             createdAt = createdAt,
             linuxEnvironment = linuxEnvironment,
             dotnetRuntime = dotnetRuntime,
+            memoryLimitMb = memoryLimitMb,
         )
     }
 
@@ -345,5 +370,6 @@ class ServerRepository(
         const val KEY_PORT = "port"
         const val KEY_LINUX_ENVIRONMENT = "linuxEnvironment"
         const val KEY_DOTNET_RUNTIME = "dotnetRuntime"
+        const val KEY_MEMORY_LIMIT_MB = "memoryLimitMb"
     }
 }

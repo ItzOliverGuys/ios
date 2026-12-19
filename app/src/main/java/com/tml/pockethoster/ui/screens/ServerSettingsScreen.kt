@@ -1,5 +1,7 @@
 package com.tml.pockethoster.ui.screens
 
+import android.app.ActivityManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -37,7 +40,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,9 +70,11 @@ import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -255,6 +263,8 @@ private fun ServerSettingsForm(
         mutableStateOf(server.world.maxPlayers.toString())
     }
     var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
+    var memoryAutomatic by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb == null) }
+    var memoryChosenMb by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
@@ -298,7 +308,10 @@ private fun ServerSettingsForm(
         saveFailed = false
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { repository.updateServer(server.id, draft) }
+                runCatching {
+                    repository.updateServer(server.id, draft)
+                    repository.setMemoryLimit(server.id, if (memoryAutomatic) null else memoryChosenMb)
+                }
             }
             isSaving = false
             result.onSuccess { updated -> onSaved(updated) }.onFailure { saveFailed = true }
@@ -475,6 +488,18 @@ private fun ServerSettingsForm(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            SettingsSection(
+                title = stringResource(R.string.ram_allocation_title),
+                icon = Icons.Outlined.Memory,
+            ) {
+                RamAllocationSetting(
+                    automatic = memoryAutomatic,
+                    chosenMb = memoryChosenMb,
+                    enabled = !isSaving,
+                    onAutomaticChange = { memoryAutomatic = it },
+                    onChosenChange = { memoryChosenMb = it },
+                )
+            }
             if (saveFailed) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -543,6 +568,117 @@ private fun ServerSettingsForm(
             }
         }
     }
+}
+
+/** The phone's RAM as Android reports it now (ActivityManager.MemoryInfo). */
+private data class PhoneRam(val totalBytes: Long, val availableBytes: Long)
+
+private fun readPhoneRam(context: Context): PhoneRam? = runCatching {
+    val info = ActivityManager.MemoryInfo()
+    context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+    PhoneRam(info.totalMem, info.availMem).takeIf { it.totalBytes > 0 }
+}.getOrNull()
+
+/**
+ * RAM allocation for this server's .NET runtime (its GC heap limit): automatic (half the phone's
+ * RAM, 768 MB–4 GB) or a chosen value from 512 MB to 16 GB. The phone's RAM is read when the
+ * screen opens; values above ~70 % of it, and above all of it, are allowed but warned about.
+ */
+@Composable
+private fun RamAllocationSetting(
+    automatic: Boolean,
+    chosenMb: Int?,
+    enabled: Boolean,
+    onAutomaticChange: (Boolean) -> Unit,
+    onChosenChange: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var phone by remember { mutableStateOf<PhoneRam?>(null) }
+    LaunchedEffect(Unit) { phone = withContext(Dispatchers.IO) { readPhoneRam(context) } }
+    val total = phone?.totalBytes
+    val autoMb = MemoryAllocation.automaticMb(total)
+    val shownMb = if (automatic) autoMb else MemoryAllocation.clamp(chosenMb ?: autoMb)
+    val options = MemoryAllocation.options
+
+    Text(
+        text = phone?.let {
+            stringResource(R.string.ram_phone_line, MemoryAllocation.gb(it.totalBytes, 1), MemoryAllocation.gb(it.availableBytes, 1))
+        } ?: stringResource(R.string.ram_phone_unknown),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        text = MemoryAllocation.label(shownMb),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.ram_automatic_label),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.ram_automatic_hint, MemoryAllocation.label(autoMb)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = automatic,
+            enabled = enabled,
+            onCheckedChange = { on ->
+                onAutomaticChange(on)
+                if (!on && chosenMb == null) onChosenChange(autoMb)
+            },
+        )
+    }
+    Slider(
+        value = MemoryAllocation.indexOf(shownMb).toFloat(),
+        onValueChange = { pos ->
+            val i = pos.roundToInt().coerceIn(0, options.lastIndex)
+            onChosenChange(options[i])
+        },
+        valueRange = 0f..options.lastIndex.toFloat(),
+        steps = (options.size - 2).coerceAtLeast(0),
+        enabled = enabled && !automatic,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = MemoryAllocation.label(MemoryAllocation.MIN_MB),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = MemoryAllocation.label(MemoryAllocation.MAX_MB),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    when (MemoryAllocation.warning(shownMb, total)) {
+        MemoryAllocation.Warning.HIGH -> Text(
+            text = stringResource(R.string.ram_warning_high),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+        MemoryAllocation.Warning.ABOVE_DEVICE -> Text(
+            text = stringResource(R.string.ram_warning_above_device),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.error,
+        )
+        MemoryAllocation.Warning.NONE -> Unit
+    }
+    Text(
+        text = stringResource(R.string.ram_allocation_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

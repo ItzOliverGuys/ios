@@ -1,0 +1,86 @@
+package com.tml.pockethoster.linux
+
+/**
+ * The RAM a server's .NET runtime may use (its `DOTNET_GCHeapHardLimit`), chosen per server in
+ * Server settings → RAM allocation. Pure, so the clamping and the slider steps are unit-tested.
+ *
+ * - Automatic (no value saved): half of the device's RAM rounded down to 256 MiB, kept between
+ *   768 MiB and 4 GiB (2 GiB when the RAM is unknown). Under PRoot on Android the GC needs a hard
+ *   limit or its first reservation fails (0x8007000E).
+ * - A chosen value: 512 MiB to 16 GiB, a fixed range that does not depend on the phone, in steps
+ *   of 256 MiB up to 4 GiB and 512 MiB above. A value above ~70 % of the phone's RAM is allowed
+ *   but warned about, and more strongly when it exceeds the phone's RAM.
+ */
+object MemoryAllocation {
+    const val MIB = 1024L * 1024
+    const val MIN_MB = 512
+    const val MAX_MB = 16 * 1024
+    const val FINE_STEP_MB = 256
+    const val COARSE_STEP_MB = 512
+    /** Up to here the slider moves in [FINE_STEP_MB]; above it in [COARSE_STEP_MB]. */
+    const val FINE_UNTIL_MB = 4 * 1024
+
+    const val AUTO_MIN_MB = 768
+    const val AUTO_MAX_MB = 4 * 1024
+    const val AUTO_UNKNOWN_RAM_MB = 2 * 1024
+
+    /** Above this share of the phone's RAM the screen shows a warning. */
+    const val HIGH_SHARE = 0.70
+
+    enum class Warning { NONE, HIGH, ABOVE_DEVICE }
+
+    /** Every value the slider offers, ascending: 512, 768, … 4096, 4608, … 16384. */
+    val options: List<Int> by lazy {
+        val list = mutableListOf<Int>()
+        var mb = MIN_MB
+        while (mb <= MAX_MB) {
+            list += mb
+            mb += if (mb < FINE_UNTIL_MB) FINE_STEP_MB else COARSE_STEP_MB
+        }
+        list
+    }
+
+    /** The automatic limit for a phone with [totalRamBytes] of RAM (null when unknown). */
+    fun automaticMb(totalRamBytes: Long?): Int {
+        val total = totalRamBytes?.takeIf { it > 0 } ?: return AUTO_UNKNOWN_RAM_MB
+        val halfMb = total / 2 / MIB
+        val rounded = (halfMb / FINE_STEP_MB) * FINE_STEP_MB
+        return rounded.coerceIn(AUTO_MIN_MB.toLong(), AUTO_MAX_MB.toLong()).toInt()
+    }
+
+    /** [mb] clamped to the allowed range and snapped to the nearest slider step. */
+    fun clamp(mb: Int): Int {
+        val bounded = mb.coerceIn(MIN_MB, MAX_MB)
+        return options.minByOrNull { kotlin.math.abs(it - bounded) } ?: bounded
+    }
+
+    /** The slider position of [mb] (after clamping). */
+    fun indexOf(mb: Int): Int = options.indexOf(clamp(mb)).coerceAtLeast(0)
+
+    /** The limit a run uses: the chosen value (clamped), or the automatic one. */
+    fun effectiveMb(chosenMb: Int?, totalRamBytes: Long?): Int =
+        chosenMb?.let(::clamp) ?: automaticMb(totalRamBytes)
+
+    /** `DOTNET_GCHeapHardLimit` for [mb], as the hex string .NET expects. */
+    fun hex(mb: Int): String = "0x" + java.lang.Long.toHexString(mb.toLong() * MIB)
+
+    fun warning(mb: Int, totalRamBytes: Long?): Warning {
+        val total = totalRamBytes?.takeIf { it > 0 } ?: return Warning.NONE
+        val bytes = mb.toLong() * MIB
+        return when {
+            bytes > total -> Warning.ABOVE_DEVICE
+            bytes > total * HIGH_SHARE -> Warning.HIGH
+            else -> Warning.NONE
+        }
+    }
+
+    /** "512 MB", "1.75 GB", "16 GB": readable sizes for the screen and the console. */
+    fun label(mb: Int): String = if (mb < 1024) "$mb MB" else gb(mb.toLong() * MIB)
+
+    /** Bytes as GB with up to two decimals, trailing zeros dropped ("6 GB", "2.1 GB"). */
+    fun gb(bytes: Long, decimals: Int = 2): String {
+        val value = bytes.toDouble() / (1024.0 * MIB)
+        val text = String.format(java.util.Locale.US, "%.${decimals}f", value).trimEnd('0').trimEnd('.')
+        return "$text GB"
+    }
+}

@@ -28,8 +28,10 @@ import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
+import com.tml.pockethoster.linux.ProotEnvironment
 import com.tml.pockethoster.linux.ProotRunner
 import com.tml.pockethoster.linux.TmlLinuxLaunch
 import com.tml.pockethoster.runtime.TmlPackageManager
@@ -260,8 +262,18 @@ class ServerHostService : Service() {
         val enabledMods = modRepo.readEnabledIds()
         modRepo.memoryStore.recordLastRun(enabledMods)
 
-        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, LinuxTools.totalRam(this))
+        val totalRam = LinuxTools.totalRam(this)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
+        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb)
         appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
+        appendLine(
+            "$APP RAM allocation: ${MemoryAllocation.label(memoryMb)} " +
+                "(${if (server.memoryLimitMb == null) "automatic" else "set in Server settings"}; GC heap limit ${MemoryAllocation.hex(memoryMb)})" +
+                (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
+            isError = false,
+        )
+        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, server.memoryLimitMb)
+        if (forceStopped.get()) return null
         appendLine("$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
         appendLine("$APP Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "none" else enabledMods.joinToString(", ")}", isError = false)
         appendLine("$APP Config: ${config.name} · GC heap limit ${invocation.argv.firstOrNull { it.startsWith("DOTNET_GCHeapHardLimit=") }?.substringAfter('=')}", isError = false)
@@ -296,7 +308,56 @@ class ServerHostService : Service() {
         stdin = null
         pidFile().delete()
         appendLine("$APP Server process exited with code $exit.", isError = exit != 0 && currentState != ServerRunState.STOPPING)
+        if (exit != 0 && currentState != ServerRunState.STOPPING && !forceStopped.get()) showServerLogException(serverDir)
         return exit
+    }
+
+    /**
+     * Runs [TmlLinuxLaunch.diagnosticScript] in the server's guest (same binds) and copies its
+     * output to the console. A failure here never blocks the launch.
+     */
+    private fun runStartupDiagnostics(env: ProotEnvironment, dotnetVersion: String?, totalRam: Long?, memoryLimitMb: Int?) {
+        appendLine("$APP Startup checks…", isError = false)
+        val result = runCatching {
+            ProotRunner(env, LinuxTools.abis()).run(
+                TmlLinuxLaunch.diagnosticCommand(dotnetVersion),
+                TmlLinuxLaunch.diagnosticEnv(totalRam, memoryLimitMb),
+                timeoutMillis = 90_000,
+                cancel = { forceStopped.get() },
+            ) { _, line -> appendDiagnosticLine(line) }
+        }
+        result.exceptionOrNull()?.let { appendLine("$APP Startup checks could not run: ${it.message ?: it.javaClass.simpleName}", isError = true) }
+        result.getOrNull()?.takeIf { !it.ok }?.let { appendLine("$APP Startup checks: ${it.describe()}", isError = true) }
+    }
+
+    private fun appendDiagnosticLine(line: String) {
+        when {
+            TmlLinuxLaunch.isPreloadFailure(line) ->
+                appendLine("$APP Shim preload FAILED: $line", isError = true)
+            line.startsWith(APP) -> appendLine(line, isError = line.contains("MISSING") || line.contains(": NO "))
+            line.isNotBlank() -> appendLine("$APP $line", isError = false)
+        }
+    }
+
+    /** After a failed run, the first exception at the end of tModLoader's server.log. */
+    private fun showServerLogException(serverDir: File) {
+        val log = File(File(serverDir, "tModLoader-Logs"), "server.log")
+        if (!log.isFile) return
+        val tail = runCatching { readTail(log, 64 * 1024).lines() }.getOrNull() ?: return
+        val excerpt = TmlLinuxLaunch.exceptionExcerpt(tail.takeLast(200))
+        if (excerpt.isEmpty()) return
+        appendLine("$APP From tModLoader-Logs/server.log:", isError = true)
+        excerpt.forEach { appendLine("$APP   $it", isError = true) }
+    }
+
+    private fun readTail(file: File, maxBytes: Int): String {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val start = (raf.length() - maxBytes).coerceAtLeast(0)
+            raf.seek(start)
+            val bytes = ByteArray((raf.length() - start).toInt())
+            raf.readFully(bytes)
+            return String(bytes, Charsets.UTF_8)
+        }
     }
 
     private fun fail(message: String): Int? {
@@ -310,6 +371,9 @@ class ServerHostService : Service() {
             stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { line ->
                     appendLine(line, isError)
+                    if (TmlLinuxLaunch.isPreloadFailure(line)) {
+                        appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
+                    }
                     if (ConsoleOutput.isServerStartedLine(line) && currentState == ServerRunState.STARTING) {
                         updateState(ServerRunState.RUNNING, "Running on port $activePort")
                         updateNotification(activeServerName ?: "Server", "Running · port $activePort")
