@@ -125,16 +125,20 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
 
+      - name: Free disk space before emulator
+        run: |
+          sudo rm -rf /opt/microsoft /opt/google /opt/az /usr/share/dotnet /usr/share/miniconda \
+            /usr/share/glade* /usr/local/share/chromium /usr/local/share/powershell \
+            /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker image prune --all --force || true
+          df -h /
+
       - name: Run instrumented tests on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: default
           arch: x86_64
-          disk-size: 2048M
-          pre-emulator-launch-script: |
-            sed -i '/^disk\.dataPartition\.size=/d' "$HOME/.android/avd/test.avd/config.ini"
-            echo 'disk.dataPartition.size=2048M' >> "$HOME/.android/avd/test.avd/config.ini"
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
