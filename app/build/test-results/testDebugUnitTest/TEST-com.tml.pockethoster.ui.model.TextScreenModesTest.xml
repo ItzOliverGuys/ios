@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.ui.model.TextScreenModesTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.699Z" hostname="(none)" time="0.002">
+<testsuite name="com.tml.pockethoster.ui.model.TextScreenModesTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:20.224Z" hostname="(none)" time="0.004">
   <properties/>
   <testcase name="filesOpenInTheViewerUnlessADraftWasRestored" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.001"/>
-  <testcase name="typeLabelIsTheUpperCaseExtension" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.0"/>
+  <testcase name="typeLabelIsTheUpperCaseExtension" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.001"/>
   <testcase name="saveAndDiscardReturnToTheViewer" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.0"/>
   <testcase name="lineStartsAndLineOf" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.0"/>
   <testcase name="backClearsSearchThenLeavesEditThenCloses" classname="com.tml.pockethoster.ui.model.TextScreenModesTest" time="0.001"/>

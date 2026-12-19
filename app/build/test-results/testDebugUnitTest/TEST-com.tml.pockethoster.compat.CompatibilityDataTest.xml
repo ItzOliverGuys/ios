@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.compat.CompatibilityDataTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:35.614Z" hostname="(none)" time="0.077">
+<testsuite name="com.tml.pockethoster.compat.CompatibilityDataTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:17.886Z" hostname="(none)" time="0.106">
   <properties/>
-  <testcase name="parserRejectsUnknownStatus" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.05"/>
-  <testcase name="rangesDoNotOverlapForTheSameRuntime" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.014"/>
-  <testcase name="onlyDotnet8IsOfferedAsInstallableDotnet" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.0"/>
-  <testcase name="entriesAreWellFormed" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.01"/>
+  <testcase name="parserRejectsUnknownStatus" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.078"/>
+  <testcase name="rangesDoNotOverlapForTheSameRuntime" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.013"/>
+  <testcase name="onlyDotnet8IsOfferedAsInstallableDotnet" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.001"/>
+  <testcase name="entriesAreWellFormed" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.011"/>
   <testcase name="everyEntryHasSourcesAndResearchDate" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.001"/>
   <testcase name="noEntryIsVerified" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.0"/>
-  <testcase name="dateMeaningSaysResearchedNotTested" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.0"/>
+  <testcase name="dateMeaningSaysResearchedNotTested" classname="com.tml.pockethoster.compat.CompatibilityDataTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

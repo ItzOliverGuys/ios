@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.service.ForegroundServiceTypesTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:20.180Z" hostname="(none)" time="0.004">
+  <properties/>
+  <testcase name="installStaysDataSync" classname="com.tml.pockethoster.service.ForegroundServiceTypesTest" time="0.001"/>
+  <testcase name="refusalsAreRecognisedAndExplained" classname="com.tml.pockethoster.service.ForegroundServiceTypesTest" time="0.003"/>
+  <testcase name="serverHostIsSpecialUseNeverDataSync" classname="com.tml.pockethoster.service.ForegroundServiceTypesTest" time="0.0"/>
+  <testcase name="constantsMatchTheFramework" classname="com.tml.pockethoster.service.ForegroundServiceTypesTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

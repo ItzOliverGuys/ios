@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.service.ConsoleCommandsTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.674Z" hostname="(none)" time="0.005">
+<testsuite name="com.tml.pockethoster.service.ConsoleCommandsTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:20.174Z" hostname="(none)" time="0.005">
   <properties/>
   <testcase name="restartIsInterceptedOnlyWhileRunning" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.002"/>
-  <testcase name="otherLinesGoToStdinWhileRunningOrStarting" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.0"/>
+  <testcase name="otherLinesGoToStdinWhileRunningOrStarting" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.001"/>
   <testcase name="startStartsOnlyAStoppedServer" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.001"/>
   <testcase name="detectsAServerRestartCommandInHelpOutput" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.0"/>
   <testcase name="hintsAreMarkedAsAppMessages" classname="com.tml.pockethoster.service.ConsoleCommandsTest" time="0.0"/>

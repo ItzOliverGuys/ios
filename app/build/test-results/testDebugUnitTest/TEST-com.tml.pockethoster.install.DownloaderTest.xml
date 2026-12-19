@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.install.DownloaderTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.071Z" hostname="(none)" time="0.094">
+<testsuite name="com.tml.pockethoster.install.DownloaderTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.440Z" hostname="(none)" time="0.103">
   <properties/>
-  <testcase name="resumesExistingPartFileAfterRestart" classname="com.tml.pockethoster.install.DownloaderTest" time="0.039"/>
-  <testcase name="speedMeterUsesSlidingWindow" classname="com.tml.pockethoster.install.DownloaderTest" time="0.002"/>
-  <testcase name="publishedSizeMismatchFails" classname="com.tml.pockethoster.install.DownloaderTest" time="0.005"/>
-  <testcase name="stopRequestedBeforeStartThrows" classname="com.tml.pockethoster.install.DownloaderTest" time="0.002"/>
-  <testcase name="parsesContentRange" classname="com.tml.pockethoster.install.DownloaderTest" time="0.002"/>
-  <testcase name="followsRedirects" classname="com.tml.pockethoster.install.DownloaderTest" time="0.005"/>
-  <testcase name="givesUpAfterRepeatedCuts" classname="com.tml.pockethoster.install.DownloaderTest" time="0.011"/>
-  <testcase name="downloadsWholeFileAndReportsProgress" classname="com.tml.pockethoster.install.DownloaderTest" time="0.005"/>
-  <testcase name="notFoundFailsWithoutRetrying" classname="com.tml.pockethoster.install.DownloaderTest" time="0.006"/>
-  <testcase name="pauseStopsDownloadAndKeepsPartFile" classname="com.tml.pockethoster.install.DownloaderTest" time="0.005"/>
-  <testcase name="resumesInterruptedDownloadWithRange" classname="com.tml.pockethoster.install.DownloaderTest" time="0.007"/>
+  <testcase name="resumesExistingPartFileAfterRestart" classname="com.tml.pockethoster.install.DownloaderTest" time="0.033"/>
+  <testcase name="speedMeterUsesSlidingWindow" classname="com.tml.pockethoster.install.DownloaderTest" time="0.004"/>
+  <testcase name="publishedSizeMismatchFails" classname="com.tml.pockethoster.install.DownloaderTest" time="0.006"/>
+  <testcase name="stopRequestedBeforeStartThrows" classname="com.tml.pockethoster.install.DownloaderTest" time="0.004"/>
+  <testcase name="parsesContentRange" classname="com.tml.pockethoster.install.DownloaderTest" time="0.003"/>
+  <testcase name="followsRedirects" classname="com.tml.pockethoster.install.DownloaderTest" time="0.02"/>
+  <testcase name="givesUpAfterRepeatedCuts" classname="com.tml.pockethoster.install.DownloaderTest" time="0.008"/>
+  <testcase name="downloadsWholeFileAndReportsProgress" classname="com.tml.pockethoster.install.DownloaderTest" time="0.006"/>
+  <testcase name="notFoundFailsWithoutRetrying" classname="com.tml.pockethoster.install.DownloaderTest" time="0.005"/>
+  <testcase name="pauseStopsDownloadAndKeepsPartFile" classname="com.tml.pockethoster.install.DownloaderTest" time="0.006"/>
+  <testcase name="resumesInterruptedDownloadWithRange" classname="com.tml.pockethoster.install.DownloaderTest" time="0.004"/>
   <testcase name="restartsFromZeroWhenServerIgnoresRange" classname="com.tml.pockethoster.install.DownloaderTest" time="0.004"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>

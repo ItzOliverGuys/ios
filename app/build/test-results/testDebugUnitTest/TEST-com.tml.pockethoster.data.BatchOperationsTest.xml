@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.data.BatchOperationsTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:35.812Z" hostname="(none)" time="0.103">
+<testsuite name="com.tml.pockethoster.data.BatchOperationsTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.144Z" hostname="(none)" time="0.167">
   <properties/>
   <testcase name="zipOfOnlyUnreadableItemsCreatesNothing" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.02"/>
-  <testcase name="moveKeepsBothCopiesWhenTheOriginalIsOnlyPartlyDeleted" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.011"/>
-  <testcase name="zipLeavesOutUnreadableItemsAndArchivesTheRest" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.012"/>
+  <testcase name="moveKeepsBothCopiesWhenTheOriginalIsOnlyPartlyDeleted" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.01"/>
+  <testcase name="zipLeavesOutUnreadableItemsAndArchivesTheRest" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.031"/>
   <testcase name="permissionRevokedPartWayThroughIsReportedAsAPermissionFailure" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.003"/>
-  <testcase name="zipWriteFailureRemovesTheIncompleteArchive" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.005"/>
-  <testcase name="moveKeepsTheOriginalWhenTheCopyCannotBeVerified" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.005"/>
-  <testcase name="missingOrRevokedAccessFailsEveryOperationWithoutChangingFiles" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.007"/>
+  <testcase name="zipWriteFailureRemovesTheIncompleteArchive" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.004"/>
+  <testcase name="moveKeepsTheOriginalWhenTheCopyCannotBeVerified" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.007"/>
+  <testcase name="missingOrRevokedAccessFailsEveryOperationWithoutChangingFiles" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.006"/>
   <testcase name="failedFolderCopyIsCleanedUpWhileOtherItemsStillCopy" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.004"/>
-  <testcase name="multiItemCopyWithPartialFailureKeepsTheItemsThatWorked" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.004"/>
-  <testcase name="invalidBatchesChangeNothing" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.006"/>
+  <testcase name="multiItemCopyWithPartialFailureKeepsTheItemsThatWorked" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.01"/>
+  <testcase name="invalidBatchesChangeNothing" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.009"/>
   <testcase name="copyNeverOverwritesExistingFiles" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.005"/>
   <testcase name="multiItemMoveWithPartialFailureKeepsFailedOriginals" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.005"/>
-  <testcase name="multiItemDeleteReportsItemsThatCouldNotBeDeleted" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.003"/>
-  <testcase name="batchResultFlagsAndFailureSummary" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.003"/>
-  <testcase name="zipReportsSameNamedItemsInsteadOfDroppingThemSilently" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.002"/>
+  <testcase name="multiItemDeleteReportsItemsThatCouldNotBeDeleted" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.039"/>
+  <testcase name="batchResultFlagsAndFailureSummary" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.006"/>
+  <testcase name="zipReportsSameNamedItemsInsteadOfDroppingThemSilently" classname="com.tml.pockethoster.data.BatchOperationsTest" time="0.003"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

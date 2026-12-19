@@ -1,29 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.compat.RecommendationEngineTest" tests="24" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:35.702Z" hostname="(none)" time="0.101">
+<testsuite name="com.tml.pockethoster.compat.RecommendationEngineTest" tests="24" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.010Z" hostname="(none)" time="0.124">
   <properties/>
-  <testcase name="unknownVersionHasNoInventedData" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.034"/>
+  <testcase name="unknownVersionHasNoInventedData" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.064"/>
   <testcase name="installedRuntimeconfigOverridesResearchedTarget" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.01"/>
   <testcase name="runtimeOfAnotherChannelDoesNotSatisfyDotnet8" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
   <testcase name="packagesAreNotInstallableWithoutProot" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.003"/>
-  <testcase name="packagesMissingFromDpkgAreInstallableWhenDistroIsInstalled" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.007"/>
+  <testcase name="packagesMissingFromDpkgAreInstallableWhenDistroIsInstalled" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.01"/>
   <testcase name="manualSelectionIsKeptAndComponentsFollowIt" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
-  <testcase name="monoForTerrariaDotnetForTmodloader" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.007"/>
+  <testcase name="monoForTerrariaDotnetForTmodloader" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.006"/>
   <testcase name="nonArm64DeviceIsUnsupported" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
-  <testcase name="withoutCatalogOnlyInstalledVersionsAreConsidered" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
-  <testcase name="legacyNet6ReleaseIsUnsupported" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.008"/>
+  <testcase name="withoutCatalogOnlyInstalledVersionsAreConsidered" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.0"/>
+  <testcase name="legacyNet6ReleaseIsUnsupported" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
   <testcase name="missingRuntimeAndDependenciesAreListedWithInstallTargets" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
-  <testcase name="terrariaUsesMonoAndIsHonestlyBlocked" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
-  <testcase name="packagesListedByDpkgAreInstalled" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.003"/>
+  <testcase name="terrariaUsesMonoAndIsHonestlyBlocked" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.0"/>
+  <testcase name="packagesListedByDpkgAreInstalled" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.004"/>
   <testcase name="memoryIsNeverInvented" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <testcase name="dotnet8EndOfSupportIsWarnedFromData" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <testcase name="recommendationFollowsSelectionChanges" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <testcase name="releaseWithoutArm64NativesIsUnsupported" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <testcase name="nothingIsEverVerified" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
-  <testcase name="distroDefaultsToDebianAndReusesInstalledUbuntu" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
-  <testcase name="terrariaRecommendsNewestOfficialServerBecauseClientsMustMatch" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
-  <testcase name="tmodloaderSkipsNewerReleaseWithoutResearch" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
+  <testcase name="distroDefaultsToDebianAndReusesInstalledUbuntu" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.006"/>
+  <testcase name="terrariaRecommendsNewestOfficialServerBecauseClientsMustMatch" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
+  <testcase name="tmodloaderSkipsNewerReleaseWithoutResearch" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <testcase name="installedCompatibleRuntimeIsReusedNotDownloadedAgain" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.0"/>
-  <testcase name="ubuntuNeedsItsOwnIcuPackage" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.002"/>
+  <testcase name="ubuntuNeedsItsOwnIcuPackage" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.0"/>
   <testcase name="tmodloaderRecommendsNewestStableNotNewestOverall" classname="com.tml.pockethoster.compat.RecommendationEngineTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>

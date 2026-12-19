@@ -1,12 +1,12 @@
 package com.tml.pockethoster.service
 
+import androidx.core.app.ServiceCompat
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -154,7 +154,18 @@ class ServerHostService : Service() {
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
 
-        promoteToForeground(server.name, "Starting (Linux)…")
+        val refusal = promoteToForeground(server.name, "Starting (Linux)…")
+        if (refusal != null) {
+            // Android would not let the service run in the foreground: report it and stop
+            // instead of crashing the :server process. The line stays in the console ring, so a
+            // client that subscribes after this still sees it.
+            val message = ForegroundServiceTypes.serverRefusalMessage(refusal)
+            appendLine("$APP $message", isError = true)
+            updateState(ServerRunState.ERROR, message)
+            runningFlag.set(false)
+            stopSelf()
+            return
+        }
         acquireWakeLock()
         openLogWriter(ServerRuntimePaths.logsDir(filesDir, server.id))
         updateState(ServerRunState.STARTING, "Preparing the Linux environment…")
@@ -614,12 +625,22 @@ class ServerHostService : Service() {
             .build()
     }
 
-    private fun promoteToForeground(title: String, subtitle: String) {
+    /**
+     * Runs the service in the foreground as specialUse (Android 14+; untyped before). Returns the
+     * error when Android refuses, null when it worked.
+     */
+    private fun promoteToForeground(title: String, subtitle: String): Throwable? {
         val notification = buildNotification(title, subtitle)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            val type = ForegroundServiceTypes.forServerHost(Build.VERSION.SDK_INT)
+            if (type != null) {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            null
+        } catch (error: RuntimeException) {
+            if (ForegroundServiceTypes.isRefusal(error)) error else throw error
         }
     }
 

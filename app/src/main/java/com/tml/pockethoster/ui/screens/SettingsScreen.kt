@@ -1,5 +1,6 @@
 package com.tml.pockethoster.ui.screens
 
+import com.tml.pockethoster.ui.components.BackgroundAccessCard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,6 +89,9 @@ fun SettingsScreen(
                     onClick = onOpenInstallations,
                 )
             }
+
+            // Battery optimization, notifications and (Xiaomi) Autostart, each with a fix.
+            item { BackgroundAccessCard() }
 
             // Additive entry card: Mods & Steam Workshop
             item {

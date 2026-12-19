@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.linux.DpkgStatusTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.454Z" hostname="(none)" time="0.007">
+<testsuite name="com.tml.pockethoster.linux.DpkgStatusTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.899Z" hostname="(none)" time="0.011">
   <properties/>
-  <testcase name="interruptedPackagesAreDetected" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.001"/>
-  <testcase name="multiarchPrefersInstalledCopy" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
+  <testcase name="interruptedPackagesAreDetected" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
+  <testcase name="multiarchPrefersInstalledCopy" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.001"/>
   <testcase name="continuationLinesAreFolded" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
   <testcase name="readsInstalledPackages" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
-  <testcase name="configFilesAndMissingAreNotInstalled" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
-  <testcase name="archQualifiedNamesResolve" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.001"/>
-  <testcase name="readsFromRootfsAndDetectsPendingUpdates" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
-  <testcase name="architectureCountsCountInstalledOnly" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.005"/>
+  <testcase name="configFilesAndMissingAreNotInstalled" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.001"/>
+  <testcase name="archQualifiedNamesResolve" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.0"/>
+  <testcase name="readsFromRootfsAndDetectsPendingUpdates" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.001"/>
+  <testcase name="architectureCountsCountInstalledOnly" classname="com.tml.pockethoster.linux.DpkgStatusTest" time="0.007"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

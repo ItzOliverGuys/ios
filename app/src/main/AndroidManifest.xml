@@ -12,6 +12,13 @@
          progress notifications (runtime permission on Android 13+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- ServerHostService hosts a user-started dedicated game server: specialUse (Android 14+).
+         dataSync is capped at 6 h a day on Android 15+ and then refused, which crashed the
+         :server process. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Lets the app ask (with an explainer first) to be exempt from battery optimization, so a
+         server keeps running with the screen off. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -61,11 +68,15 @@
         <receiver
             android:name=".service.InstallActionReceiver"
             android:exported="false" />
-            <service
+        <service
             android:name=".service.ServerHostService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            android:process=":server" />
+            android:foregroundServiceType="specialUse"
+            android:process=":server">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hosts a user-started dedicated game server process that players connect to" />
+        </service>
 
         <service
             android:name=".service.WorkshopBridgeService"

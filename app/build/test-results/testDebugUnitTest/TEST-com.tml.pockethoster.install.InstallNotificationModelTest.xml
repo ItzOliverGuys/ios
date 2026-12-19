@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.install.InstallNotificationModelTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.167Z" hostname="(none)" time="0.012">
+<testsuite name="com.tml.pockethoster.install.InstallNotificationModelTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.547Z" hostname="(none)" time="0.009">
   <properties/>
-  <testcase name="pauseIsOfferedOnlyWhenTheServerSupportsRanges" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.005"/>
+  <testcase name="pauseIsOfferedOnlyWhenTheServerSupportsRanges" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.006"/>
   <testcase name="bytesFormat" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
   <testcase name="pausedOffersResumeAndCancel" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
-  <testcase name="cancelledRemovesTheNotification" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.001"/>
+  <testcase name="cancelledRemovesTheNotification" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
   <testcase name="throttleLimitsProgressButLetsPhaseChangesThrough" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.001"/>
   <testcase name="unknownTotalIsIndeterminate" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.001"/>
   <testcase name="installingHasNoActionsAndIsIndeterminate" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
-  <testcase name="everyActivePhaseIsOneOngoingNotificationWithTheSameId" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.001"/>
+  <testcase name="everyActivePhaseIsOneOngoingNotificationWithTheSameId" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
   <testcase name="downloadingShowsBytesPercentSpeedAndDeterminateProgress" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.0"/>
   <testcase name="completionAndFailureAreDismissible" classname="com.tml.pockethoster.install.InstallNotificationModelTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>

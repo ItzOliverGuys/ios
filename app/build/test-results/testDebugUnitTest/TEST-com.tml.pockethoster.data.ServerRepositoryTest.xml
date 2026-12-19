@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.data.ServerRepositoryTest" tests="26" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.131Z" hostname="(none)" time="0.089">
+<testsuite name="com.tml.pockethoster.data.ServerRepositoryTest" tests="26" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.506Z" hostname="(none)" time="0.058">
   <properties/>
-  <testcase name="serverPropertiesThatIsNotAnAppProfileIsLeftAlone" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.008"/>
-  <testcase name="createsAndLoadsBothSoftwareTypesWithUniqueIds" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.009"/>
-  <testcase name="linuxEnvironmentRuntimeAndVersionRoundTrip" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.003"/>
+  <testcase name="serverPropertiesThatIsNotAnAppProfileIsLeftAlone" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.005"/>
+  <testcase name="createsAndLoadsBothSoftwareTypesWithUniqueIds" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.008"/>
+  <testcase name="linuxEnvironmentRuntimeAndVersionRoundTrip" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="updateServerPersistsChangesPreservingIdentityDataDirectoryAndOtherProfiles" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.003"/>
   <testcase name="createdServerPersistsAcrossRepositoryInstances" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="unreadableProfileInProfilesIsNeverOverwrittenByTheLegacyCopy" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.003"/>
-  <testcase name="profileWithoutNewKeysStillLoadsAndIsNotRewritten" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.005"/>
-  <testcase name="invalidDraftIsRejectedWithoutCreatingServerDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.004"/>
-  <testcase name="serverSettingsLoadAndSavePreserveIdentitySoftwareVersionAndOtherProfiles" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.006"/>
-  <testcase name="serverChangesAreAnnouncedForTheDocumentProvider" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="editingKeepsLinuxEnvironmentAndRuntime" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="unreadableProfileInProfilesIsNeverOverwrittenByTheLegacyCopy" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="profileWithoutNewKeysStillLoadsAndIsNotRewritten" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="invalidDraftIsRejectedWithoutCreatingServerDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
+  <testcase name="serverSettingsLoadAndSavePreserveIdentitySoftwareVersionAndOtherProfiles" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="serverChangesAreAnnouncedForTheDocumentProvider" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.004"/>
+  <testcase name="editingKeepsLinuxEnvironmentAndRuntime" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="loadServerReturnsSavedProfileAndNullForMissingOrCorruptProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="updateServerRejectsInvalidConfigurationAndLeavesProfileUnchanged" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.003"/>
-  <testcase name="deleteServerRemovesOnlySelectedProfileAndItsDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="updateServerRejectsInvalidConfigurationAndLeavesProfileUnchanged" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="deleteServerRemovesOnlySelectedProfileAndItsDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="ramAllocationIsSavedClampedKeptByEditsAndCanReturnToAutomatic" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.004"/>
   <testcase name="deleteServerDoesNotFollowLinksOutOfTheServerFolder" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
   <testcase name="legacyProfileInsideServerFolderIsMovedOutAndServerFilesStay" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="profileWithoutEnvironmentDoesNotWriteTheKeys" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="profileWithoutEnvironmentDoesNotWriteTheKeys" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="corruptOrForeignDirectoryIsIgnoredDuringLoad" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="deleteServerOnMissingProfileIsNoOpAndLeavesOtherProfilesUntouched" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
-  <testcase name="passwordIsSavedKeptOnEditAndClearable" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.004"/>
-  <testcase name="interruptedProfileMoveIsFinishedWithoutLosingTheProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="passwordIsSavedKeptOnEditAndClearable" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.003"/>
+  <testcase name="interruptedProfileMoveIsFinishedWithoutLosingTheProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <testcase name="updateServerFailsSafelyForMissingOrCorruptedProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="updateServerRejectsSoftwareChangeAndPreservesStoredSoftware" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.006"/>
-  <testcase name="deleteServerRejectsUnsafeIdsAndDoesNotDeleteOutsideServersDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
-  <testcase name="unknownLinuxEnvironmentReadsAsUnsetInsteadOfHidingTheProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.002"/>
+  <testcase name="updateServerRejectsSoftwareChangeAndPreservesStoredSoftware" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
+  <testcase name="deleteServerRejectsUnsafeIdsAndDoesNotDeleteOutsideServersDirectory" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.0"/>
+  <testcase name="unknownLinuxEnvironmentReadsAsUnsetInsteadOfHidingTheProfile" classname="com.tml.pockethoster.data.ServerRepositoryTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

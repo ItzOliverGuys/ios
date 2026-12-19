@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.install.InstallationsOverviewTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.370Z" hostname="(none)" time="0.014">
+<testsuite name="com.tml.pockethoster.install.InstallationsOverviewTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.811Z" hostname="(none)" time="0.011">
   <properties/>
   <testcase name="dotnet10InstalledEarlierStaysVisibleAndRemovableButIsNotOffered" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.008"/>
   <testcase name="nonArmDeviceCannotInstallAnything" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
-  <testcase name="newerUpstreamVersionIsAnUpdate" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
+  <testcase name="newerUpstreamVersionIsAnUpdate" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="catalogErrorsAreShownNotHidden" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="tmodloaderDefaultsToStableAndIsUnverified" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="lowStorageBlocksInstall" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
-  <testcase name="installedAndUpToDate" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
+  <testcase name="installedAndUpToDate" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="notInstalledOffersInstall" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="tmodloaderShowsRequiredDotnetAndWhetherItIsInstalled" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
   <testcase name="sectionsAreInSpecOrder" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="endOfLifeDotnetIsLabelled" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
-  <testcase name="activeJobShowsProgressAndBlocksRemoval" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.001"/>
+  <testcase name="activeJobShowsProgressAndBlocksRemoval" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <testcase name="terrariaIsListedButNeverInstallable" classname="com.tml.pockethoster.install.InstallationsOverviewTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>

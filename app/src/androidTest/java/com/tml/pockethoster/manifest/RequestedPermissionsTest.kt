@@ -28,6 +28,7 @@ class RequestedPermissionsTest {
             Manifest.permission.ACCESS_NETWORK_STATE,
             Manifest.permission.FOREGROUND_SERVICE,
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
             "android.permission.POST_NOTIFICATIONS",
         )) {
             assertTrue("$permission is not requested by the app", permission in requested)

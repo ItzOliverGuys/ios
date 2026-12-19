@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.linux.ProotAvailabilityTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.532Z" hostname="(none)" time="0.005">
+<testsuite name="com.tml.pockethoster.linux.ProotAvailabilityTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.998Z" hostname="(none)" time="0.007">
   <properties/>
   <testcase name="abiFromNativeLibraryDir" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.002"/>
   <testcase name="armeabiV7aBuildOnArm64PhoneReportsTheAbi" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.001"/>
-  <testcase name="runnerOnUnsupportedAbiFailsToStartInsteadOfCrashing" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.001"/>
-  <testcase name="arm64BuildOnArm64DeviceIsAvailable" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.0"/>
+  <testcase name="runnerOnUnsupportedAbiFailsToStartInsteadOfCrashing" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.002"/>
+  <testcase name="arm64BuildOnArm64DeviceIsAvailable" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.001"/>
   <testcase name="nonArmDeviceIsUnsupportedAbi" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.001"/>
   <testcase name="missingBinaryIsNotAnAbiProblem" classname="com.tml.pockethoster.linux.ProotAvailabilityTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>

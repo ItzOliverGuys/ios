@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.linux.DependencySetsTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.452Z" hostname="(none)" time="0.001">
+<testsuite name="com.tml.pockethoster.linux.DependencySetsTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.895Z" hostname="(none)" time="0.002">
   <properties/>
-  <testcase name="idsRoundTrip" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
+  <testcase name="idsRoundTrip" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.001"/>
   <testcase name="dotnetProfileCoversWhatDotnetLoads" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
   <testcase name="missingListsOnlyUninstalled" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
-  <testcase name="monoVersionParses" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.001"/>
+  <testcase name="monoVersionParses" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
   <testcase name="icuPackageMatchesDistro" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
-  <testcase name="debianAndUbuntuHaveDotnetAndMonoProfiles" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.0"/>
+  <testcase name="debianAndUbuntuHaveDotnetAndMonoProfiles" classname="com.tml.pockethoster.linux.DependencySetsTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

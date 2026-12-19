@@ -180,6 +180,18 @@ class InstallationManager(
 
     fun pause(jobId: String) = requestStop(jobId, StopRequest.PAUSE)
 
+    /**
+     * Marks every queued job paused with [reason] (Android refused the install service), so
+     * none waits as "Queued" forever; Resume queues it again.
+     */
+    fun pauseQueued(reason: String) {
+        synchronized(lock) {
+            jobs.loadAll().filter { it.phase == JobPhase.QUEUED && it.id != runningJobId }.forEach { job ->
+                persist(job.copy(phase = JobPhase.PAUSED, pauseReason = reason, bytesPerSecond = 0, updatedAtMillis = clock()))
+            }
+        }
+    }
+
     /** Asks the running job to stop (as a pause) because Android's time limit was reached. */
     fun timeout(jobId: String) = requestStop(jobId, StopRequest.TIMEOUT)
 

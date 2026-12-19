@@ -102,7 +102,22 @@ class ServerRuntimeController(private val appContext: Context) {
             action = ServerProcessProtocol.ACTION_START_SERVER
             putExtra(ServerProcessProtocol.EXTRA_SERVER_ID, serverId)
         }
-        ContextCompat.startForegroundService(appContext, startIntent)
+        try {
+            ContextCompat.startForegroundService(appContext, startIntent)
+        } catch (error: RuntimeException) {
+            // E.g. ForegroundServiceStartNotAllowedException when the app is not allowed to
+            // start a foreground service right now: show why instead of crashing.
+            if (!ForegroundServiceTypes.isRefusal(error)) throw error
+            val message = ForegroundServiceTypes.serverRefusalMessage(error)
+            _snapshot.update {
+                it.copy(
+                    state = ServerRunState.ERROR,
+                    statusDetail = message,
+                    consoleLines = (it.consoleLines + ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} $message", true)).takeLast(MAX_UI_LINES),
+                )
+            }
+            return
+        }
         appContext.bindService(
             Intent(appContext, ServerHostService::class.java),
             connection,

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.tml.pockethoster.install.DependencyJobTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.917Z" hostname="(none)" time="0.151">
+<testsuite name="com.tml.pockethoster.install.DependencyJobTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.239Z" hostname="(none)" time="0.198">
   <properties/>
-  <testcase name="successSavesRecordAndLog" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.053"/>
-  <testcase name="interruptionPausesAndResumeRunsAgain" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.022"/>
-  <testcase name="refusedWithoutExecutorOrDistro" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.006"/>
-  <testcase name="removingDistributionDropsItsPackageRecords" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.02"/>
-  <testcase name="onlyOneJobPerDistribution" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.015"/>
-  <testcase name="cancelAndFailureAreReported" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.018"/>
-  <testcase name="appDyingMidInstallIsRecoveredAsPausedForRepair" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.016"/>
+  <testcase name="successSavesRecordAndLog" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.086"/>
+  <testcase name="interruptionPausesAndResumeRunsAgain" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.024"/>
+  <testcase name="refusedWithoutExecutorOrDistro" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.005"/>
+  <testcase name="removingDistributionDropsItsPackageRecords" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.021"/>
+  <testcase name="onlyOneJobPerDistribution" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.023"/>
+  <testcase name="cancelAndFailureAreReported" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.019"/>
+  <testcase name="appDyingMidInstallIsRecoveredAsPausedForRepair" classname="com.tml.pockethoster.install.DependencyJobTest" time="0.015"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

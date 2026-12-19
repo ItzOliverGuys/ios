@@ -90,6 +90,12 @@ import com.tml.pockethoster.ui.components.LinuxSetupDialog
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.DeleteServerDialog
+import com.tml.pockethoster.ui.components.BackgroundAccess
+import com.tml.pockethoster.ui.components.BatteryExplainerDialog
+import com.tml.pockethoster.ui.components.rememberBackgroundAccessState
+import com.tml.pockethoster.service.BackgroundAccessPolicy
+import com.tml.pockethoster.service.LaunchPrompt
+import com.tml.pockethoster.install.NotificationPermissionPolicy
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
@@ -355,6 +361,46 @@ fun MainScreen(
                     linuxSetupRequested = true
                     runLinuxSetup(retry = true)
                 }
+            },
+        )
+    }
+
+    // Launch-time background access: notifications (Android 13+), then the battery explainer.
+    // At most once each per launch while not granted, and never over another dialog.
+    val backgroundAccess = rememberBackgroundAccessState()
+    var notificationsAsked by remember { mutableStateOf(NotificationPermissionPolicy.askedThisRun) }
+    var batteryAsked by remember { mutableStateOf(BackgroundAccessPolicy.batteryAskedThisRun) }
+    // True while Android's notification dialog is up: the battery explainer waits for its answer.
+    var notificationDialogUp by remember { mutableStateOf(false) }
+    val linuxDialogShowing = LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)
+    val launchPrompt = BackgroundAccessPolicy.nextLaunchPrompt(
+        state = backgroundAccess,
+        otherDialogShowing = linuxDialogShowing || showTmlMissing || deleteServerId != null ||
+            pendingLaunchServer != null || notificationDialogUp,
+        notificationsAskedThisRun = notificationsAsked,
+        batteryAskedThisRun = batteryAsked,
+    )
+    val launchNotificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        notificationDialogUp = false
+    }
+    LaunchedEffect(launchPrompt) {
+        if (launchPrompt == LaunchPrompt.NOTIFICATIONS) {
+            NotificationPermissionPolicy.askedThisRun = true
+            notificationsAsked = true
+            notificationDialogUp = true
+            launchNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    if (launchPrompt == LaunchPrompt.BATTERY) {
+        BatteryExplainerDialog(
+            onAllow = {
+                BackgroundAccessPolicy.batteryAskedThisRun = true
+                batteryAsked = true
+                BackgroundAccess.requestBatteryExemption(context)
+            },
+            onNotNow = {
+                BackgroundAccessPolicy.batteryAskedThisRun = true
+                batteryAsked = true
             },
         )
     }
