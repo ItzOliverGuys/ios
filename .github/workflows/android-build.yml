@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -47,11 +47,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Cache PRoot build
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: proot-out
           key: proot-${{ env.NDK_VERSION }}-${{ hashFiles('native/proot/**') }}
@@ -95,10 +95,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
@@ -132,10 +132,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download PRoot binaries
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: proot-arm64-v8a
           path: proot-artifact
@@ -146,13 +146,13 @@ jobs:
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
 
       - name: Download runtime check program
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: runtime-check
           path: app/src/main/assets/runtime-check
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -211,10 +211,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download PRoot binaries
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: proot-arm64-v8a
           path: proot-artifact
@@ -225,13 +225,13 @@ jobs:
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
 
       - name: Download runtime check program
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: runtime-check
           path: app/src/main/assets/runtime-check
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -259,7 +259,7 @@ jobs:
           df -h /
 
       - name: Run instrumented tests on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 34
           target: default
