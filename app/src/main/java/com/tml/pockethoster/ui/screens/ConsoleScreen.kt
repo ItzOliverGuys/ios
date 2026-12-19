@@ -14,11 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -176,6 +178,13 @@ fun ConsoleScreen(
     val viewingLive = selectedSessionId == LIVE_SESSION_KEY && isThisServerActive
     val displayLines = if (viewingLive) activeLines else sessionLines
 
+    // When the keyboard opens the log box shrinks from the bottom; keep the newest line in view
+    // so the user still sees what their command printed.
+    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(imeOpen) {
+        if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
+    }
+
     // Snap smoothly without piling up overlapping smooth-scroll animations during log bursts
     LaunchedEffect(displayLines.size, viewingLive) {
         if (displayLines.isNotEmpty()) {
@@ -196,9 +205,12 @@ fun ConsoleScreen(
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                // Every inset exactly once: status bar on top, and at the bottom the larger of the
+                // navigation bar and the keyboard (safeDrawing is their union), never their sum.
+                // The activity is adjustResize, so the window is not panned on top of this. The
+                // log Surface below is weight(1f), so it is what shrinks while the header, chips
+                // and command field stay on screen and sit directly on the keyboard.
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
             // Single-server header with Back arrow

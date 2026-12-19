@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -771,7 +773,14 @@ fun MainScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(innerPadding),
+                                .padding(innerPadding)
+                                // innerPadding already reserves the bottom nav and navigation bar;
+                                // mark it consumed so imePadding adds only the part of the keyboard
+                                // that rises above it. Tab screens (Files search, the text editor,
+                                // Workshop search) then shrink to sit on the keyboard instead of
+                                // being covered, with no gap from counting the nav bar twice.
+                                .consumeWindowInsets(innerPadding)
+                                .imePadding(),
                         ) {
                             MainTab.entries.forEach { tab ->
                                 if (tab in mountedTabs) {
