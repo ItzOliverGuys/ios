@@ -57,7 +57,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Server profiles
 
-The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, writes the profile atomically to `filesDir/profiles/<serverId>/server.properties` and creates the server's empty files folder `filesDir/servers/<serverId>/`. Profiles are reloaded on app start. Metadata and settings always remain in private app storage.
+The Create (+) action opens a five-step wizard: basic information, version, memory, world settings and review. Confirming creation validates the input, generates a unique ID, writes the profile atomically to `filesDir/profiles/<serverId>/server.properties` and creates the server's empty files folder `filesDir/servers/<serverId>/`. Profiles are reloaded on app start. Create does not start the server: for a tModLoader server it copies tModLoader into the server's own folder (progress on its Home card), then lands on Home with a short note to add mods in Files or Mods & Workshop and press Start, which generates the world. Metadata and settings always remain in private app storage.
 
 Tapping a Home server card opens its details. From there the saved configuration can be edited and validated, or the server profile and its app-owned data directory can be permanently deleted after confirmation. Editing preserves the server ID, creation time, selected software and data directory; software is chosen only during creation and shown read-only afterward. Profile updates use an atomic replace so a failed write does not overwrite the existing configuration.
 
