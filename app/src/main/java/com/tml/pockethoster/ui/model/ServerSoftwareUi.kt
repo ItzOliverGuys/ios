@@ -1,10 +1,13 @@
 package com.tml.pockethoster.ui.model
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VideogameAsset
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.tml.pockethoster.R
+import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
@@ -35,4 +38,19 @@ fun WorldDifficulty.labelRes(): Int = when (this) {
     WorldDifficulty.EXPERT -> R.string.difficulty_expert
     WorldDifficulty.MASTER -> R.string.difficulty_master
     WorldDifficulty.JOURNEY -> R.string.difficulty_journey
+}
+
+fun LinuxEnvironment.labelRes(): Int = when (this) {
+    LinuxEnvironment.DEBIAN_13 -> R.string.linux_debian_13
+    LinuxEnvironment.UBUNTU_24_04 -> R.string.linux_ubuntu_24_04
+}
+
+fun LinuxEnvironment.descriptionRes(): Int = when (this) {
+    LinuxEnvironment.DEBIAN_13 -> R.string.linux_debian_13_description
+    LinuxEnvironment.UBUNTU_24_04 -> R.string.linux_ubuntu_24_04_description
+}
+
+fun LinuxEnvironment.icon(): ImageVector = when (this) {
+    LinuxEnvironment.DEBIAN_13 -> Icons.Outlined.Terminal
+    LinuxEnvironment.UBUNTU_24_04 -> Icons.Outlined.DeveloperBoard
 }

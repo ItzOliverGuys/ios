@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and lower. Installed distributions, runtimes and server software are large and can
+     be downloaded again; leaving them in would push the app past the 25 MB Auto Backup quota and
+     the whole backup (including server profiles) would be skipped. -->
+<full-backup-content>
+    <exclude domain="file" path="linux/" />
+    <exclude domain="file" path="runtimes/" />
+    <exclude domain="file" path="software/" />
+    <exclude domain="file" path="downloads/" />
+    <exclude domain="file" path="installations/" />
+</full-backup-content>
