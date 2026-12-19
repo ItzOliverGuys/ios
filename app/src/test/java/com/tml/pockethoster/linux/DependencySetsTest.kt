@@ -35,6 +35,21 @@ class DependencySetsTest {
     }
 
     @Test
+    fun monoProfileHasWhatTerrariaServerExeLoads() {
+        listOf(ComponentId.DEBIAN_13, ComponentId.UBUNTU_24_04).forEach { d ->
+            val names = DependencySets.get(d, DependencySetId.MONO)!!.packageNames
+            assertEquals(
+                listOf(
+                    "mono-runtime", "libmono-system-runtime-serialization4.0-cil", "libmono-system-data4.0-cil",
+                    "libmono-system-xml-linq4.0-cil", "libmono-system-drawing4.0-cil", "libmono-system-windows-forms4.0-cil",
+                    "libmono-windowsbase4.0-cil",
+                ),
+                names,
+            )
+        }
+    }
+
+    @Test
     fun missingListsOnlyUninstalled() {
         val set = DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.DOTNET8)!!
         val db = DpkgDatabase.parse("Package: libc6\nStatus: install ok installed\nArchitecture: arm64\n\nPackage: tzdata\nStatus: install ok installed\nArchitecture: all\n")

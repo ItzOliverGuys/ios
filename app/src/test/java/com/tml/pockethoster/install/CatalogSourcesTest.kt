@@ -92,11 +92,19 @@ class CatalogSourcesTest {
     }
 
     @Test
-    fun terrariaVersionsAreListedButNotInstallable() {
-        val list = TerrariaSource.parseNames("""["terraria-server-1462.zip","terraria-server-1462.zip","terraria-server-1449.zip","junk"]""")
-        assertEquals(listOf("1.4.6.2", "1.4.4.9"), list.map { it.version })
-        assertTrue(list.all { it.notInstallableReason != null })
-        assertTrue(CompatibilityChecker.evaluate(list.first(), ARM64_DEVICE) is Compatibility.Incompatible)
+    fun terrariaVersionsAreKnownPlusListedAndInstallableAsManagedFiles() {
+        assertEquals(listOf("1.4.6.2", "1.4.4.9"), TerrariaSource.parseNames("""["terraria-server-1462.zip","terraria-server-1462.zip","terraria-server-1449.zip","junk"]"""))
+        val list = TerrariaSource.merge(listOf("1.4.6.3", "1.4.6.2"))
+        assertEquals("a newer listed version comes first", "1.4.6.3", list.first().version)
+        assertEquals(TerrariaServerPackage.KNOWN_VERSIONS.size + 1, list.size)
+        assertEquals("1.4.2.3", list.last().version)
+        val newest = list.first { it.version == "1.4.6.2" }
+        assertEquals("https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip", newest.url)
+        assertEquals(ArchiveFormat.ZIP_ENTRIES, newest.format)
+        assertTrue(list.all { it.notInstallableReason == null })
+        assertTrue(CompatibilityChecker.evaluate(newest, ARM64_DEVICE) is Compatibility.Unverified)
+        val x86 = DeviceInfo(listOf("x86_64"), 64L * 1024 * 1024 * 1024)
+        assertTrue(CompatibilityChecker.evaluate(newest, x86) is Compatibility.Incompatible)
     }
 
     @Test

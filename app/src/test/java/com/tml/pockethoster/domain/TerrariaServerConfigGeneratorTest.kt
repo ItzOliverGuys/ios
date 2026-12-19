@@ -66,6 +66,11 @@ class TerrariaServerConfigGeneratorTest {
         val output = TerrariaServerConfigGenerator.buildConfigText(server, worlds, mods)
         assertFalse(output.contains("modpath="))
         assertFalse(output.contains("seed="))
+        assertFalse(output.contains("motd="))
+        val withMotd = TerrariaServerConfigGenerator.buildConfigText(server.copy(motd = "Welcome"), worlds, mods)
+        assertTrue(withMotd.contains("motd=Welcome\n"))
+        assertTrue(withMotd.contains("world=${worlds.absolutePath}/Classic.wld\n"))
+        assertTrue(withMotd.contains("autocreate=1\n"))
     }
 
     @Test

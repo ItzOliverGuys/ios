@@ -85,6 +85,7 @@ import com.tml.pockethoster.service.ServerCopyController
 import com.tml.pockethoster.service.ServerCopyStatus
 import com.tml.pockethoster.ui.components.ServerCopyUi
 import com.tml.pockethoster.install.AfterCreate
+import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.CreateLanding
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
@@ -145,7 +146,6 @@ fun MainScreen(
     val runtimeController = remember(context) { ServerRuntimeController(context) }
     val runStatus by runtimeController.status.collectAsState()
     val copyJobs by ServerCopyController.state.collectAsState()
-    val copier = remember(context) { TmlServerCopier(context.filesDir) }
     var copyPresent by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
     var migrationRevision by remember { mutableIntStateOf(0) }
@@ -222,7 +222,9 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    val linuxSetup = remember(installs, catalog.entries) {
+    // Mono for vanilla Terraria is required only while a Terraria server exists.
+    val hasVanillaServer = servers.orEmpty().any { it.software == ServerSoftware.TERRARIA }
+    val linuxSetup = remember(installs, catalog.entries, hasVanillaServer) {
         LinuxSetup.state(
             installed = installs.installed,
             jobs = installs.jobs,
@@ -230,6 +232,7 @@ fun MainScreen(
             records = installs.dependencyRecords,
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
+            includeMono = hasVanillaServer,
         )
     }
 
@@ -244,6 +247,8 @@ fun MainScreen(
                 is LinuxSetupAction.Install -> InstallationsController.install(context, action.artifact) { }
                 LinuxSetupAction.InstallDependencies ->
                     InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.DEPENDENCY_SET) { }
+                LinuxSetupAction.InstallMono ->
+                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.MONO_SET) { }
                 is LinuxSetupAction.Resume -> InstallationsController.resume(context, action.jobId)
             }
         }
@@ -385,7 +390,7 @@ fun MainScreen(
     LaunchedEffect(servers, copyJobs, runStatus.state) {
         val list = servers ?: return@LaunchedEffect
         copyPresent = withContext(Dispatchers.IO) {
-            list.filter { it.software == ServerSoftware.TMODLOADER }.associate { it.id to copier.isCopyPresent(it.id) }
+            list.associate { it.id to TmlServerCopier.forSoftware(context.filesDir, it.software).isCopyPresent(it.id) }
         }
     }
 
@@ -664,12 +669,13 @@ fun MainScreen(
                             onServerCreated = { created ->
                                 servers = listOf(created) + (servers ?: emptyList())
                                 modsRefreshTick++
-                                val after = CreateLanding.decide(
-                                    isTModLoaderServer = created.software == ServerSoftware.TMODLOADER,
+                                val after = CreateLanding.decideFor(
+                                    software = created.software,
                                     hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
+                                    hasTerrariaInstalled = installs.installed.any { it.component == ComponentId.TERRARIA_SERVER },
                                 )
                                 when (after) {
-                                    AfterCreate.COPY_TMODLOADER -> ServerCopyController.start(context, created)
+                                    AfterCreate.COPY_TMODLOADER, AfterCreate.COPY_TERRARIA -> ServerCopyController.start(context, created)
                                     AfterCreate.TMODLOADER_MISSING -> showTmlMissing = true
                                     AfterCreate.NOTHING -> Unit
                                 }

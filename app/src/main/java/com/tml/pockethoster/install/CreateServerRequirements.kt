@@ -79,8 +79,11 @@ data class CreateServerGate(
 }
 
 object CreateServerRequirements {
-    /** Terraria's official server is x86-64 only (see [TerrariaSource.REASON]). */
-    private val NO_ARM64_BUILD = setOf(ComponentId.TERRARIA_SERVER)
+    /**
+     * Components with no build that runs here. Empty since Terraria's server runs from its managed
+     * files under the distribution's Mono (see [TerrariaServerPackage]).
+     */
+    private val NO_ARM64_BUILD = emptySet<ComponentId>()
 
     /** The only .NET channel offered; tModLoader targets .NET 8. */
     val RUNTIME_CHANNEL: String = DotnetSource.CHANNEL

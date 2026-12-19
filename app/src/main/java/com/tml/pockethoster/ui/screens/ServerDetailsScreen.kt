@@ -278,7 +278,7 @@ private fun ServerDetailsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ServerIdentityCard(server)
-            if (server.software == ServerSoftware.TMODLOADER) {
+            if (server.software.hostable) {
                 ServerHostingActionsCard(
                     showMods = server.software.supportsMods,
                     enabledModsCount = enabledModsCount,

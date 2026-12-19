@@ -26,6 +26,8 @@ enum class ValidationIssue {
     PORT_OUT_OF_RANGE,
     PASSWORD_TOO_LONG,
     PASSWORD_INVALID,
+    MOTD_TOO_LONG,
+    MOTD_INVALID,
 }
 
 data class WorldSettings(
@@ -55,6 +57,8 @@ data class ServerConfig(
     val memoryLimitMb: Int? = null,
     /** Join password written to serverconfig.txt; empty means anyone can join. */
     val password: String = "",
+    /** Message of the day written to serverconfig.txt (`motd=`); empty writes none. */
+    val motd: String = "",
 )
 
 data class ServerDraft(
@@ -82,6 +86,7 @@ object ServerConfigValidator {
     const val MIN_PORT = 1
     const val MAX_PORT = 65535
     const val MAX_PASSWORD_LENGTH = 64
+    const val MAX_MOTD_LENGTH = 120
 
     fun validateName(value: String): ValidationIssue? {
         val trimmed = value.trim()
@@ -126,6 +131,13 @@ object ServerConfigValidator {
     fun validatePassword(value: String): ValidationIssue? = when {
         value.length > MAX_PASSWORD_LENGTH -> ValidationIssue.PASSWORD_TOO_LONG
         value.any { it.isISOControl() } || value != value.trim() -> ValidationIssue.PASSWORD_INVALID
+        else -> null
+    }
+
+    /** Empty is allowed (no message). One line: a line break would end the serverconfig.txt entry. */
+    fun validateMotd(value: String): ValidationIssue? = when {
+        value.length > MAX_MOTD_LENGTH -> ValidationIssue.MOTD_TOO_LONG
+        value.any { it.isISOControl() } -> ValidationIssue.MOTD_INVALID
         else -> null
     }
 

@@ -143,6 +143,7 @@ class ServerRepository(
             dotnetRuntime = existing.dotnetRuntime,
             memoryLimitMb = existing.memoryLimitMb,
             password = existing.password,
+            motd = existing.motd,
         )
 
         try {
@@ -184,6 +185,27 @@ class ServerRepository(
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         val updated = existing.copy(password = password)
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    /**
+     * Sets the server's message of the day ("" for none). Only this setting changes.
+     * @throws IllegalArgumentException when the message is not valid for serverconfig.txt.
+     */
+    fun setMotd(id: String, motd: String): ServerConfig {
+        val trimmed = motd.trim()
+        require(ServerConfigValidator.validateMotd(trimmed) == null) { "Invalid message of the day" }
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(motd = trimmed)
         if (updated == existing) return existing
         try {
             writeConfig(profileDir, updated)
@@ -281,6 +303,7 @@ class ServerRepository(
             server.dotnetRuntime?.let { setProperty(KEY_DOTNET_RUNTIME, it) }
             server.memoryLimitMb?.let { setProperty(KEY_MEMORY_LIMIT_MB, it.toString()) }
             server.password.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_PASSWORD, it) }
+            server.motd.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_MOTD, it) }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -375,6 +398,9 @@ class ServerRepository(
             // Optional; an unusable value is treated as no password.
             password = properties.getProperty(KEY_PASSWORD).orEmpty()
                 .takeIf { ServerConfigValidator.validatePassword(it) == null }.orEmpty(),
+            // Optional; an unusable value is treated as no message.
+            motd = properties.getProperty(KEY_MOTD).orEmpty()
+                .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
         )
     }
 
@@ -398,5 +424,6 @@ class ServerRepository(
         const val KEY_DOTNET_RUNTIME = "dotnetRuntime"
         const val KEY_MEMORY_LIMIT_MB = "memoryLimitMb"
         const val KEY_PASSWORD = "password"
+        const val KEY_MOTD = "motd"
     }
 }

@@ -5,11 +5,15 @@ import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
 import com.tml.pockethoster.linux.ProotAvailability
 
-/** The three things the Linux (PRoot) engine needs before any server can run. */
+/**
+ * The things the Linux (PRoot) engine needs before any server can run: the first three always,
+ * [MONO] only while a vanilla Terraria server exists.
+ */
 enum class LinuxSetupStepId(val title: String) {
     DISTRO("Debian 13 (trixie) root filesystem"),
     RUNTIME(".NET 8 runtime (linux-arm64)"),
     DEPENDENCIES(".NET 8 dependencies for Debian 13"),
+    MONO("Mono runtime for Terraria (Debian 13 packages)"),
 }
 
 enum class LinuxSetupStatus { INSTALLED, NOT_INSTALLED, IN_PROGRESS, PAUSED, FAILED, UNAVAILABLE, WAITING }
@@ -43,13 +47,15 @@ enum class LinuxStartGate {
 sealed class LinuxSetupAction {
     data class Install(val artifact: RemoteArtifact) : LinuxSetupAction()
     data object InstallDependencies : LinuxSetupAction()
+    /** The Mono packages for vanilla Terraria, inside [LinuxSetup.DISTRO]. */
+    data object InstallMono : LinuxSetupAction()
     data class Resume(val jobId: String) : LinuxSetupAction()
 }
 
 data class LinuxSetupState(val steps: List<LinuxSetupStep>, val catalogError: String? = null) {
     fun step(id: LinuxSetupStepId): LinuxSetupStep = steps.first { it.id == id }
 
-    /** The dialog closes only when all three are detected installed. */
+    /** The dialog closes only when every step is detected installed. */
     val allInstalled: Boolean get() = steps.all { it.installed }
     val anyInProgress: Boolean get() = steps.any { it.status == LinuxSetupStatus.IN_PROGRESS }
     val anyFailed: Boolean get() = steps.any { it.status == LinuxSetupStatus.FAILED || it.status == LinuxSetupStatus.PAUSED }
@@ -71,6 +77,7 @@ data class LinuxSetupState(val steps: List<LinuxSetupStep>, val catalogError: St
 object LinuxSetup {
     val DISTRO: ComponentId = ComponentId.DEBIAN_13
     val DEPENDENCY_SET: DependencySetId = DependencySetId.DOTNET8
+    val MONO_SET: DependencySetId = DependencySetId.MONO
 
     /** Whether the dialog shows: while anything is missing, and never while a server runs. */
     fun shouldShowDialog(loaded: Boolean, allInstalled: Boolean, serverActive: Boolean): Boolean =
@@ -93,6 +100,8 @@ object LinuxSetup {
         records: List<DependencyRecord>,
         packageInstall: ProotAvailability,
         catalog: List<CatalogEntry>?,
+        /** True while a vanilla Terraria server exists: its Mono packages become a step too. */
+        includeMono: Boolean = false,
     ): LinuxSetupState {
         val distro = archiveStep(
             LinuxSetupStepId.DISTRO,
@@ -109,10 +118,15 @@ object LinuxSetup {
             },
             runtimeArtifact(catalog)?.sizeBytes,
         )
-        val deps = dependencyStep(distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
+        val deps = dependencyStep(LinuxSetupStepId.DEPENDENCIES, DEPENDENCY_SET, distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
+        val mono = if (includeMono) {
+            dependencyStep(LinuxSetupStepId.MONO, MONO_SET, distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
+        } else {
+            null
+        }
         val catalogError = catalog?.filter { it.component == DISTRO || it.component == ComponentId.DOTNET_RUNTIME }
             ?.mapNotNull { it.error }?.firstOrNull()
-        return LinuxSetupState(listOf(distro, runtime, deps), catalogError)
+        return LinuxSetupState(listOfNotNull(distro, runtime, deps, mono), catalogError)
     }
 
     private fun archiveStep(
@@ -146,16 +160,18 @@ object LinuxSetup {
     }
 
     private fun dependencyStep(
+        stepId: LinuxSetupStepId,
+        setId: DependencySetId,
         distroInstalled: Boolean,
         db: DpkgDatabase?,
         records: List<DependencyRecord>,
         jobs: List<InstallJob>,
         packageInstall: ProotAvailability,
     ): LinuxSetupStep {
-        val set = DependencySets.get(DISTRO, DEPENDENCY_SET)
-            ?: return LinuxSetupStep(LinuxSetupStepId.DEPENDENCIES, LinuxSetupStatus.UNAVAILABLE, "Not available", null, "Dependency set not defined", null, null)
+        val set = DependencySets.get(DISTRO, setId)
+            ?: return LinuxSetupStep(stepId, LinuxSetupStatus.UNAVAILABLE, "Not available", null, "Dependency set not defined", null, null)
         if (!distroInstalled) {
-            return LinuxSetupStep(LinuxSetupStepId.DEPENDENCIES, LinuxSetupStatus.WAITING, "After Debian 13", null, null, null, null)
+            return LinuxSetupStep(stepId, LinuxSetupStatus.WAITING, "After Debian 13", null, null, null, null)
         }
         val line = DependencyOverview.line(set, db ?: DpkgDatabase.EMPTY, records, jobs, packageInstall)
         // "Detected installed" means every package of the set is in Debian's dpkg database.
@@ -176,7 +192,7 @@ object LinuxSetup {
             else -> null
         }
         val text = if (status == LinuxSetupStatus.INSTALLED) DependencyStatus.INSTALLED.label else line.statusText
-        return LinuxSetupStep(LinuxSetupStepId.DEPENDENCIES, status, text, progress, problem, job, null)
+        return LinuxSetupStep(stepId, status, text, progress, problem, job, null)
     }
 
     /**
@@ -197,13 +213,19 @@ object LinuxSetup {
         }
         archive(state.step(LinuxSetupStepId.DISTRO), distroArtifact(catalog))
         archive(state.step(LinuxSetupStepId.RUNTIME), runtimeArtifact(catalog))
-        val deps = state.step(LinuxSetupStepId.DEPENDENCIES)
-        when (deps.status) {
-            LinuxSetupStatus.NOT_INSTALLED -> actions += LinuxSetupAction.InstallDependencies
-            LinuxSetupStatus.FAILED -> if (retry) actions += LinuxSetupAction.InstallDependencies
-            LinuxSetupStatus.PAUSED -> if (retry) deps.job?.let { actions += LinuxSetupAction.Resume(it.id) }
-            else -> Unit
+        fun packages(step: LinuxSetupStep?, install: LinuxSetupAction) {
+            when (step?.status) {
+                LinuxSetupStatus.NOT_INSTALLED -> actions += install
+                LinuxSetupStatus.FAILED -> if (retry) actions += install
+                LinuxSetupStatus.PAUSED -> if (retry) step.job?.let { actions += LinuxSetupAction.Resume(it.id) }
+                else -> Unit
+            }
         }
+        packages(state.step(LinuxSetupStepId.DEPENDENCIES), LinuxSetupAction.InstallDependencies)
+        // apt runs one job per distribution at a time; the Mono job is queued once the .NET one is done.
+        val depsBusy = state.step(LinuxSetupStepId.DEPENDENCIES).status == LinuxSetupStatus.IN_PROGRESS ||
+            actions.any { it == LinuxSetupAction.InstallDependencies }
+        if (!depsBusy) packages(state.steps.firstOrNull { it.id == LinuxSetupStepId.MONO }, LinuxSetupAction.InstallMono)
         return actions
     }
 

@@ -158,4 +158,39 @@ class LinuxSetupTest {
         assertEquals(LinuxStartGate.INSTALL_TMODLOADER, LinuxSetup.startGate(true, allInstalled = true, hasTModLoaderInstalled = false))
         assertEquals(LinuxStartGate.START, LinuxSetup.startGate(true, allInstalled = true, hasTModLoaderInstalled = true))
     }
+
+    private fun withPackages(vararg sets: DependencySetId): DpkgDatabase = DpkgDatabase(
+        sets.flatMap { DependencySets.get(ComponentId.DEBIAN_13, it)!!.packageNames }.associateWith {
+            DpkgPackage(it, "1", "arm64", "install", "ok", "installed", 10)
+        },
+    )
+
+    private fun monoState(db: DpkgDatabase, jobs: List<InstallJob> = emptyList(), includeMono: Boolean = true) =
+        LinuxSetup.state(listOf(debian, dotnet8), jobs, mapOf(ComponentId.DEBIAN_13 to db), emptyList(), ProotAvailability.Available, catalog, includeMono)
+
+    @Test
+    fun monoIsAStepOnlyWhileAVanillaServerExists() {
+        val without = monoState(withPackages(DependencySetId.DOTNET8), includeMono = false)
+        assertTrue(without.allInstalled)
+        assertTrue(without.steps.none { it.id == LinuxSetupStepId.MONO })
+        val with = monoState(withPackages(DependencySetId.DOTNET8))
+        assertFalse(with.allInstalled)
+        assertEquals(LinuxSetupStatus.NOT_INSTALLED, with.step(LinuxSetupStepId.MONO).status)
+        assertEquals(listOf(LinuxSetupAction.InstallMono), LinuxSetup.nextActions(with, catalog, retry = true))
+        assertTrue(monoState(withPackages(DependencySetId.DOTNET8, DependencySetId.MONO)).allInstalled)
+    }
+
+    @Test
+    fun monoWaitsForTheDotnetPackagesBecauseAptRunsOneJobPerDistribution() {
+        val s = monoState(DpkgDatabase.EMPTY)
+        assertEquals(listOf(LinuxSetupAction.InstallDependencies), LinuxSetup.nextActions(s, catalog, retry = true))
+        val running = monoState(DpkgDatabase.EMPTY, jobs = listOf(depsJob(JobPhase.DOWNLOADING)))
+        assertTrue(LinuxSetup.nextActions(running, catalog, retry = false).isEmpty())
+    }
+
+    @Test
+    fun monoWaitsForDebian() {
+        val s = LinuxSetup.state(emptyList(), emptyList(), emptyMap(), emptyList(), ProotAvailability.Available, catalog, includeMono = true)
+        assertEquals(LinuxSetupStatus.WAITING, s.step(LinuxSetupStepId.MONO).status)
+    }
 }

@@ -579,6 +579,19 @@ class ServerRepositoryTest {
     }
 
     @Test
+    fun motdIsSavedTrimmedAndKeptOnEdit() {
+        val filesDir = tempFolder.newFolder("files-motd")
+        val repository = ServerRepository(filesDir)
+        val server = repository.createServer(draft())
+        assertEquals("", server.motd)
+        assertEquals("Hello", repository.setMotd(server.id, "  Hello ").motd)
+        repository.updateServer(server.id, draft(name = "Renamed"))
+        assertEquals("Hello", ServerRepository(filesDir).loadServer(server.id)?.motd)
+        assertThrows(IllegalArgumentException::class.java) { repository.setMotd(server.id, "a\nb") }
+        assertEquals("", repository.setMotd(server.id, "").motd)
+    }
+
+    @Test
     fun createServerSavesTheWizardsMemoryChoice() {
         val filesDir = tempFolder.newFolder("files-create-ram")
         val repository = ServerRepository(filesDir)

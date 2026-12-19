@@ -118,7 +118,13 @@ object ServerRuntimePaths {
      * server reads it inside PRoot; without it, the paths are the app-storage paths.
      */
     fun writeTerrariaServerConfig(filesDir: File, server: ServerConfig, guestServerDir: String? = null): File {
-        ensureSubdirectories(filesDir, server.id)
+        if (server.software.supportsMods) {
+            ensureSubdirectories(filesDir, server.id)
+        } else {
+            // Vanilla Terraria has no mods, plugins or resource packs: only worlds and logs.
+            worldsDir(filesDir, server.id).mkdirs()
+            logsDir(filesDir, server.id).mkdirs()
+        }
         val saveData = guestServerDir?.let { File(it.trimEnd('/'), "SaveData") }
         val text = TerrariaServerConfigGenerator.buildConfigText(
             server = server,

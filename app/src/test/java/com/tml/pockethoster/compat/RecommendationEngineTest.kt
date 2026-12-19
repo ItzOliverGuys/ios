@@ -35,10 +35,7 @@ class RecommendationEngineTest {
         ArchiveFormat.ZIP, "GitHub releases (tModLoader/tModLoader)", "https://github.com/tModLoader/tModLoader/releases", prerelease = prerelease,
     )
 
-    private fun terraria(version: String) = RemoteArtifact(
-        ComponentId.TERRARIA_SERVER, version, "x86-64", "https://example.invalid/t/$version.zip", null, null,
-        ArchiveFormat.ZIP, "terraria.org", "https://terraria.org/", notInstallableReason = TerrariaSource.REASON,
-    )
+    private fun terraria(version: String) = TerrariaSource.artifact(version)
 
     private fun dotnet(version: String) = RemoteArtifact(
         ComponentId.DOTNET_RUNTIME, version, "arm64", "https://example.invalid/dotnet-$version.tar.gz", 30_000_000, null,
@@ -91,14 +88,15 @@ class RecommendationEngineTest {
     }
 
     @Test
-    fun terrariaUsesMonoAndIsHonestlyBlocked() {
+    fun terrariaUsesDistributionMonoAndCanBeSetUp() {
         val r = engine.recommend(input(software = ServerSoftware.TERRARIA))
         assertEquals(RuntimeType.MONO, r.runtimeType)
         assertEquals(CompatStatus.UNVERIFIED, r.status)
-        assertFalse(r.canSetUpInApp)
-        assertEquals(ComponentState.NOT_AVAILABLE, r.component(RequiredKind.SERVER_SOFTWARE).state)
-        // Mono is a distribution package now (apt in the Linux environment), but the server
-        // files stay uninstallable, so the profile is still blocked.
+        assertTrue(r.canSetUpInApp)
+        // The managed server files are installable (range download from terraria.org).
+        assertEquals(ComponentState.MISSING, r.component(RequiredKind.SERVER_SOFTWARE).state)
+        assertNotNull(r.component(RequiredKind.SERVER_SOFTWARE).artifact)
+        // Mono is a distribution package (apt in the Linux environment).
         val mono = r.component(RequiredKind.RUNTIME)
         assertEquals("Mono runtime (mono-runtime)", mono.name)
         assertEquals(DependencySetId.MONO, mono.dependencySet)

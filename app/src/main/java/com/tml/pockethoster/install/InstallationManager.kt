@@ -100,7 +100,7 @@ class InstallationManager(
         if (compatibility is Compatibility.Incompatible) return EnqueueResult.NotInstallable(compatibility.reason)
         artifact.notInstallableReason?.let { return EnqueueResult.NotInstallable(it) }
         val format = artifact.format ?: return EnqueueResult.NotInstallable("Unknown archive format")
-        if (artifact.checksum == null && artifact.sizeBytes == null) {
+        if (artifact.checksum == null && artifact.sizeBytes == null && format != ArchiveFormat.ZIP_ENTRIES) {
             return EnqueueResult.NotInstallable("Upstream publishes neither a checksum nor a size, so the download cannot be verified")
         }
         val all = jobs.loadAll()
@@ -125,6 +125,8 @@ class InstallationManager(
             expectedSize = artifact.sizeBytes,
             phase = JobPhase.QUEUED,
             channel = artifact.channel,
+            // Range requests are required for this format, so Pause is always possible.
+            rangeSupported = if (format == ArchiveFormat.ZIP_ENTRIES) true else null,
             createdAtMillis = now,
             updatedAtMillis = now,
         )
@@ -251,6 +253,7 @@ class InstallationManager(
             job
         }
         if (start.isDependency) return runDependency(start)
+        if (start.format == ArchiveFormat.ZIP_ENTRIES) return runZipEntries(start)
         var job = start
         val control = JobControl { stopRequests[jobId] }
         try {
@@ -333,6 +336,70 @@ class InstallationManager(
                     bytesPerSecond = 0,
                     phaseProgress = null,
                 ),
+                persist = true,
+            )
+        } finally {
+            synchronized(lock) {
+                runningJobId = null
+                stopRequests.remove(jobId)
+            }
+        }
+        return job
+    }
+
+    /**
+     * Installs the selected files of a zip fetched by HTTP range (Terraria's server package):
+     * DOWNLOADING counts the compressed bytes really received out of the selected entries' total,
+     * each file is CRC-32 checked as it is written (VERIFYING is that check, done inline), then the
+     * folder is moved into place like any other install. A paused or failed job starts the few
+     * megabytes over on resume.
+     */
+    private fun runZipEntries(start: InstallJob): InstallJob {
+        val jobId = start.id
+        var job = start
+        val control = JobControl { stopRequests[jobId] }
+        try {
+            job = update(job.copy(phase = JobPhase.DOWNLOADING, error = null, pauseReason = null, downloadedBytes = 0, phaseProgress = null), persist = true)
+            val staging = layout.stagingDir(job.id)
+            FileTreeOps.deleteRecursively(staging)
+            val payload = File(staging, "payload")
+            val meter = SpeedMeter()
+            var lastPersist = 0L
+            val source = HttpRangeSource(http, job.url)
+            val files = TerrariaServerPackage.fetch(source, job.version, payload, control) { p ->
+                val now = clock()
+                val persistNow = now - lastPersist >= 1_000
+                if (persistNow) lastPersist = now
+                job = update(
+                    job.copy(
+                        downloadedBytes = p.bytesDone,
+                        totalBytes = p.bytesTotal,
+                        bytesPerSecond = meter.record(now, p.bytesDone),
+                        phaseMessage = p.file,
+                    ),
+                    persist = persistNow,
+                )
+            }
+            job = update(job.copy(phase = JobPhase.VERIFYING, bytesPerSecond = 0, phaseProgress = 1.0, phaseMessage = "CRC-32 checked: ${files.joinToString()}"), persist = true)
+            control.throwIfStopped()
+            job = update(job.copy(phase = JobPhase.INSTALLING, phaseProgress = null, phaseMessage = null), persist = true)
+            installPayload(job, payload, ExtractionResult(files.size, 0, 0, 0, 0, 0, FileTreeOps.sizeOf(payload)))
+            cleanTemporary(job.id, keepPart = false)
+            job = update(job.copy(phase = JobPhase.COMPLETED, phaseProgress = null, phaseMessage = null, bytesPerSecond = 0), persist = true)
+        } catch (e: JobStoppedException) {
+            cleanTemporary(job.id, keepPart = false)
+            job = if (e.request == StopRequest.CANCEL) {
+                update(job.copy(phase = JobPhase.CANCELLED, bytesPerSecond = 0, phaseProgress = null, phaseMessage = null), persist = true)
+            } else {
+                update(
+                    job.copy(phase = JobPhase.PAUSED, pauseReason = pauseReason(e.request), downloadedBytes = 0, bytesPerSecond = 0, phaseProgress = null, phaseMessage = null),
+                    persist = true,
+                )
+            }
+        } catch (e: Exception) {
+            cleanTemporary(job.id, keepPart = false)
+            job = update(
+                job.copy(phase = JobPhase.FAILED, error = describe(e, job.phase), downloadedBytes = 0, bytesPerSecond = 0, phaseProgress = null, phaseMessage = null),
                 persist = true,
             )
         } finally {

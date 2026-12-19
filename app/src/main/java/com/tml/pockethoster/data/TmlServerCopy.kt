@@ -33,8 +33,8 @@ data class TmlCopyMarker(
     val entries: List<String>,
 )
 
-class NotEnoughSpaceException(val neededBytes: Long, val freeBytes: Long) : IOException(
-    "Not enough free space to copy tModLoader into this server: needs ${mb(neededBytes)}, ${mb(freeBytes)} free",
+class NotEnoughSpaceException(val neededBytes: Long, val freeBytes: Long, what: String = "tModLoader") : IOException(
+    "Not enough free space to copy $what into this server: needs ${mb(neededBytes)}, ${mb(freeBytes)} free",
 ) {
     private companion object {
         fun mb(bytes: Long) = "${bytes / (1024 * 1024)} MB"
@@ -42,6 +42,45 @@ class NotEnoughSpaceException(val neededBytes: Long, val freeBytes: Long) : IOEx
 }
 
 class CopyCancelledException : IOException("Copy cancelled")
+
+/**
+ * What one kind of server software copies into a server folder: its label, the file that must be
+ * there for the copy to count, the marker and lock names in the profile folder, and the items
+ * whose loss stops the server from starting.
+ */
+data class ServerCopySpec(
+    val label: String,
+    val entryFile: String,
+    val markerFile: String,
+    val lockFile: String,
+    val coreItems: Set<String>,
+    /** Extra space kept free on top of the copy's size. */
+    val spaceMarginBytes: Long,
+) {
+    companion object {
+        val TMODLOADER = ServerCopySpec(
+            label = "tModLoader",
+            entryFile = "tModLoader.dll",
+            markerFile = "tml-copy.properties",
+            lockFile = ".tml-copy.lock",
+            coreItems = setOf("tModLoader.dll", "tModLoader.deps.json", "tModLoader.runtimeconfig.json", "Libraries", "Content"),
+            spaceMarginBytes = 64L * 1024 * 1024,
+        )
+
+        /**
+         * Vanilla Terraria: only the managed server files (TerrariaServer.exe, FNA.dll and the
+         * optional configs and OpenNAT.dll) from software/terraria/<version>/.
+         */
+        val TERRARIA = ServerCopySpec(
+            label = "the Terraria server",
+            entryFile = "TerrariaServer.exe",
+            markerFile = "terraria-copy.properties",
+            lockFile = ".terraria-copy.lock",
+            coreItems = setOf("TerrariaServer.exe", "FNA.dll"),
+            spaceMarginBytes = 32L * 1024 * 1024,
+        )
+    }
+}
 
 /**
  * Gives each tModLoader server its own full copy of the installed tModLoader (the master
@@ -64,11 +103,13 @@ class TmlServerCopier(
     private val filesDir: File,
     private val freeBytes: (File) -> Long = { it.usableSpace },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** tModLoader by default; [ServerCopySpec.TERRARIA] copies vanilla Terraria's server files. */
+    val spec: ServerCopySpec = ServerCopySpec.TMODLOADER,
 ) {
     fun serverDir(serverId: String): File = ServerRuntimePaths.serverDir(filesDir, serverId)
 
     fun markerFile(serverId: String): File =
-        File(File(PrivateServerStorage.profilesDir(filesDir), requireId(serverId)), MARKER_FILE)
+        File(File(PrivateServerStorage.profilesDir(filesDir), requireId(serverId)), spec.markerFile)
 
     fun stagingDir(serverId: String): File = File(File(filesDir, STAGING_ROOT), requireId(serverId))
 
@@ -94,12 +135,12 @@ class TmlServerCopier(
     fun isCopyPresent(serverId: String): Boolean {
         val marker = readMarker(serverId) ?: return false
         val dir = serverDir(serverId)
-        if (!File(dir, ENTRY_DLL).isFile) return false
-        return marker.entries.filter { it in CORE_ITEMS }.all { File(dir, it).exists() }
+        if (!File(dir, spec.entryFile).isFile) return false
+        return marker.entries.filter { it in spec.coreItems }.all { File(dir, it).exists() }
     }
 
     /** Bytes the copy needs: the template's files plus a margin. */
-    fun requiredBytes(sourceDir: File): Long = scan(sourceDir).sumOf { it.size } + SPACE_MARGIN_BYTES
+    fun requiredBytes(sourceDir: File): Long = scan(sourceDir).sumOf { it.size } + spec.spaceMarginBytes
 
     fun copy(
         serverId: String,
@@ -109,16 +150,16 @@ class TmlServerCopier(
         onProgress: (TmlCopyProgress) -> Unit = {},
     ): TmlCopyMarker {
         requireId(serverId)
-        if (!File(sourceDir, ENTRY_DLL).isFile) throw IOException("The installed tModLoader $version has no $ENTRY_DLL")
+        if (!File(sourceDir, spec.entryFile).isFile) throw IOException("The installed ${spec.label} $version has no ${spec.entryFile}")
         val profileDir = markerFile(serverId).parentFile!!
         if (!profileDir.isDirectory) throw IOException("Server profile is missing")
-        val lockFile = File(profileDir, LOCK_FILE)
+        val lockFile = File(profileDir, spec.lockFile)
         RandomAccessFile(lockFile, "rw").use { raf ->
             val lock: FileLock = try {
                 raf.channel.tryLock()
             } catch (_: OverlappingFileLockException) {
                 null
-            } ?: throw IOException("tModLoader is already being copied into this server")
+            } ?: throw IOException("${spec.label.replaceFirstChar { it.uppercase() }} is already being copied into this server")
             try {
                 return copyLocked(serverId, version, sourceDir, isCancelled, onProgress)
             } finally {
@@ -139,9 +180,9 @@ class TmlServerCopier(
         val totalBytes = files.sumOf { it.size }
         val serverDir = serverDir(serverId)
         if (!serverDir.isDirectory && !serverDir.mkdirs()) throw IOException("Could not create the server folder")
-        val needed = totalBytes + SPACE_MARGIN_BYTES
+        val needed = totalBytes + spec.spaceMarginBytes
         val free = freeBytes(serverDir)
-        if (free < needed) throw NotEnoughSpaceException(needed, free)
+        if (free < needed) throw NotEnoughSpaceException(needed, free, spec.label)
 
         // A copy may already be in place without its marker (interrupted after the moves).
         markerFile(serverId).delete()
@@ -278,12 +319,23 @@ class TmlServerCopier(
         val SERVER_OWNED = setOf("serverconfig.txt", "SaveData", "logs")
 
         /** tModLoader items whose deletion stops the server from starting (Files warns first). */
-        val CORE_ITEMS = setOf("tModLoader.dll", "tModLoader.deps.json", "tModLoader.runtimeconfig.json", "Libraries", "Content")
+        val CORE_ITEMS = ServerCopySpec.TMODLOADER.coreItems
 
         fun isServerOwned(name: String): Boolean = name in SERVER_OWNED || name.startsWith(".tml-install")
 
-        /** True for a top-level server item (server-relative [path]) the server needs to run. */
-        fun isCoreItem(path: List<String>): Boolean = path.size == 1 && path[0] in CORE_ITEMS
+        /**
+         * True for a top-level server item (server-relative [path]) a tModLoader or vanilla
+         * Terraria server needs to run.
+         */
+        fun isCoreItem(path: List<String>): Boolean =
+            path.size == 1 && (path[0] in CORE_ITEMS || path[0] in ServerCopySpec.TERRARIA.coreItems)
+
+        /** The copier for [software]'s server files. */
+        fun forSoftware(filesDir: File, software: com.tml.pockethoster.domain.ServerSoftware): TmlServerCopier =
+            TmlServerCopier(
+                filesDir,
+                spec = if (software == com.tml.pockethoster.domain.ServerSoftware.TERRARIA) ServerCopySpec.TERRARIA else ServerCopySpec.TMODLOADER,
+            )
 
         private fun requireId(id: String): String {
             require(SharedStorageRepository.isValidServerId(id)) { "Invalid server ID" }

@@ -14,6 +14,11 @@ object CompatibilityChecker {
             "native libraries (FNA, SDL2), older ones only x86-64, and Steamworks (libsteam_api) is x86-64 only. This app has no " +
             "launcher yet. Installing only stores the files; nothing can be started."
 
+    const val TERRARIA_UNVERIFIED =
+        "Runs TerrariaServer.exe from the official Linux package with the distribution's Mono (installed with apt when a " +
+            "Terraria server exists) and -nogns, because the package's native libraries are x86-64. Only those managed files " +
+            "(about 5–8 MB) are downloaded from terraria.org. Not yet verified on a phone."
+
     /** Bytes an install needs free: the download plus its unpacked size (estimated). */
     fun requiredBytes(artifact: RemoteArtifact): Long? =
         artifact.sizeBytes?.let { (it + it * artifact.component.expansionFactor).toLong() }
@@ -28,7 +33,7 @@ object CompatibilityChecker {
             )
         }
         val arch = artifact.architecture
-        if (artifact.component != ComponentId.TMODLOADER_SERVER && arch != "arm64") {
+        if (artifact.component != ComponentId.TMODLOADER_SERVER && artifact.component != ComponentId.TERRARIA_SERVER && arch != "arm64") {
             return Compatibility.Incompatible("Upstream build is $arch, not arm64")
         }
         val required = requiredBytes(artifact)
@@ -38,6 +43,7 @@ object CompatibilityChecker {
             )
         }
         if (artifact.component == ComponentId.TMODLOADER_SERVER) return Compatibility.Unverified(TMODLOADER_UNVERIFIED)
+        if (artifact.component == ComponentId.TERRARIA_SERVER) return Compatibility.Unverified(TERRARIA_UNVERIFIED)
         return Compatibility.Compatible
     }
 }

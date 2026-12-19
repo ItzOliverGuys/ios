@@ -395,6 +395,7 @@
     <string name="runtime_linux_needed">Linux components needed</string>
     <string name="runtime_tml_needed">Install tModLoader first</string>
     <string name="server_copying_tml">Copying tModLoader · %1$d%%</string>
+    <string name="server_copying_terraria">Copying Terraria · %1$d%%</string>
     <string name="server_copy_wait">tModLoader is still being copied into this server (%1$d%%). Start it when the copy finishes.</string>
     <string name="action_restart">Restart</string>
     <string name="force_stop">Force stop</string>

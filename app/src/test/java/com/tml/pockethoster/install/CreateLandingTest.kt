@@ -26,4 +26,11 @@ class CreateLandingTest {
         // The world is generated on the first Start, so the user can add mods before it exists.
         assertFalse(AfterCreate.entries.any { it.name.contains("START") })
     }
+
+    @Test
+    fun vanillaTerrariaGetsItsServerFilesCopiedWhenInstalled() {
+        assertEquals(AfterCreate.COPY_TERRARIA, CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TERRARIA, false, hasTerrariaInstalled = true))
+        assertEquals(AfterCreate.NOTHING, CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TERRARIA, true, hasTerrariaInstalled = false))
+        assertEquals(AfterCreate.COPY_TMODLOADER, CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TMODLOADER, true, hasTerrariaInstalled = false))
+    }
 }

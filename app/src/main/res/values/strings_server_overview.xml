@@ -39,6 +39,10 @@
     <string name="ss_applies_next_start">Changes apply the next time the server starts.</string>
     <string name="ss_open_page">Open %1$s</string>
     <string name="error_password_too_long">Password is too long (max %1$d characters)</string>
+    <string name="ss_motd_label">Message of the day (optional)</string>
+    <string name="ss_motd_hint">Shown to players when they join. Leave empty for none.</string>
+    <string name="error_motd_too_long">Message is too long (max %1$d characters)</string>
+    <string name="error_motd_invalid">Message cannot contain line breaks</string>
     <string name="error_password_invalid">Password cannot contain line breaks or start or end with a space</string>
 
     <!-- Home server card -->

@@ -172,11 +172,30 @@ class ReadinessEngineTest {
     }
 
     @Test
-    fun terrariaIsUnsupportedOnArm64() {
+    fun terrariaNeedsItsServerFilesAndMono() {
         val r = ReadinessEngine.evaluate(input(software = ServerSoftware.TERRARIA, runtimeCheck = null, natives = null))
-        assertEquals(ReadinessState.UNSUPPORTED, r.state)
-        assertEquals(CheckStatus.UNSUPPORTED, r.check("software").status)
+        assertEquals(ReadinessState.NEEDS_INSTALLATION, r.state)
+        assertEquals(CheckStatus.MISSING, r.check("software").status)
         assertEquals(DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.MONO)!!.packageNames, r.requiredPackages)
+    }
+
+    @Test
+    fun terrariaWithServerFilesAndMonoIsUnverified() {
+        val mono = DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.MONO)!!.packageNames
+        val r = ReadinessEngine.evaluate(
+            input(
+                software = ServerSoftware.TERRARIA,
+                installed = everything + installed(ComponentId.TERRARIA_SERVER, "1.4.6.2"),
+                dpkg = dpkg(mono),
+                runtimeCheck = null,
+                natives = null,
+            ),
+        )
+        assertEquals(CheckStatus.PASSED, r.check("software").status)
+        assertEquals(CheckStatus.PASSED, r.check("packages").status)
+        assertEquals(ReadinessState.UNVERIFIED, r.state)
+        assertTrue(r.detectedRuntime!!.startsWith("mono-runtime 1.0"))
+        assertTrue(r.checks.none { it.id == "runtime-run" })
     }
 
     @Test

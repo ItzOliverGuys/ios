@@ -122,13 +122,15 @@ class CreateServerRequirementsTest {
     }
 
     @Test
-    fun terrariaIsNotAvailableOnArm64() {
+    fun terrariaNeedsItsServerFilesInstalled() {
         val g = gate(software = ServerSoftware.TERRARIA)
         assertFalse(g.canContinue)
-        assertEquals(RequirementStatus.NOT_AVAILABLE_ARM64, g.software.status)
-        assertEquals("Not available on ARM64", g.software.statusText)
-        assertFalse(g.software.installable)
-        assertEquals("Terraria Dedicated Server has no ARM64 build. Choose another server software.", g.blockedReason)
+        assertEquals(RequirementStatus.NOT_INSTALLED, g.software.status)
+        assertTrue(g.software.installable)
+        assertEquals("Install Terraria Dedicated Server in Profile → Installations to continue.", g.blockedReason)
+        val ready = gate(software = ServerSoftware.TERRARIA, installed = everything + installed(ComponentId.TERRARIA_SERVER, "1.4.6.2"))
+        assertTrue(ready.canContinue)
+        assertEquals(listOf("1.4.6.2"), ready.software.installedVersions)
     }
 
     @Test
