@@ -26,11 +26,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,16 +69,21 @@ import com.tml.pockethoster.data.PrivateServerStorage
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.provider.ServerDocumentsProvider
+import com.tml.pockethoster.runtime.CoreClrAutoInstaller
+import com.tml.pockethoster.runtime.CoreClrInstallState
 import com.tml.pockethoster.runtime.CoreClrRuntimeManager
+import com.tml.pockethoster.runtime.CoreClrSetupPolicy
 import com.tml.pockethoster.runtime.InstalledTmlVersion
 import com.tml.pockethoster.runtime.RuntimeEnvironment
+import com.tml.pockethoster.runtime.StartGate
 import com.tml.pockethoster.runtime.TmlPackageManager
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeController
+import com.tml.pockethoster.ui.components.CoreClrInstallDialog
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.screens.ConsoleScreen
-import com.tml.pockethoster.ui.screens.CoreClrRuntimeScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
@@ -106,6 +114,7 @@ fun MainScreen(
     val migration = remember(context) { LegacyStorageMigration(context) }
     val coreClrManager = remember(context) { CoreClrRuntimeManager(context) }
     val packageManager = remember(context) { TmlPackageManager(context) }
+    val coreClrInstallState by CoreClrAutoInstaller.state.collectAsState()
     val runtimeController = remember(context) { ServerRuntimeController(context) }
     val runtimeSnapshot by runtimeController.snapshot.collectAsState()
 
@@ -122,13 +131,17 @@ fun MainScreen(
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
 
-    // Additive overlays for our Mod System, CoreCLR Runtime, and Console selection
+    // Additive overlays for our Mod System and Console selection
     var showModsScreen by rememberSaveable { mutableStateOf(false) }
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     // True when the Mods screen was opened from the Files tab's Workshop button: it opens on
     // the Steam Workshop browser and Back returns to the same Files folder.
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
-    var showCoreClrRuntime by rememberSaveable { mutableStateOf(false) }
+    // A reinstall the user asked for (Profile card, Workshop, or a runtime that fails to load).
+    // While the runtime files are missing the install dialog shows regardless of this flag.
+    var manualCoreClrInstall by rememberSaveable { mutableStateOf(false) }
+    // Why the last Start press could not start the server (tModLoader missing, runtime broken).
+    var startBlockedBy by remember { mutableStateOf<StartGate?>(null) }
     var consoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var runtimeRefreshTick by remember { mutableIntStateOf(0) }
@@ -168,9 +181,23 @@ fun MainScreen(
     }
 
     // Start launches right away with the mods already enabled for that server; mods are
-    // enabled or disabled beforehand from the Mods screen.
+    // enabled or disabled beforehand from the Mods screen. A missing runtime re-opens the install
+    // dialog; a missing tModLoader package points to Installations (never auto-downloaded).
     fun requestStartServer(server: ServerConfig) {
-        executeServerLaunch(server)
+        val gate = CoreClrSetupPolicy.startGate(
+            isTModLoaderServer = server.software == ServerSoftware.TMODLOADER,
+            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
+            coreClrReady = runtimeStatus.isCoreClrReady,
+            hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
+        )
+        when (gate) {
+            StartGate.START -> executeServerLaunch(server)
+            StartGate.INSTALL_RUNTIME -> {
+                CoreClrAutoInstaller.reset()
+                runtimeRefreshTick++
+            }
+            StartGate.RUNTIME_BROKEN, StartGate.INSTALL_TMODLOADER -> startBlockedBy = gate
+        }
     }
 
     fun openModsFor(server: ServerConfig, workshop: Boolean = false) {
@@ -220,6 +247,14 @@ fun MainScreen(
         }
     }
 
+    // A finished install re-checks the runtime on disk; the dialog closes once files are detected.
+    LaunchedEffect(coreClrInstallState) {
+        if (coreClrInstallState is CoreClrInstallState.Installed) {
+            manualCoreClrInstall = false
+            runtimeRefreshTick++
+        }
+    }
+
     // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen
     LaunchedEffect(runtimeRefreshTick, showInstallations) {
         val (status, pkgs) = withContext(Dispatchers.IO) {
@@ -246,12 +281,70 @@ fun MainScreen(
         enabled = !showCreate &&
             !showInstallations &&
             !showModsScreen &&
-            !showCoreClrRuntime &&
             selectedServerId == null &&
             selectedSettingsServerId == null &&
             selectedTab != MainTab.Home,
     ) {
         selectedTab = MainTab.Home
+    }
+
+    // Launch-time "Install required components" dialog for the pinned .NET 10 Android CoreCLR
+    // runtime. It cannot be dismissed while the runtime files are missing, and is never shown
+    // while a server is running. Emitted before the overlays so it shows above every screen.
+    val coreClrOption = remember(runtimeStatus.abiInfo.activeRuntimeAbi) {
+        coreClrManager.pinnedOption(runtimeStatus.abiInfo.activeRuntimeAbi)
+    }
+    if (CoreClrSetupPolicy.shouldShowDialog(
+            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
+            serverActive = anyServerActive,
+            manualRequest = manualCoreClrInstall,
+        )
+    ) {
+        CoreClrInstallDialog(
+            option = coreClrOption,
+            state = coreClrInstallState,
+            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
+            onInstall = { CoreClrAutoInstaller.install(context, coreClrOption.abi) },
+            onClose = {
+                manualCoreClrInstall = false
+                CoreClrAutoInstaller.reset()
+            },
+        )
+    }
+
+    when (startBlockedBy) {
+        StartGate.INSTALL_TMODLOADER -> AlertDialog(
+            onDismissRequest = { startBlockedBy = null },
+            title = { Text(stringResource(R.string.tml_missing_title)) },
+            text = { Text(stringResource(R.string.tml_missing_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    startBlockedBy = null
+                    showInstallations = true
+                }) { Text(stringResource(R.string.tml_missing_open)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { startBlockedBy = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+        StartGate.RUNTIME_BROKEN -> AlertDialog(
+            onDismissRequest = { startBlockedBy = null },
+            title = { Text(stringResource(R.string.coreclr_broken_title)) },
+            text = {
+                Text(stringResource(R.string.coreclr_broken_body, runtimeStatus.probeError ?: "unknown error"))
+            },
+            confirmButton = {
+                Button(onClick = {
+                    startBlockedBy = null
+                    CoreClrAutoInstaller.reset()
+                    manualCoreClrInstall = true
+                }) { Text(stringResource(R.string.coreclr_broken_reinstall)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { startBlockedBy = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+        else -> Unit
     }
 
     // Overlay 1: Oliver's InstallationsScreen (preserved untouched)
@@ -261,25 +354,6 @@ fun MainScreen(
             onBack = { showInstallations = false },
             modifier = modifier,
             focusJobId = openInstallationsJobId,
-        )
-        return
-    }
-
-    // Overlay 2: Android CoreCLR Runtime Manager (slim on-demand CoreCLR downloader)
-    if (showCoreClrRuntime) {
-        CoreClrRuntimeScreen(
-            runtimeStatus = runtimeStatus,
-            installedTmlVersions = installedTmlVersions,
-            anyServerRunning = anyServerActive,
-            coreClrManager = coreClrManager,
-            packageManager = packageManager,
-            onRefreshRuntime = { runtimeRefreshTick++ },
-            onOpenInstallations = {
-                showCoreClrRuntime = false
-                showInstallations = true
-            },
-            onBack = { showCoreClrRuntime = false },
-            modifier = modifier,
         )
         return
     }
@@ -305,8 +379,8 @@ fun MainScreen(
                 selectedTab = MainTab.Files
             },
             onOpenRuntimeSetup = {
-                showModsScreen = false
-                showCoreClrRuntime = true
+                CoreClrAutoInstaller.reset()
+                manualCoreClrInstall = true
             },
             onModsChanged = { modsRefreshTick++ },
             onBack = {
@@ -379,7 +453,6 @@ fun MainScreen(
                 selectedServerId = null
                 selectedTab = MainTab.Console
             },
-            onOpenCoreClrSetup = { showCoreClrRuntime = true },
             onServerUpdated = { updated ->
                 servers = servers?.map { server ->
                     if (server.id == updated.id) updated else server
@@ -477,7 +550,6 @@ fun MainScreen(
                                         coreClrReady = runtimeStatus.isCoreClrReady,
                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
                                         onOpenMods = { server -> openModsFor(server) },
-                                        onOpenCoreClrSetup = { showCoreClrRuntime = true },
                                         onStartServer = ::requestStartServer,
                                         onStopServer = { runtimeController.stopServer() },
                                         onForceKillServer = { runtimeController.forceKillServer() },
@@ -506,7 +578,10 @@ fun MainScreen(
                                             modsOpenedForWorkshop = false
                                             showModsScreen = true
                                         },
-                                        onOpenCoreClrRuntime = { showCoreClrRuntime = true },
+                                        onOpenCoreClrRuntime = {
+                                            CoreClrAutoInstaller.reset()
+                                            manualCoreClrInstall = true
+                                        },
                                     )
                                 }
                             }

@@ -15,7 +15,6 @@ plugins {
 val targetAbiProp = (findProperty("targetAbi") as String?)?.trim().orEmpty().ifEmpty { "universal" }
 val bundleCoreClrProp = ((findProperty("bundleCoreClr") as String?) ?: "false").toBoolean()
 val coreClrVersionArm64 = (findProperty("coreClrVersionArm64") as String?)?.trim().orEmpty().ifEmpty { "10.0.16" }
-val coreClrVersionArm64Net11 = (findProperty("coreClrVersionArm64Net11") as String?)?.trim().orEmpty().ifEmpty { "11.0.0" }
 val coreClrVersionArm32 = (findProperty("coreClrVersionArm32") as String?)?.trim().orEmpty().ifEmpty { "11.0.0" }
 
 val requestedAbis: List<String> = when (targetAbiProp) {
@@ -47,7 +46,6 @@ android {
         buildConfigField("String", "TARGET_ABI", "\"$targetAbiProp\"")
         buildConfigField("boolean", "CORECLR_BUNDLED", bundleCoreClrProp.toString())
         buildConfigField("String", "CORECLR_VERSION_ARM64", "\"$coreClrVersionArm64\"")
-        buildConfigField("String", "CORECLR_VERSION_ARM64_NET11", "\"$coreClrVersionArm64Net11\"")
         buildConfigField("String", "CORECLR_VERSION_ARM32", "\"$coreClrVersionArm32\"")
 
         ndk {

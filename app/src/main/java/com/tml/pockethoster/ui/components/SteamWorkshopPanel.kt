@@ -344,7 +344,7 @@ fun SteamWorkshopPanel(
                     )
                     Text(
                         text = if (!coreClrReady) {
-                            "Steam Workshop uses SteamKit2 inside Android CoreCLR for anonymous mod & plugin downloads (no Steam login needed). Download CoreCLR in the Runtime tab (~33 MB) to activate."
+                            "Steam Workshop uses SteamKit2 inside Android CoreCLR for anonymous mod & plugin downloads (no Steam login needed). Install the .NET 10 Android CoreCLR runtime to activate."
                         } else {
                             "This APK was built without PocketHoster.Workshop.dll. Build via GitHub Actions or run dotnet publish on workshop-bridge/."
                         },
@@ -353,7 +353,7 @@ fun SteamWorkshopPanel(
                     )
                     if (!coreClrReady) {
                         Button(onClick = onOpenRuntimeSetup) {
-                            Text("Open Runtime Setup")
+                            Text("Install runtime")
                         }
                     }
                 }
