@@ -519,7 +519,10 @@ fun MainScreen(
                 modsServerId = prompt.server.id
                 modsWorkshopSearch = dependency
                 modsOpenedForWorkshop = true
-                showModsScreen = true
+                modsReturnToFiles = false
+                openConsoleServerId = null
+                selectedServerId = null
+                selectedTab = MainTab.Mods
             },
             onStartAnyway = {
                 depPrompt = null

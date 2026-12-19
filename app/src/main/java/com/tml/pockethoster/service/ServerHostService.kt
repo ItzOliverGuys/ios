@@ -679,15 +679,18 @@ class ServerHostService : Service() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
     }
 
-    private fun openLogWriter(logsDir: File) {
+    private fun openSessionWriter(logsDir: File) {
         closeSessionWriter(lastExitCode, statusDetail)
-        logsDir.mkdirs()
-        runCatching { logWriter = PrintWriter(FileWriter(File(logsDir, "latest.log"), false), true) }
+        runCatching {
+            val writer = ConsoleSessionStore(logsDir).startSession(startedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
+            sessionWriter = writer
+            activeSessionId = writer.sessionId
+        }
     }
 
-    private fun closeLogWriter() {
-        runCatching { logWriter?.close() }
-        logWriter = null
+    private fun closeSessionWriter(exitCode: Int?, summary: String?) {
+        runCatching { sessionWriter?.finish(exitCode, summary) }
+        sessionWriter = null
     }
 
     private companion object {
