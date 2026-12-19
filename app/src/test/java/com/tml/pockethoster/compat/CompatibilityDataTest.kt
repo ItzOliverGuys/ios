@@ -81,7 +81,8 @@ class CompatibilityDataTest {
         val installable = data.runtimes.filter { it.runtimeType == RuntimeType.DOTNET && it.installableInApp }.map { it.runtimeVersion }
         assertEquals(listOf("8.0"), installable)
         assertTrue(data.runtimes.none { it.runtimeVersion.startsWith("10") })
-        assertFalse(data.runtimes.first { it.runtimeType == RuntimeType.MONO }.installableInApp)
+        // Mono is a distribution package, installed with apt inside the Linux environment.
+        assertTrue(data.runtimes.first { it.runtimeType == RuntimeType.MONO }.installableInApp)
     }
 
     @Test

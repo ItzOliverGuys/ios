@@ -8,6 +8,9 @@ import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.InstalledComponent
 import com.tml.pockethoster.install.RemoteArtifact
 import com.tml.pockethoster.install.TerrariaSource
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
+import com.tml.pockethoster.linux.DpkgDatabase
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,10 +97,14 @@ class RecommendationEngineTest {
         assertEquals(CompatStatus.UNVERIFIED, r.status)
         assertFalse(r.canSetUpInApp)
         assertEquals(ComponentState.NOT_AVAILABLE, r.component(RequiredKind.SERVER_SOFTWARE).state)
+        // Mono is a distribution package now (apt in the Linux environment), but the server
+        // files stay uninstallable, so the profile is still blocked.
         val mono = r.component(RequiredKind.RUNTIME)
-        assertEquals(ComponentState.CANNOT_INSTALL, mono.state)
+        assertEquals("Mono runtime (mono-runtime)", mono.name)
+        assertEquals(DependencySetId.MONO, mono.dependencySet)
+        assertEquals(ComponentState.MISSING, mono.state)
         assertNull(mono.artifact)
-        assertFalse(mono.canInstall)
+        assertFalse("not installable before the distribution is", mono.canInstall)
         // The shipped x86-64 launcher is listed as an option, and it is Unsupported.
         val bundled = r.runtimeOptions.first { it.entry.runtimeType == RuntimeType.MONO_BUNDLED }
         assertEquals(CompatStatus.UNSUPPORTED, bundled.status)
@@ -161,18 +168,71 @@ class RecommendationEngineTest {
         val software = r.component(RequiredKind.SERVER_SOFTWARE)
         assertEquals("2026.10.3.1", software.recommendedVersion)
         assertTrue(software.canInstall)
-        val icu = r.component(RequiredKind.SYSTEM_PACKAGE)
-        assertEquals("libicu76 (ICU)", icu.name)
-        assertEquals(ComponentState.CANNOT_INSTALL, icu.state)
-        assertFalse(icu.canInstall)
-        assertFalse(r.canSetUpInApp)
+        val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
+        assertEquals(".NET 8 dependencies (ICU 76, OpenSSL, zlib…)", deps.name)
+        assertEquals(ComponentState.MISSING, deps.state)
+        assertTrue(deps.missingPackages.contains("libicu76"))
+        // apt runs inside the distribution, which is not installed yet.
+        assertFalse(deps.canInstall)
+        // Every part, packages included, can now be installed by the app (in order).
+        assertTrue(r.canSetUpInApp)
     }
 
     @Test
     fun ubuntuNeedsItsOwnIcuPackage() {
         val r = engine.recommend(input(linux = LinuxEnvironment.UBUNTU_24_04, installed = listOf(installed(ComponentId.UBUNTU_24_04, "24.04.5"))))
         assertEquals(LinuxEnvironment.UBUNTU_24_04, r.distro)
-        assertEquals("libicu74 (ICU)", r.component(RequiredKind.SYSTEM_PACKAGE).name)
+        val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
+        assertEquals(".NET 8 dependencies (ICU 74, OpenSSL, zlib…)", deps.name)
+        assertTrue(deps.missingPackages.contains("libicu74"))
+        // Installed distribution but its dpkg database was not read: not offered.
+        assertFalse(deps.canInstall)
+    }
+
+    private fun dpkg(vararg names: String) = DpkgDatabase.parse(
+        names.joinToString("\n\n") { "Package: $it\nStatus: install ok installed\nArchitecture: arm64\nVersion: 1.0\n" },
+    )
+
+    private val debianDeps = DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.DOTNET8)!!.packageNames
+
+    @Test
+    fun packagesMissingFromDpkgAreInstallableWhenDistroIsInstalled() {
+        val present = debianDeps.filter { it != "libicu76" && it != "zlib1g" }
+        val r = engine.recommend(
+            input(installed = listOf(installed(ComponentId.DEBIAN_13, "13.2"))).copy(distroPackages = mapOf(ComponentId.DEBIAN_13 to dpkg(*present.toTypedArray()))),
+        )
+        val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
+        assertEquals(ComponentState.MISSING, deps.state)
+        assertEquals(listOf("libicu76", "zlib1g"), deps.missingPackages)
+        assertTrue(deps.packagesInstallableNow)
+        assertTrue(deps.canInstall)
+        assertEquals("2 packages", deps.recommendedVersion)
+    }
+
+    @Test
+    fun packagesAreNotInstallableWithoutProot() {
+        val r = engine.recommend(
+            input(installed = listOf(installed(ComponentId.DEBIAN_13, "13.2"))).copy(
+                distroPackages = mapOf(ComponentId.DEBIAN_13 to DpkgDatabase.EMPTY),
+                packageInstallAvailable = false,
+                packageInstallUnavailableReason = "PRoot not in this build",
+            ),
+        )
+        val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
+        assertFalse(deps.canInstall)
+        assertTrue(deps.note!!.contains("PRoot not in this build"))
+    }
+
+    @Test
+    fun packagesListedByDpkgAreInstalled() {
+        val r = engine.recommend(
+            input(installed = listOf(installed(ComponentId.DEBIAN_13, "13.2"))).copy(distroPackages = mapOf(ComponentId.DEBIAN_13 to dpkg(*debianDeps.toTypedArray()))),
+        )
+        val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
+        assertEquals(ComponentState.INSTALLED, deps.state)
+        assertTrue(deps.missingPackages.isEmpty())
+        assertEquals("libicu76 1.0", deps.installedVersion)
+        assertFalse(deps.canInstall)
     }
 
     @Test
