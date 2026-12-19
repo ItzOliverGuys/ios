@@ -12,7 +12,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
@@ -38,6 +50,14 @@ import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 
+/** How far a server's own tModLoader copy is. */
+sealed class ServerCopyUi {
+    data object Present : ServerCopyUi()
+    data object Missing : ServerCopyUi()
+    data class Copying(val percent: Int) : ServerCopyUi()
+    data class Failed(val message: String) : ServerCopyUi()
+}
+
 @Composable
 fun ServerCard(
     server: ServerConfig,
@@ -45,16 +65,24 @@ fun ServerCard(
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     runState: ServerRunState = ServerRunState.STOPPED,
-    coreClrReady: Boolean = false,
+    linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
+    copyState: ServerCopyUi = ServerCopyUi.Missing,
+    startEnabled: Boolean = true,
+    onStart: () -> Unit = {},
+    onStop: () -> Unit = {},
+    onRestart: () -> Unit = {},
+    onForceStop: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isTml = server.software == ServerSoftware.TMODLOADER
+    val copying = copyState as? ServerCopyUi.Copying
+    val readyToStart = isTml && linuxReady && (copyState == ServerCopyUi.Present || hasTmlInstalled)
     val statusDotColor = when {
         runState == ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary
-        runState == ServerRunState.STARTING || runState == ServerRunState.STOPPING -> Color(0xFFEAB308)
+        runState == ServerRunState.STARTING || runState == ServerRunState.STOPPING || copying != null -> Color(0xFFEAB308)
         runState == ServerRunState.ERROR -> MaterialTheme.colorScheme.error
-        isTml && coreClrReady && hasTmlInstalled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        readyToStart -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusText = when {
@@ -62,8 +90,24 @@ fun ServerCard(
         runState == ServerRunState.STARTING -> stringResource(R.string.status_starting)
         runState == ServerRunState.STOPPING -> stringResource(R.string.status_stopping)
         runState == ServerRunState.ERROR -> stringResource(R.string.status_error)
-        isTml && coreClrReady && hasTmlInstalled -> stringResource(R.string.runtime_ready_to_start)
-        else -> stringResource(R.string.runtime_unavailable)
+        copying != null -> stringResource(R.string.server_copying_tml, copying.percent)
+        !isTml -> stringResource(R.string.runtime_unavailable)
+        !linuxReady -> stringResource(R.string.runtime_linux_needed)
+        copyState == ServerCopyUi.Present -> stringResource(R.string.runtime_ready_to_start)
+        hasTmlInstalled -> stringResource(R.string.runtime_ready_copy_on_start)
+        else -> stringResource(R.string.runtime_tml_needed)
+    }
+    val controls = RunControls.of(runState, isThisServer = true)
+    var confirmForce by remember { mutableStateOf(false) }
+    LaunchedEffect(controls.showForceStop) { if (!controls.showForceStop) confirmForce = false }
+    if (confirmForce) {
+        ForceStopDialog(
+            onConfirm = {
+                confirmForce = false
+                onForceStop()
+            },
+            onDismiss = { confirmForce = false },
+        )
     }
     Surface(
         onClick = onClick,
@@ -117,6 +161,14 @@ fun ServerCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (isTml && controls.showForceStop) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ForceStopPill(onClick = { confirmForce = true })
+                }
+            }
+            if (isTml && controls.showProgress) {
+                Spacer(modifier = Modifier.size(8.dp))
+                RunProgressLine(runState)
             }
 
             Spacer(modifier = Modifier.size(14.dp))
@@ -202,6 +254,45 @@ fun ServerCard(
                         contentDescription = stringResource(R.string.settings_shortcut),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (isTml && (controls.showStart || controls.showStopRestart)) {
+                Spacer(modifier = Modifier.size(10.dp))
+                if (controls.showStart) {
+                    Button(
+                        onClick = onStart,
+                        enabled = startEnabled && copying == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_start))
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onStop,
+                            enabled = controls.stopEnabled,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.action_stop))
+                        }
+                        OutlinedButton(
+                            onClick = onRestart,
+                            enabled = controls.restartEnabled,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.action_restart))
+                        }
+                    }
                 }
             }
         }

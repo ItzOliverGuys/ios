@@ -91,10 +91,10 @@ class ServerRuntimeController(private val appContext: Context) {
             activeServerId = serverId,
             activeServerName = serverName,
             state = ServerRunState.STARTING,
-            statusDetail = "Launching CoreCLR service...",
+            statusDetail = "Starting…",
             startedAtMillis = System.currentTimeMillis(),
             consoleLines = listOf(
-                ConsoleLine("--:--:--", "[Hoster] Starting $serverName in isolated :server process..."),
+                ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} Starting $serverName…"),
             ),
         )
 
@@ -121,9 +121,23 @@ class ServerRuntimeController(private val appContext: Context) {
         }
     }
 
+    /** Kills the server's PRoot process tree at once (SIGKILL), without saving. */
     fun forceKillServer() {
         sendToService(ServerProcessProtocol.MSG_FORCE_KILL)
     }
+
+    /** Saves and stops the running server, then starts it again. */
+    fun restartServer() {
+        sendToService(ServerProcessProtocol.MSG_RESTART)
+    }
+
+    /** Shows an app message in the Console without sending anything to the server. */
+    fun appendLocalLine(text: String, isError: Boolean = false) {
+        _snapshot.update { it.copy(consoleLines = (it.consoleLines + ConsoleLine(nowStamp(), text, isError)).takeLast(MAX_UI_LINES)) }
+    }
+
+    private fun nowStamp(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
 
     fun sendCommand(command: String) {
         val trimmed = command.trim()
@@ -177,6 +191,7 @@ class ServerRuntimeController(private val appContext: Context) {
             startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, 0L),
             lastExitCode = exitCode,
             consoleLines = entries,
+            serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
         )
     }
 
@@ -195,6 +210,7 @@ class ServerRuntimeController(private val appContext: Context) {
                 statusDetail = data.getString(ServerProcessProtocol.KEY_DETAIL),
                 startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, current.startedAtMillis),
                 lastExitCode = exitCode ?: current.lastExitCode,
+                serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
             )
         }
     }
@@ -205,9 +221,10 @@ class ServerRuntimeController(private val appContext: Context) {
             text = data.getString(ServerProcessProtocol.KEY_LINE_TEXT).orEmpty(),
             isError = data.getBoolean(ServerProcessProtocol.KEY_LINE_ERR, false),
         )
+        val replacesLast = data.getBoolean(ServerProcessProtocol.KEY_LINE_REPLACES_LAST, false)
         _snapshot.update { current ->
-            val updated = (current.consoleLines + entry).takeLast(MAX_UI_LINES)
-            current.copy(consoleLines = updated)
+            val base = if (replacesLast && current.consoleLines.isNotEmpty()) current.consoleLines.dropLast(1) else current.consoleLines
+            current.copy(consoleLines = (base + entry).takeLast(MAX_UI_LINES))
         }
     }
 

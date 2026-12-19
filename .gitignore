@@ -12,3 +12,4 @@ local.properties
 # PRoot binaries are built from source by native/proot/build-proot.sh (CI job "proot"), never committed.
 /app/src/main/jniLibs/
 /app/src/main/assets/runtime-check/
+/app/src/main/assets/linux/

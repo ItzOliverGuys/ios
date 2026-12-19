@@ -5,11 +5,12 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
-import com.tml.pockethoster.runtime.AndroidCryptoSupport
-import com.tml.pockethoster.runtime.CoreClrNativeHost
-import com.tml.pockethoster.runtime.CoreClrSource
-import com.tml.pockethoster.runtime.RuntimeEnvironment
-import com.tml.pockethoster.runtime.TmlPackageManager
+import com.tml.pockethoster.install.InstallLayout
+import com.tml.pockethoster.install.LinuxSetup
+import com.tml.pockethoster.install.ManifestStore
+import com.tml.pockethoster.linux.ProotAvailability
+import com.tml.pockethoster.linux.ProotRunner
+import com.tml.pockethoster.linux.WorkshopBridgeLaunch
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -20,9 +21,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 /**
- * Isolated `:workshop` process that runs `PocketHoster.Workshop.dll` (SteamKit2 3.5.0)
- * inside Android CoreCLR and serves anonymous Steam Workshop queries & CDN downloads
- * over a local Unix domain socket (`filesDir/workshop.sock`).
+ * Isolated `:workshop` process that runs `PocketHoster.Workshop.dll` (SteamKit2 3.5.0, net8.0)
+ * with the Linux (PRoot) engine: Debian 13 and the shared .NET 8 linux-arm64 runtime. It serves
+ * anonymous Steam Workshop queries & CDN downloads over a Unix domain socket in
+ * `filesDir/workshop-ipc/` (see [WorkshopBridgeLaunch]).
  */
 class WorkshopBridgeService : Service() {
     private val started = AtomicBoolean(false)
@@ -68,67 +70,52 @@ class WorkshopBridgeService : Service() {
             logWriter?.flush()
         }
 
+        var process: java.lang.Process? = null
         try {
-            logLine("[WorkshopBridge] Starting in PID ${Process.myPid()}...")
-            val coreClrStatus = RuntimeEnvironment.inspectCoreClrStatus(this)
-            val coreClrDir = coreClrStatus.coreClrDir
-            if (!coreClrStatus.isCoreClrReady || coreClrDir == null) {
-                throw IOException(
-                    coreClrStatus.probeError
-                        ?: "Android CoreCLR is not installed yet. Download CoreCLR in the Runtime tab to enable Steam Workshop.",
-                )
+            logLine("[WorkshopBridge] Starting under PRoot (Linux .NET 8) from PID ${Process.myPid()}...")
+            val distro = LinuxSetup.DISTRO
+            val environment = LinuxTools.environment(this, distro)
+            (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+                throw IOException("${distro.displayName} is not ready: ${it.reason}")
             }
-
-            val abi = coreClrStatus.abiInfo
-            logLine("[WorkshopBridge] CoreCLR=${coreClrStatus.installedVersion} abi=${abi.activeRuntimeAbi} source=${coreClrStatus.source}")
-
-            val bclDir = if (coreClrStatus.source == CoreClrSource.DOWNLOADED) {
-                coreClrDir
-            } else {
-                TmlPackageManager(this).ensureBclExtracted(abi.activeRuntimeAbi, abi.expectedDotNetVersion)
-            }
-
-            // Prepare & load patched Android SSL/Crypto provider (registers net.dot.android.crypto.* via JNI_OnLoad)
-            AndroidCryptoSupport.prepareAndLoadCryptoProvider(
-                context = this,
-                coreClrDir = coreClrDir,
-                abi = abi.activeRuntimeAbi,
-                installedVersion = coreClrStatus.installedVersion,
-                source = coreClrStatus.source,
-            )
-            logLine("[WorkshopBridge] Android SSL/Crypto provider loaded.")
-
+            val installed = ManifestStore(InstallLayout(filesDir)).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
+            val dotnet = LinuxTools.dotnet8(installed)
+                ?: throw IOException(".NET 8 (linux-arm64) is not installed. Install the Linux components to use Steam Workshop.")
             val bridgeDir = extractBundledWorkshopBridge()
-            val entryDll = File(bridgeDir, "PocketHoster.Workshop.dll")
-            if (!entryDll.isFile) {
+            if (!File(bridgeDir, WorkshopBridgeLaunch.ENTRY_DLL).isFile) {
                 throw IOException("PocketHoster.Workshop.dll is not bundled in this build.")
             }
-            logLine("[WorkshopBridge] Launching ${entryDll.name}...")
-
-            val exit = CoreClrNativeHost.runAssembly(
-                coreClrDir = coreClrDir,
-                nativeLibDir = File(applicationInfo.nativeLibraryDir),
-                workingDir = bridgeDir,
-                entryAssembly = entryDll,
-                bclDir = bclDir,
-                tmlInstallDir = bridgeDir,
-                args = listOf(downloadsDir, secret, socketPath),
-                is32BitRuntime = abi.activeRuntimeAbi == RuntimeEnvironment.ABI_ARM32,
-                invariantGlobalization = true,
-                appFirstTpa = true,
-            ) { line, isErr ->
-                logLine(line, isErr)
-            }
+            val socketFile = File(socketPath)
+            val invocation = WorkshopBridgeLaunch.build(
+                base = environment,
+                dotnetDir = File(filesDir, dotnet.relativePath),
+                bridgeDir = bridgeDir,
+                ipcDir = socketFile.parentFile!!,
+                downloadsDir = File(downloadsDir).apply { mkdirs() },
+                socketFile = socketFile,
+                secret = secret,
+                totalRamBytes = LinuxTools.totalRam(this),
+            )
+            logLine("[WorkshopBridge] ${distro.displayName}, .NET ${dotnet.version}: ${invocation.guestCommand.take(2).joinToString(" ")}")
+            environment.tmpDir.mkdirs()
+            val builder = ProcessBuilder(invocation.argv).directory(environment.tmpDir)
+            builder.environment().clear()
+            builder.environment().putAll(invocation.processEnv)
+            builder.redirectErrorStream(true)
+            val proc = builder.start()
+            process = proc
+            proc.outputStream.close()
+            proc.inputStream.bufferedReader().useLines { lines -> lines.forEach { logLine(it) } }
+            val exit = proc.waitFor()
             if (exit != 0) {
                 val tail = runCatching { logFile.readLines().takeLast(6).joinToString("\n") }.getOrDefault("")
                 errorFile.writeText("Workshop bridge exited ($exit)\n$tail")
             }
         } catch (error: Throwable) {
             logLine("[WorkshopBridge] Fatal: ${error.javaClass.simpleName}: ${error.message}", isErr = true)
-            runCatching {
-                errorFile.writeText(error.message ?: error.javaClass.simpleName)
-            }
+            runCatching { errorFile.writeText(error.message ?: error.javaClass.simpleName) }
         } finally {
+            runCatching { process?.destroyForcibly() }
             runCatching { logWriter?.close() }
             started.set(false)
             stopSelf()

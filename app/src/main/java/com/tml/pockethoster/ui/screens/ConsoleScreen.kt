@@ -64,7 +64,11 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.tml.pockethoster.service.ConsoleCommandAction
+import com.tml.pockethoster.service.ConsoleCommands
 import com.tml.pockethoster.service.ConsoleLine
+import com.tml.pockethoster.ui.components.ServerRunButtons
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeSnapshot
 import com.tml.pockethoster.ui.components.EmptyState
@@ -80,13 +84,16 @@ fun ConsoleScreen(
     selectedServer: ServerConfig?,
     onSelectServer: (ServerConfig) -> Unit,
     runtimeSnapshot: ServerRuntimeSnapshot,
-    coreClrReady: Boolean,
+    linuxReady: Boolean,
     hasTmlInstalled: Boolean,
     onOpenMods: (ServerConfig) -> Unit,
     onStartServer: (ServerConfig) -> Unit,
     onStopServer: () -> Unit,
+    onRestartServer: () -> Unit,
     onForceKillServer: () -> Unit,
     onSendCommand: (String) -> Unit,
+    /** Shows an app message ("[Pocket Hoster] …") in the Console; nothing reaches the server. */
+    onLocalMessage: (String) -> Unit,
     onClearConsole: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -183,42 +190,27 @@ fun ConsoleScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Controls bar
+            // Controls bar: Start, or Stop + Restart while running, or Force stop while busy.
+            if (selectedServer != null && selectedServer.software == ServerSoftware.TMODLOADER) {
+                ServerRunButtons(
+                    state = runtimeSnapshot.state,
+                    isThisServer = isSelectedActive,
+                    startEnabled = !anyOtherRunning,
+                    onStart = { onStartServer(selectedServer) },
+                    onStop = onStopServer,
+                    onRestart = onRestartServer,
+                    onForceStop = onForceKillServer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isRunningOrStarting) {
-                    Button(
-                        onClick = onStopServer,
-                        enabled = runtimeSnapshot.state != ServerRunState.STOPPING,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                    ) {
-                        Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_stop))
-                    }
-                    if (runtimeSnapshot.state == ServerRunState.STOPPING) {
-                        OutlinedButton(onClick = onForceKillServer) {
-                            Text(stringResource(R.string.console_force_kill))
-                        }
-                    }
-                } else if (selectedServer != null) {
-                    // Start checks the runtime and tModLoader package itself (MainScreen).
-                    val canLaunch = selectedServer.software == ServerSoftware.TMODLOADER && !anyOtherRunning
-                    Button(
-                        onClick = { onStartServer(selectedServer) },
-                        enabled = canLaunch,
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_start))
-                    }
-                }
                 if (selectedServer != null && selectedServer.software.supportsMods) {
                     OutlinedButton(onClick = { onOpenMods(selectedServer) }) {
                         Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -284,6 +276,8 @@ fun ConsoleScreen(
                         )
                     }
                 } else {
+                    // Output can be selected and copied.
+                    SelectionContainer {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -294,7 +288,7 @@ fun ConsoleScreen(
                             val textColor = when {
                                 line.isError -> Color(0xFFFF8A80)
                                 line.text.startsWith("> ") -> Color(0xFFB4F04A)
-                                line.text.startsWith("[Hoster]") -> Color(0xFF80D8FF)
+                                line.text.startsWith(ConsoleCommands.APP_PREFIX) || line.text.startsWith("[Hoster]") -> Color(0xFF80D8FF)
                                 else -> Color(0xFFE3ECE0)
                             }
                             val formatted = if (line.timestamp.isNotEmpty()) {
@@ -310,6 +304,7 @@ fun ConsoleScreen(
                                 lineHeight = 16.sp,
                             )
                         }
+                    }
                     }
                 }
             }
@@ -341,11 +336,35 @@ fun ConsoleScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             // Command input bar
+            // A hint shows where the user is looking: the live console, or this server's last log.
+            fun showAppMessage(message: String) {
+                if (isSelectedActive) {
+                    onLocalMessage(message)
+                } else {
+                    val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                    historicalLines = historicalLines + ConsoleLine(stamp, message)
+                }
+            }
+
+            // `start` and `restart` are handled by the app (tModLoader has neither command).
             fun dispatchCommand() {
                 val trimmed = commandText.trim()
-                if (trimmed.isNotEmpty()) {
-                    onSendCommand(trimmed)
-                    commandText = ""
+                if (trimmed.isEmpty() || selectedServer == null) return
+                commandText = ""
+                when (
+                    val action = ConsoleCommands.interpret(
+                        input = trimmed,
+                        state = runtimeSnapshot.state,
+                        isSelectedServerActive = isSelectedActive,
+                        serverHasRestartCommand = runtimeSnapshot.serverHasRestartCommand,
+                    )
+                ) {
+                    is ConsoleCommandAction.SendToServer -> onSendCommand(action.line)
+                    ConsoleCommandAction.StartServer ->
+                        if (anyOtherRunning) showAppMessage(ConsoleCommands.HINT_OTHER_RUNNING) else onStartServer(selectedServer)
+                    ConsoleCommandAction.RestartServer -> onRestartServer()
+                    is ConsoleCommandAction.Hint -> showAppMessage(action.message)
+                    ConsoleCommandAction.Ignore -> Unit
                 }
             }
 
@@ -359,7 +378,7 @@ fun ConsoleScreen(
                     onValueChange = { commandText = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    enabled = isSelectedActive && runtimeSnapshot.state == ServerRunState.RUNNING,
+                    enabled = selectedServer != null,
                     placeholder = {
                         Text(
                             text = stringResource(R.string.console_command_placeholder),
@@ -371,9 +390,7 @@ fun ConsoleScreen(
                 )
                 IconButton(
                     onClick = { dispatchCommand() },
-                    enabled = isSelectedActive &&
-                        runtimeSnapshot.state == ServerRunState.RUNNING &&
-                        commandText.isNotBlank(),
+                    enabled = selectedServer != null && commandText.isNotBlank(),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,

@@ -72,7 +72,11 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.runtime.InstalledTmlVersion
-import com.tml.pockethoster.runtime.RuntimeEnvironment
+import android.widget.Toast
+import com.tml.pockethoster.data.TmlServerCopier
+import com.tml.pockethoster.service.ServerCopyController
+import com.tml.pockethoster.service.ServerCopyStatus
+import com.tml.pockethoster.ui.components.ServerCopyUi
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
 import com.tml.pockethoster.install.LinuxStartGate
@@ -118,6 +122,9 @@ fun MainScreen(
     val installStarter = rememberInstallStarter()
     val runtimeController = remember(context) { ServerRuntimeController(context) }
     val runtimeSnapshot by runtimeController.snapshot.collectAsState()
+    val copyJobs by ServerCopyController.state.collectAsState()
+    val copier = remember(context) { TmlServerCopier(context.filesDir) }
+    var copyPresent by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
     var migrationRevision by remember { mutableIntStateOf(0) }
     var servers by remember { mutableStateOf<List<ServerConfig>?>(null) }
@@ -147,7 +154,6 @@ fun MainScreen(
 
     var runtimeRefreshTick by remember { mutableIntStateOf(0) }
     var modsRefreshTick by remember { mutableIntStateOf(0) }
-    var runtimeStatus by remember { mutableStateOf(RuntimeEnvironment.inspectCoreClrStatus(context)) }
     var installedTmlVersions by remember { mutableStateOf<List<InstalledTmlVersion>>(emptyList()) }
     var pendingLaunchServer by remember { mutableStateOf<ServerConfig?>(null) }
 
@@ -212,8 +218,13 @@ fun MainScreen(
     // enabled or disabled beforehand from the Mods screen. While the Linux components are
     // missing the install dialog is showing (it cannot be dismissed); a missing tModLoader
     // package points to Installations and is never downloaded without the user's say.
-    // TODO(follow-up): Start still launches through the existing host; it moves to the Linux engine next.
+    // Start runs the server with the Linux (PRoot) engine from the server's own tModLoader copy;
+    // a server without one gets it copied first (with progress in the Console).
     fun requestStartServer(server: ServerConfig) {
+        (copyJobs[server.id] as? ServerCopyStatus.Copying)?.let {
+            Toast.makeText(context, context.getString(R.string.server_copy_wait, it.percent), Toast.LENGTH_SHORT).show()
+            return
+        }
         when (
             LinuxSetup.startGate(
                 isTModLoaderServer = server.software == ServerSoftware.TMODLOADER,
@@ -289,11 +300,16 @@ fun MainScreen(
 
     // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen
     LaunchedEffect(runtimeRefreshTick, showInstallations) {
-        val (status, pkgs) = withContext(Dispatchers.IO) {
-            RuntimeEnvironment.inspectCoreClrStatus(context) to packageManager.listInstalledTmlVersions()
+        installedTmlVersions = withContext(Dispatchers.IO) { packageManager.listInstalledTmlVersions() }
+    }
+
+    // Which tModLoader servers already hold their own tModLoader copy (read from disk), merged
+    // with copies running now, for the server cards.
+    LaunchedEffect(servers, copyJobs, runtimeSnapshot.state) {
+        val list = servers ?: return@LaunchedEffect
+        copyPresent = withContext(Dispatchers.IO) {
+            list.filter { it.software == ServerSoftware.TMODLOADER }.associate { it.id to copier.isCopyPresent(it.id) }
         }
-        runtimeStatus = status
-        installedTmlVersions = pkgs
     }
 
     LaunchedEffect(selectedServerId, servers) {
@@ -376,7 +392,7 @@ fun MainScreen(
         ModsScreen(
             servers = moddableServers,
             selectedServer = activeModServer,
-            coreClrReady = runtimeStatus.isCoreClrReady,
+            linuxReady = linuxSetup.allInstalled,
             openOnWorkshop = modsOpenedForWorkshop,
             onSelectServer = { modsServerId = it.id },
             onOpenFiles = { server ->
@@ -404,6 +420,8 @@ fun MainScreen(
                 onServerCreated = { created ->
                     servers = listOf(created) + (servers ?: emptyList())
                     modsRefreshTick++
+                    // Each tModLoader server gets its own full copy of the installed tModLoader.
+                    ServerCopyController.start(context, created)
                 },
                 onDone = {
                     stateHolder.removeState(CREATE_STATE_KEY)
@@ -447,10 +465,12 @@ fun MainScreen(
             isActiveServer = isThisActive,
             runState = runtimeSnapshot.state,
             anotherServerRunning = anyServerActive && !isThisActive,
-            coreClrReady = runtimeStatus.isCoreClrReady,
+            linuxReady = linuxSetup.allInstalled,
             hasTmlInstalled = installedTmlVersions.isNotEmpty(),
             onStartServer = { requestStartServer(selectedServer) },
             onStopServer = { runtimeController.stopServer() },
+            onRestartServer = { runtimeController.restartServer() },
+            onForceStopServer = { runtimeController.forceKillServer() },
             onOpenMods = { openModsFor(selectedServer) },
             onOpenConsole = {
                 consoleServerId = selectedServer.id
@@ -543,21 +563,28 @@ fun MainScreen(
                                         },
                                         onOpenServerSettings = { selectedSettingsServerId = it.id },
                                         runtimeSnapshot = runtimeSnapshot,
-                                        coreClrReady = runtimeStatus.isCoreClrReady,
+                                        linuxReady = linuxSetup.allInstalled,
                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
+                                        copyStates = serverCopyStates(serverList, copyPresent, copyJobs),
+                                        onStartServer = ::requestStartServer,
+                                        onStopServer = { runtimeController.stopServer() },
+                                        onRestartServer = { runtimeController.restartServer() },
+                                        onForceStopServer = { runtimeController.forceKillServer() },
                                     )
                                     MainTab.Console -> ConsoleScreen(
                                         servers = serverList,
                                         selectedServer = activeConsoleServer,
                                         onSelectServer = { consoleServerId = it.id },
                                         runtimeSnapshot = runtimeSnapshot,
-                                        coreClrReady = runtimeStatus.isCoreClrReady,
+                                        linuxReady = linuxSetup.allInstalled,
                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
                                         onOpenMods = { server -> openModsFor(server) },
                                         onStartServer = ::requestStartServer,
                                         onStopServer = { runtimeController.stopServer() },
+                                        onRestartServer = { runtimeController.restartServer() },
                                         onForceKillServer = { runtimeController.forceKillServer() },
                                         onSendCommand = { runtimeController.sendCommand(it) },
+                                        onLocalMessage = { runtimeController.appendLocalLine(it) },
                                         onClearConsole = { runtimeController.clearLocalConsole() },
                                     )
                                     MainTab.Files -> FilesScreen(
@@ -593,6 +620,19 @@ fun MainScreen(
 }
 
 private const val CREATE_STATE_KEY = "create-server-wizard"
+
+/** Per-server copy state for the cards: a running copy wins over what is on disk. */
+internal fun serverCopyStates(
+    servers: List<ServerConfig>,
+    present: Map<String, Boolean>,
+    jobs: Map<String, ServerCopyStatus>,
+): Map<String, ServerCopyUi> = servers.associate { server ->
+    server.id to when (val job = jobs[server.id]) {
+        is ServerCopyStatus.Copying -> ServerCopyUi.Copying(job.percent)
+        is ServerCopyStatus.Failed -> if (present[server.id] == true) ServerCopyUi.Present else ServerCopyUi.Failed(job.message)
+        else -> if (present[server.id] == true) ServerCopyUi.Present else ServerCopyUi.Missing
+    }
+}
 
 @Composable
 private fun FloatingBottomNav(

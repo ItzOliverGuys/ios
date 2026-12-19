@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -47,11 +47,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Cache PRoot build
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: proot-out
           key: proot-${{ env.NDK_VERSION }}-${{ hashFiles('native/proot/**') }}
@@ -95,10 +95,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
@@ -119,9 +119,76 @@ jobs:
           path: runtime-check-out/
           if-no-files-found: error
 
+  hide-android:
+    name: Build hide_android.so (linux-aarch64) and test it
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install aarch64 cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu file
+
+      - name: Build hide_android.so for linux-aarch64 (glibc)
+        run: |
+          mkdir -p hide-android-out
+          aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Werror \
+            -o hide-android-out/hide_android.so native/hide_android/hide_android.c -ldl
+          aarch64-linux-gnu-strip --strip-unneeded hide-android-out/hide_android.so
+
+      - name: Verify it is an AArch64 ELF shared object
+        run: |
+          file hide-android-out/hide_android.so
+          readelf -h hide-android-out/hide_android.so | grep -E 'Class|Type|Machine'
+          file hide-android-out/hide_android.so | grep -q 'ELF 64-bit LSB shared object, ARM aarch64'
+          readelf -h hide-android-out/hide_android.so | grep -q 'DYN (Shared object file)'
+          readelf --dyn-syms --wide hide-android-out/hide_android.so | grep -E ' (stat|__xstat64|statx|access|open|opendir|readlink)$'
+          sha256sum hide-android-out/hide_android.so | tee hide-android-out/SHA256SUMS
+
+      - name: Test the same source natively (x86_64)
+        run: |
+          gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /tmp/hide_android_x64.so native/hide_android/hide_android.c -ldl
+          gcc -O2 -Wall -o /tmp/test_hide_android native/hide_android/test_hide_android.c
+          # Default list: a real /data and /system/build.prop, as on Android.
+          sudo mkdir -p /data /system
+          sudo touch /data/child.txt /system/build.prop
+          sudo chmod -R a+rX /data /system
+          /tmp/test_hide_android visible /data /system/build.prop
+          LD_PRELOAD=/tmp/hide_android_x64.so /tmp/test_hide_android hidden /data /system/build.prop /data/child.txt
+          # HIDE_ANDROID_PATHS replaces the list.
+          mkdir -p /tmp/fake/data && touch /tmp/fake/build.prop /tmp/fake/data/keep.txt
+          HIDE_ANDROID_PATHS=/tmp/fake/data:/tmp/fake/build.prop LD_PRELOAD=/tmp/hide_android_x64.so \
+            /tmp/test_hide_android hidden /tmp/fake/data /tmp/fake/build.prop /tmp/fake/data/keep.txt
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: MonoMod sees Android without the shim and Linux with it
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_NOLOGO: '1'
+        run: |
+          dotnet build native/hide_android/monomod-check/MonoModCheck.csproj -c Release -o /tmp/mmcheck
+          dotnet /tmp/mmcheck/MonoModCheck.dll | tee /tmp/without.txt
+          LD_PRELOAD=/tmp/hide_android_x64.so dotnet /tmp/mmcheck/MonoModCheck.dll | tee /tmp/with.txt
+          grep -q 'PlatformDetection.OS=Android' /tmp/without.txt
+          grep -q 'PlatformDetection.OS=Linux' /tmp/with.txt
+
+      - name: Upload hide_android.so
+        uses: actions/upload-artifact@v7
+        with:
+          name: hide-android-aarch64
+          path: hide-android-out/
+          if-no-files-found: error
+
   build-apk:
     name: Build ${{ matrix.abi }} Debug APK
-    needs: [unit-tests, proot, runtime-check]
+    needs: [unit-tests, proot, runtime-check, hide-android]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -132,10 +199,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download PRoot binaries
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: proot-arm64-v8a
           path: proot-artifact
@@ -146,27 +213,37 @@ jobs:
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
 
       - name: Download runtime check program
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: runtime-check
           path: app/src/main/assets/runtime-check
 
+      - name: Download hide_android.so into the APK assets
+        uses: actions/download-artifact@v8
+        with:
+          name: hide-android-aarch64
+          path: app/src/main/assets/linux
+
+      - name: Keep only the shim in assets/linux
+        run: rm -f app/src/main/assets/linux/SHA256SUMS && ls -la app/src/main/assets/linux
+
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup .NET 10 SDK (for Steam Workshop bridge)
+      - name: Setup .NET 8 SDK (for Steam Workshop bridge)
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '8.0.x'
 
-      - name: Publish SteamKit2 Workshop bridge
+      - name: Publish SteamKit2 Workshop bridge (net8.0, framework-dependent, runs on linux-arm64 .NET 8)
         run: |
           dotnet publish workshop-bridge/PocketHoster.Workshop.csproj \
             -c Release \
             -o workshop-bridge/publish
+          grep -q '"tfm": "net8.0"' workshop-bridge/publish/PocketHoster.Workshop.runtimeconfig.json
 
       - name: Accept Android SDK licenses
         run: |
@@ -193,6 +270,8 @@ jobs:
         run: |
           unzip -l app/build/outputs/apk/debug/*.apk | grep -E 'lib/arm64-v8a/libproot(-loader)?\.so'
           unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/runtime-check/RuntimeCheck.dll'
+          unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/linux/hide_android.so'
+          unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/workshop/workshop.zip'
           test "$(unzip -l app/build/outputs/apk/debug/*.apk | grep -cE 'lib/arm64-v8a/libproot(-loader)?\.so')" = 2
 
       - name: Upload APK
@@ -205,16 +284,16 @@ jobs:
 
   instrumented-tests:
     name: Instrumented tests (emulator)
-    needs: [unit-tests, proot, runtime-check]
+    needs: [unit-tests, proot, runtime-check, hide-android]
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download PRoot binaries
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: proot-arm64-v8a
           path: proot-artifact
@@ -225,13 +304,22 @@ jobs:
           cp proot-artifact/proot-out/arm64-v8a/libproot.so proot-artifact/proot-out/arm64-v8a/libproot-loader.so app/src/main/jniLibs/arm64-v8a/
 
       - name: Download runtime check program
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: runtime-check
           path: app/src/main/assets/runtime-check
 
+      - name: Download hide_android.so into the APK assets
+        uses: actions/download-artifact@v8
+        with:
+          name: hide-android-aarch64
+          path: app/src/main/assets/linux
+
+      - name: Keep only the shim in assets/linux
+        run: rm -f app/src/main/assets/linux/SHA256SUMS && ls -la app/src/main/assets/linux
+
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -259,7 +347,7 @@ jobs:
           df -h /
 
       - name: Run instrumented tests on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 34
           target: default

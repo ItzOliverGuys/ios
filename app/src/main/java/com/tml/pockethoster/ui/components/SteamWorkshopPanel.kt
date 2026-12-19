@@ -117,7 +117,7 @@ fun SteamWorkshopPanel(
     server: ServerConfig,
     serverMemory: ServerModMemoryState,
     installedModIdsLower: Set<String>,
-    coreClrReady: Boolean,
+    linuxReady: Boolean,
     onImportLocalPlugin: (() -> Unit)? = null,
     onItemInstalled: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -154,8 +154,8 @@ fun SteamWorkshopPanel(
 
     val bridgeBundled = remember(context) { WorkshopBridgeClient.isBridgeBundled(context) }
 
-    LaunchedEffect(activeAppId, activeCategory, selectedSort, submittedSearch, page, reloadNonce, coreClrReady) {
-        if (!coreClrReady || !bridgeBundled) return@LaunchedEffect
+    LaunchedEffect(activeAppId, activeCategory, selectedSort, submittedSearch, page, reloadNonce, linuxReady) {
+        if (!linuxReady || !bridgeBundled) return@LaunchedEffect
         isLoading = true
         errorMessage = null
         val trimmed = submittedSearch.trim()
@@ -321,7 +321,7 @@ fun SteamWorkshopPanel(
             }
         }
 
-        if (!coreClrReady || !bridgeBundled) {
+        if (!linuxReady || !bridgeBundled) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -333,7 +333,7 @@ fun SteamWorkshopPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = if (!coreClrReady) {
+                        text = if (!linuxReady) {
                             "Steam Workshop unavailable"
                         } else {
                             "Workshop Bridge Not Bundled"
@@ -342,8 +342,8 @@ fun SteamWorkshopPanel(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (!coreClrReady) {
-                            "The Steam Workshop browser still runs on the Android CoreCLR runtime, which the app no longer installs. Add mods from .tmod files meanwhile."
+                        text = if (!linuxReady) {
+                            "Steam Workshop runs in the Linux environment. Install the required Linux components (Debian 13, .NET 8 and its dependencies) first; meanwhile add mods from .tmod files."
                         } else {
                             "This APK was built without PocketHoster.Workshop.dll. Build via GitHub Actions or run dotnet publish on workshop-bridge/."
                         },

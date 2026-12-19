@@ -1,6 +1,5 @@
 package com.tml.pockethoster.service
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,32 +15,48 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.PowerManager
-import android.os.Process
 import android.os.RemoteException
 import com.tml.pockethoster.MainActivity
 import com.tml.pockethoster.data.ModRepository
+import com.tml.pockethoster.data.NotEnoughSpaceException
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.data.TmlServerCopier
+import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerSoftware
-import com.tml.pockethoster.runtime.AndroidCryptoSupport
-import com.tml.pockethoster.runtime.CoreClrNativeHost
-import com.tml.pockethoster.runtime.CoreClrSource
-import com.tml.pockethoster.runtime.RuntimeEnvironment
+import com.tml.pockethoster.install.InstallLayout
+import com.tml.pockethoster.install.ManifestStore
+import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.ProcessTree
+import com.tml.pockethoster.linux.ProotAvailability
+import com.tml.pockethoster.linux.ProotRunner
+import com.tml.pockethoster.linux.TmlLinuxLaunch
 import com.tml.pockethoster.runtime.TmlPackageManager
 import java.io.File
 import java.io.FileWriter
+import java.io.InputStream
+import java.io.OutputStreamWriter
 import java.io.PrintWriter
+import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Isolated `:server` ForegroundService that hosts `tModLoader.dll -server` inside
- * Android CoreCLR (downloaded on demand or bundled), using Oliver's server profiles and
- * private storage folders (`filesDir/servers/<serverId>/`).
+ * Isolated `:server` foreground service that runs a tModLoader dedicated server with the Linux
+ * (PRoot) engine: the server's own tModLoader copy (filesDir/servers/<id>/), the server's
+ * distribution (Debian 13 by default), the shared .NET 8 linux-arm64 runtime and the
+ * hide_android.so preload. See [TmlLinuxLaunch] for the exact command.
+ *
+ * The Console shows the server's real stdout/stderr; typed commands go to its stdin. Stop sends
+ * `exit` (tModLoader saves the world, then exits) and kills the PRoot process tree if it has not
+ * exited after [STOP_TIMEOUT_MS]. Force stop kills the tree at once with SIGKILL. Restart is a
+ * Stop followed by a Start of the same server. App messages are prefixed "[Pocket Hoster]".
  */
 class ServerHostService : Service() {
     private val clients = CopyOnWriteArraySet<Messenger>()
@@ -50,52 +65,39 @@ class ServerHostService : Service() {
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     private val runningFlag = AtomicBoolean(false)
+    private val restartRequested = AtomicBoolean(false)
+    private val forceStopped = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var logWriter: PrintWriter? = null
 
-    @Volatile
-    private var currentState: ServerRunState = ServerRunState.STOPPED
-
-    @Volatile
-    private var activeServerId: String? = null
-
-    @Volatile
-    private var activeServerName: String? = null
-
-    @Volatile
-    private var startedAtMillis: Long = 0L
-
-    @Volatile
-    private var statusDetail: String? = null
-
-    @Volatile
-    private var lastExitCode: Int? = null
+    @Volatile private var process: Process? = null
+    @Volatile private var processPid: Int? = null
+    @Volatile private var stdin: Writer? = null
+    @Volatile private var currentState: ServerRunState = ServerRunState.STOPPED
+    @Volatile private var activeServerId: String? = null
+    @Volatile private var activeServerName: String? = null
+    @Volatile private var startedAtMillis: Long = 0L
+    @Volatile private var statusDetail: String? = null
+    @Volatile private var lastExitCode: Int? = null
+    @Volatile private var hasRestartCommand: Boolean = false
+    @Volatile private var activePort: Int = 0
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
-                ServerProcessProtocol.MSG_SUBSCRIBE -> {
-                    msg.replyTo?.let { client ->
-                        clients.add(client)
-                        sendSnapshotTo(client)
-                    }
+                ServerProcessProtocol.MSG_SUBSCRIBE -> msg.replyTo?.let { client ->
+                    clients.add(client)
+                    sendSnapshotTo(client)
                 }
-                ServerProcessProtocol.MSG_UNSUBSCRIBE -> {
-                    msg.replyTo?.let { clients.remove(it) }
-                }
+                ServerProcessProtocol.MSG_UNSUBSCRIBE -> msg.replyTo?.let { clients.remove(it) }
                 ServerProcessProtocol.MSG_SEND_COMMAND -> {
                     val cmd = msg.data.getString(ServerProcessProtocol.KEY_COMMAND)?.trim().orEmpty()
-                    if (cmd.isNotEmpty()) {
-                        handleConsoleCommand(cmd)
-                    }
+                    if (cmd.isNotEmpty()) handleConsoleCommand(cmd)
                 }
-                ServerProcessProtocol.MSG_REQUEST_STOP -> {
-                    requestGracefulStop()
-                }
-                ServerProcessProtocol.MSG_FORCE_KILL -> {
-                    forceTerminateProcess()
-                }
+                ServerProcessProtocol.MSG_REQUEST_STOP -> requestGracefulStop(restart = false)
+                ServerProcessProtocol.MSG_RESTART -> requestGracefulStop(restart = true)
+                ServerProcessProtocol.MSG_FORCE_KILL -> forceStop()
                 else -> super.handleMessage(msg)
             }
         }
@@ -114,18 +116,16 @@ class ServerHostService : Service() {
         when (intent?.action) {
             ServerProcessProtocol.ACTION_START_SERVER -> {
                 val serverId = intent.getStringExtra(ServerProcessProtocol.EXTRA_SERVER_ID)
-                if (!serverId.isNullOrBlank()) {
-                    startServerById(serverId)
-                }
+                if (!serverId.isNullOrBlank()) startServerById(serverId)
             }
-            ServerProcessProtocol.ACTION_STOP_SERVER -> {
-                requestGracefulStop()
-            }
+            ServerProcessProtocol.ACTION_STOP_SERVER -> requestGracefulStop(restart = false)
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        // The service is going away: never leave a server running without its host.
+        killProcessTree()
         releaseWakeLock()
         closeLogWriter()
         super.onDestroy()
@@ -133,214 +133,312 @@ class ServerHostService : Service() {
 
     private fun startServerById(serverId: String) {
         if (!runningFlag.compareAndSet(false, true)) {
-            appendLine("[Hoster] A server instance is already active in this process.", isError = true)
+            appendLine("$APP A server is already active.", isError = true)
             return
         }
-
-        val repository = ServerRepository(filesDir)
-        val server = repository.loadServer(serverId)
+        val server = ServerRepository(filesDir).loadServer(serverId)
         if (server == null) {
             runningFlag.set(false)
             updateState(ServerRunState.ERROR, "Server profile not found ($serverId)")
             stopSelf()
             return
         }
-
         activeServerId = server.id
         activeServerName = server.name
         startedAtMillis = System.currentTimeMillis()
         lastExitCode = null
+        hasRestartCommand = false
+        forceStopped.set(false)
+        restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
 
-        promoteToForeground(server.name, "Starting CoreCLR server...")
+        promoteToForeground(server.name, "Starting (Linux)…")
         acquireWakeLock()
         openLogWriter(ServerRuntimePaths.logsDir(filesDir, server.id))
-        updateState(ServerRunState.STARTING, "Preparing CoreCLR runtime...")
+        updateState(ServerRunState.STARTING, "Preparing the Linux environment…")
 
-        serverThread = Thread(
-            null,
-            { runServerLoop(repository, server.id) },
-            "PocketHoster-CoreCLR",
-            CORECLR_THREAD_STACK_BYTES,
-        ).apply {
+        serverThread = Thread({ runServerLoop(server.id) }, "PocketHoster-LinuxServer").apply {
             isDaemon = false
             start()
         }
     }
 
-    private fun runServerLoop(repository: ServerRepository, serverId: String) {
-        var exitCode = -1
+    private fun runServerLoop(serverId: String) {
         try {
-            val server = repository.loadServer(serverId)
-                ?: throw IllegalStateException("Server profile disappeared before launch.")
-
-            if (server.software != ServerSoftware.TMODLOADER) {
-                appendLine(
-                    "[Hoster] Vanilla Terraria dedicated server runtime is not integrated yet. " +
-                        "Create a tModLoader Dedicated Server profile to host with Android CoreCLR.",
-                    isError = true,
-                )
-                updateState(ServerRunState.ERROR, "Vanilla Terraria runtime not available yet")
-                return
-            }
-
-            val coreClrStatus = RuntimeEnvironment.inspectCoreClrStatus(this)
-            val abi = coreClrStatus.abiInfo
-            appendLine(
-                "[Hoster] Runtime ABI: ${abi.activeRuntimeAbi} " +
-                    "(.NET ${coreClrStatus.installedVersion ?: abi.expectedDotNetVersion} CoreCLR, " +
-                    "source=${coreClrStatus.source}, 64-bit=${abi.is64BitDevice})",
-                isError = false,
-            )
-
-            val coreClrDir = coreClrStatus.coreClrDir
-            if (!coreClrStatus.isCoreClrReady || coreClrDir == null) {
-                val reason = coreClrStatus.probeError
-                    ?: "Android CoreCLR is not installed. Open Profile → Android CoreCLR Runtime to download it."
-                appendLine("[Hoster] $reason", isError = true)
-                updateState(ServerRunState.ERROR, reason)
-                return
-            }
-
-            val pkgManager = TmlPackageManager(this)
-            val installedTml = pkgManager.resolveTmlVersion(server.version)
-            if (installedTml == null) {
-                val msg = "No tModLoader server package installed. Install one in Profile → Installations or Profile → Android CoreCLR Runtime."
-                appendLine("[Hoster] $msg", isError = true)
-                updateState(ServerRunState.ERROR, msg)
-                return
-            }
-
-            val bclDir = if (coreClrStatus.source == CoreClrSource.DOWNLOADED) {
-                coreClrDir
-            } else {
-                appendLine("[Hoster] Extracting/verifying bundled CoreCLR BCL (${abi.activeRuntimeAbi})...", isError = false)
-                pkgManager.ensureBclExtracted(abi.activeRuntimeAbi, abi.expectedDotNetVersion)
-            }
-
-            AndroidCryptoSupport.prepareAndLoadCryptoProvider(
-                context = this,
-                coreClrDir = coreClrDir,
-                abi = abi.activeRuntimeAbi,
-                installedVersion = coreClrStatus.installedVersion,
-                source = coreClrStatus.source,
-            )
-
-            ServerRuntimePaths.ensureSubdirectories(filesDir, server.id)
-            val configTxt = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server)
-            val saveDataDir = ServerRuntimePaths.saveDataDir(filesDir, server.id)
-            val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
-            val modRepo = ModRepository(ServerRuntimePaths.modsDir(filesDir, server.id))
-            val enabledMods = modRepo.readEnabledIds()
-            modRepo.memoryStore.recordLastRun(enabledMods)
-
-            appendLine("[Hoster] Using tModLoader ${installedTml.versionTag} (${installedTml.entryDll.name})", isError = false)
-            appendLine("[Hoster] World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
-            appendLine("[Hoster] Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "None (vanilla tModLoader)" else enabledMods.joinToString(", ")}", isError = false)
-            appendLine("[Hoster] Config: ${configTxt.absolutePath}", isError = false)
-
-            val launchArgs = listOf(
-                "-server",
-                "-config", configTxt.absolutePath,
-                "-tmlsavedirectory", saveDataDir.absolutePath,
-                "-nosteam",
-            )
-
-            val heapHardLimitHex = compute64BitHeapLimitHex()
-            updateState(ServerRunState.RUNNING, "Running on port ${server.world.port} · ${enabledMods.size} mod(s)")
-            updateNotification(server.name, "Running · Port ${server.world.port} · ${enabledMods.size} mod(s)")
-
-            exitCode = CoreClrNativeHost.runAssembly(
-                coreClrDir = coreClrDir,
-                nativeLibDir = File(applicationInfo.nativeLibraryDir),
-                workingDir = serverDir,
-                entryAssembly = installedTml.entryDll,
-                bclDir = bclDir,
-                tmlInstallDir = installedTml.installDir,
-                args = launchArgs,
-                is32BitRuntime = abi.activeRuntimeAbi == RuntimeEnvironment.ABI_ARM32,
-                gcHeapHardLimitHex = heapHardLimitHex,
-            ) { line, isErr ->
-                appendLine(line, isErr)
-            }
-
-            lastExitCode = exitCode
-            appendLine("[Hoster] Server exited with code $exitCode.", isError = exitCode != 0)
-            if (exitCode == 0 || currentState == ServerRunState.STOPPING) {
-                updateState(ServerRunState.STOPPED, "Stopped cleanly (exit $exitCode)")
-            } else {
-                updateState(ServerRunState.ERROR, "Exited with code $exitCode")
+            while (true) {
+                val exit = runOnce(serverId)
+                if (forceStopped.get()) {
+                    updateState(ServerRunState.STOPPED, "Force stopped")
+                    break
+                }
+                if (restartRequested.getAndSet(false) && exit != null) {
+                    appendLine("$APP Server stopped (exit $exit). Starting it again…", isError = false)
+                    startedAtMillis = System.currentTimeMillis()
+                    lastExitCode = null
+                    hasRestartCommand = false
+                    updateState(ServerRunState.STARTING, "Restarting…")
+                    updateNotification(activeServerName ?: "Server", "Restarting…")
+                    continue
+                }
+                if (exit != null) {
+                    lastExitCode = exit
+                    if (exit == 0 || currentState == ServerRunState.STOPPING) {
+                        updateState(ServerRunState.STOPPED, "Stopped (exit $exit)")
+                    } else {
+                        updateState(ServerRunState.ERROR, "Exited with code $exit")
+                    }
+                }
+                break
             }
         } catch (error: Throwable) {
-            appendLine("[Hoster] Fatal error: ${error.javaClass.simpleName}: ${error.message}", isError = true)
-            updateState(ServerRunState.ERROR, error.message ?: "Unexpected runtime failure")
+            appendLine("$APP Fatal error: ${error.javaClass.simpleName}: ${error.message}", isError = true)
+            updateState(ServerRunState.ERROR, error.message ?: "Unexpected failure")
         } finally {
+            killProcessTree()
             runningFlag.set(false)
             releaseWakeLock()
             closeLogWriter()
             stopForegroundCompat()
             stopSelf()
-            incomingHandler.postDelayed({
-                if (!runningFlag.get()) {
-                    Process.killProcess(Process.myPid())
-                }
-            }, 600L)
         }
     }
 
-    private fun compute64BitHeapLimitHex(): String? {
-        if (!Process.is64Bit()) return null
-        val am = getSystemService(ActivityManager::class.java) ?: return null
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
-        if (memInfo.totalMem <= 0L) return null
-        val mib = 1024L * 1024L
-        val targetMiB = ((memInfo.totalMem * 40L / 100L) / mib).toInt().coerceIn(512, 4096)
-        val roundedMiB = ((targetMiB / 256) * 256).coerceAtLeast(512)
-        return (roundedMiB.toLong() * mib).toString(16)
+    /** Prepares and runs the server once. Returns its exit code, or null when it never started. */
+    private fun runOnce(serverId: String): Int? {
+        val server = ServerRepository(filesDir).loadServer(serverId)
+            ?: return fail("Server profile disappeared before launch.")
+        if (server.software != ServerSoftware.TMODLOADER) {
+            return fail("The Linux engine runs tModLoader servers. Vanilla Terraria servers cannot be started yet.")
+        }
+        activePort = server.world.port
+
+        val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
+        val environment = LinuxTools.environment(this, distro)
+        (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+        }
+        val layout = InstallLayout(filesDir)
+        val installed = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
+        val dotnet = LinuxTools.dotnet8(installed)
+            ?: return fail(".NET 8 (linux-arm64) is not installed. Install it in Profile → Installations.")
+        val dotnetDir = File(filesDir, dotnet.relativePath)
+
+        val tml = TmlPackageManager(this).resolveTmlVersion(server.version)
+            ?: return fail("No tModLoader server package is installed. Install one in Profile → Installations.")
+
+        val copier = TmlServerCopier(filesDir)
+        if (!copier.isCopyPresent(server.id)) {
+            val sourceDir = tml.installDir
+            appendLine("$APP This server has no tModLoader copy yet. Copying tModLoader ${tml.versionTag} into its folder…", isError = false)
+            updateState(ServerRunState.STARTING, "Copying tModLoader…")
+            var lastTenth = -1
+            try {
+                val marker = copier.copy(server.id, tml.versionTag, sourceDir, isCancelled = { forceStopped.get() }) { p ->
+                    val tenth = p.percent / 10
+                    if (tenth != lastTenth) {
+                        lastTenth = tenth
+                        appendLine("$APP Copying tModLoader: ${p.percent}% (${p.filesDone}/${p.filesTotal} files, ${p.bytesDone / MIB}/${p.bytesTotal / MIB} MB)", isError = false)
+                        updateState(ServerRunState.STARTING, "Copying tModLoader · ${p.percent}%")
+                    }
+                }
+                appendLine("$APP Copied ${marker.files} files (${marker.bytes / MIB} MB).", isError = false)
+            } catch (e: NotEnoughSpaceException) {
+                return fail(e.message ?: "Not enough free space")
+            }
+            if (forceStopped.get()) return null
+        } else {
+            copier.readMarker(server.id)?.let { appendLine("$APP Using this server's own tModLoader ${it.version} copy.", isError = false) }
+        }
+
+        ServerRuntimePaths.ensureSubdirectories(filesDir, server.id)
+        val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TmlLinuxLaunch.SERVER_GUEST_DIR)
+        val shim = HideAndroidShim.ensure(File(filesDir, SHIM_DIR)) {
+            runCatching { assets.open(HideAndroidShim.ASSET_PATH) }.getOrNull()
+        }
+        val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
+        val modRepo = ModRepository(ServerRuntimePaths.modsDir(filesDir, server.id))
+        val enabledMods = modRepo.readEnabledIds()
+        modRepo.memoryStore.recordLastRun(enabledMods)
+
+        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, LinuxTools.totalRam(this))
+        appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
+        appendLine("$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
+        appendLine("$APP Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "none" else enabledMods.joinToString(", ")}", isError = false)
+        appendLine("$APP Config: ${config.name} · GC heap limit ${invocation.argv.firstOrNull { it.startsWith("DOTNET_GCHeapHardLimit=") }?.substringAfter('=')}", isError = false)
+        appendLine("$APP Guest command: ${invocation.guestCommand.joinToString(" ")}", isError = false)
+
+        killLeftoverFromPidFile()
+        environment.tmpDir.mkdirs()
+        val builder = ProcessBuilder(invocation.argv).directory(environment.tmpDir)
+        builder.environment().clear()
+        builder.environment().putAll(invocation.processEnv)
+        val started = try {
+            builder.start()
+        } catch (e: Exception) {
+            return fail("Could not start PRoot: ${e.message ?: e.javaClass.simpleName}")
+        }
+        process = started
+        processPid = pidOf(started)
+        stdin = OutputStreamWriter(started.outputStream, Charsets.UTF_8)
+        writePidFile(processPid)
+        updateState(ServerRunState.STARTING, "Starting tModLoader…")
+        updateNotification(server.name, "Starting · port ${server.world.port}")
+
+        val outPump = pump(started.inputStream, isError = false)
+        val errPump = pump(started.errorStream, isError = true)
+        val exit = started.waitFor()
+        outPump.join(3_000)
+        errPump.join(3_000)
+        killProcessTree()
+        process = null
+        processPid = null
+        runCatching { stdin?.close() }
+        stdin = null
+        pidFile().delete()
+        appendLine("$APP Server process exited with code $exit.", isError = exit != 0 && currentState != ServerRunState.STOPPING)
+        return exit
     }
+
+    private fun fail(message: String): Int? {
+        appendLine("$APP $message", isError = true)
+        updateState(ServerRunState.ERROR, message)
+        return null
+    }
+
+    private fun pump(stream: InputStream, isError: Boolean): Thread = Thread({
+        runCatching {
+            stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    appendLine(line, isError)
+                    if (ConsoleOutput.isServerStartedLine(line) && currentState == ServerRunState.STARTING) {
+                        updateState(ServerRunState.RUNNING, "Running on port $activePort")
+                        updateNotification(activeServerName ?: "Server", "Running · port $activePort")
+                    }
+                    if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
+                        hasRestartCommand = true
+                        updateState(currentState, statusDetail)
+                    }
+                }
+            }
+        }
+    }, if (isError) "server-stderr" else "server-stdout").apply {
+        isDaemon = true
+        start()
+    }
+
+    private fun writeStdin(line: String): Boolean = runCatching {
+        val w = stdin ?: return false
+        synchronized(w) {
+            w.write(line)
+            w.write("\n")
+            w.flush()
+        }
+        true
+    }.getOrDefault(false)
 
     private fun handleConsoleCommand(cmd: String) {
         appendLine("> $cmd", isError = false)
-        val ok = CoreClrNativeHost.sendStdinLine(cmd)
-        if (!ok) {
-            appendLine("[Hoster] Server stdin pipe is not open.", isError = true)
+        if (!writeStdin(cmd)) {
+            appendLine("$APP The server is not accepting commands right now.", isError = true)
+            return
         }
         if (cmd.equals("exit", ignoreCase = true) || cmd.equals("exit-nosave", ignoreCase = true)) {
-            updateState(ServerRunState.STOPPING, "Shutting down server...")
+            updateState(ServerRunState.STOPPING, "Shutting down…")
+            scheduleStopTimeout()
         }
     }
 
-    private fun requestGracefulStop() {
+    private fun requestGracefulStop(restart: Boolean) {
         if (!runningFlag.get()) {
             stopForegroundCompat()
             stopSelf()
             return
         }
-        updateState(ServerRunState.STOPPING, "Sending 'exit' to save and stop...")
-        updateNotification(activeServerName ?: "Server", "Saving & stopping...")
-        appendLine("[Hoster] Requesting graceful shutdown ('exit')...", isError = false)
-        CoreClrNativeHost.sendStdinLine("exit")
-        CoreClrNativeHost.closeStdin()
-
-        incomingHandler.postDelayed({
-            if (runningFlag.get()) {
-                appendLine("[Hoster] Shutdown timed out; terminating server process.", isError = true)
-                forceTerminateProcess()
-            }
-        }, 12_000L)
+        if (currentState == ServerRunState.STOPPING) return
+        restartRequested.set(restart)
+        if (restart) appendLine("$APP Restarting… sending 'exit' so the world is saved first.", isError = false)
+        else appendLine("$APP Stopping… sending 'exit' so the world is saved first.", isError = false)
+        updateState(ServerRunState.STOPPING, if (restart) "Saving, then restarting…" else "Saving & stopping…")
+        updateNotification(activeServerName ?: "Server", if (restart) "Restarting…" else "Saving & stopping…")
+        if (process == null) {
+            // Still preparing (copying tModLoader): nothing to save yet.
+            appendLine("$APP The server process has not started yet; cancelling.", isError = false)
+            restartRequested.set(false)
+            forceStopped.set(true)
+            return
+        }
+        if (!writeStdin("exit")) appendLine("$APP Could not send 'exit'; the server will be stopped.", isError = true)
+        scheduleStopTimeout()
     }
 
-    private fun forceTerminateProcess() {
-        appendLine("[Hoster] Force stopping server process.", isError = true)
-        updateState(ServerRunState.STOPPED, "Force stopped")
-        releaseWakeLock()
-        closeLogWriter()
-        stopForegroundCompat()
-        stopSelf()
+    private fun scheduleStopTimeout() {
+        val proc = process ?: return
         incomingHandler.postDelayed({
-            Process.killProcess(Process.myPid())
-        }, 150L)
+            if (process === proc && proc.isAlive) {
+                appendLine("$APP The server did not exit within ${STOP_TIMEOUT_MS / 1000} s; stopping its processes.", isError = true)
+                killProcessTree()
+            }
+        }, STOP_TIMEOUT_MS)
+    }
+
+    /** Kills the PRoot process tree at once (SIGKILL), without waiting for a save. */
+    private fun forceStop() {
+        if (!runningFlag.get()) return
+        appendLine("$APP Force stop: killing the server processes now (no save).", isError = true)
+        forceStopped.set(true)
+        restartRequested.set(false)
+        updateState(ServerRunState.STOPPING, "Force stopping…")
+        killProcessTree()
+    }
+
+    private fun killProcessTree() {
+        val proc = process
+        val pid = processPid
+        if (pid != null) {
+            val tree = runCatching { ProcessTree.descendants(pid, ProcessTree.snapshot()) }.getOrDefault(emptyList())
+            tree.forEach { runCatching { android.os.Process.sendSignal(it, SIGKILL) } }
+            runCatching { android.os.Process.sendSignal(pid, SIGKILL) }
+        }
+        if (proc != null && proc.isAlive) {
+            proc.destroyForcibly()
+            runCatching { proc.waitFor(3, TimeUnit.SECONDS) }
+        }
+    }
+
+    /** A server left running by a host process Android killed would hold the port: end it. */
+    private fun killLeftoverFromPidFile() {
+        val file = pidFile()
+        val pid = runCatching { file.readText().trim().toInt() }.getOrNull() ?: return
+        val cmd = ProcessTree.commandLine(pid)
+        if (cmd != null && cmd.contains(ProotRunner.PROOT_LIB)) {
+            appendLine("$APP Ending a server left running by an earlier session (pid $pid).", isError = false)
+            ProcessTree.descendants(pid, ProcessTree.snapshot()).forEach { runCatching { android.os.Process.sendSignal(it, SIGKILL) } }
+            runCatching { android.os.Process.sendSignal(pid, SIGKILL) }
+        }
+        file.delete()
+    }
+
+    private fun pidFile(): File = File(filesDir, "linux/run/server.pid")
+
+    private fun writePidFile(pid: Int?) {
+        pid ?: return
+        runCatching {
+            pidFile().parentFile?.mkdirs()
+            pidFile().writeText(pid.toString())
+        }
+    }
+
+    private fun pidOf(p: Process): Int? {
+        var c: Class<*>? = p.javaClass
+        while (c != null) {
+            runCatching {
+                val f = c.getDeclaredField("pid")
+                f.isAccessible = true
+                return (f.get(p) as Number).toInt()
+            }
+            c = c.superclass
+        }
+        return Regex("""pid=(\d+)""").find(p.toString())?.groupValues?.get(1)?.toIntOrNull()
     }
 
     private fun appendLine(text: String, isError: Boolean) {
@@ -349,36 +447,43 @@ class ServerHostService : Service() {
             text = text,
             isError = isError,
         )
+        var replaces = false
         synchronized(consoleLock) {
-            if (consoleRing.size >= MAX_CONSOLE_LINES) {
+            val last = consoleRing.peekLast()
+            if (last != null && ConsoleOutput.isProgressLine(last.text) && ConsoleOutput.isProgressLine(text)) {
+                consoleRing.removeLast()
+                replaces = true
+            } else if (consoleRing.size >= MAX_CONSOLE_LINES) {
                 consoleRing.removeFirst()
             }
             consoleRing.addLast(entry)
             logWriter?.println("[${entry.timestamp}]${if (isError) " [ERR]" else ""} ${entry.text}")
             logWriter?.flush()
         }
-
         val bundle = Bundle().apply {
             putString(ServerProcessProtocol.KEY_LINE_TIME, entry.timestamp)
             putString(ServerProcessProtocol.KEY_LINE_TEXT, entry.text)
             putBoolean(ServerProcessProtocol.KEY_LINE_ERR, entry.isError)
+            putBoolean(ServerProcessProtocol.KEY_LINE_REPLACES_LAST, replaces)
         }
         broadcastMessage(ServerProcessProtocol.MSG_CONSOLE_LINE, bundle)
+    }
+
+    private fun stateBundle(): Bundle = Bundle().apply {
+        putString(ServerProcessProtocol.KEY_SERVER_ID, activeServerId)
+        putString(ServerProcessProtocol.KEY_SERVER_NAME, activeServerName)
+        putString(ServerProcessProtocol.KEY_STATE, currentState.name)
+        putString(ServerProcessProtocol.KEY_DETAIL, statusDetail)
+        putLong(ServerProcessProtocol.KEY_STARTED_AT, startedAtMillis)
+        putBoolean(ServerProcessProtocol.KEY_HAS_EXIT_CODE, lastExitCode != null)
+        lastExitCode?.let { putInt(ServerProcessProtocol.KEY_EXIT_CODE, it) }
+        putBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, hasRestartCommand)
     }
 
     private fun updateState(newState: ServerRunState, detail: String?) {
         currentState = newState
         statusDetail = detail
-        val bundle = Bundle().apply {
-            putString(ServerProcessProtocol.KEY_SERVER_ID, activeServerId)
-            putString(ServerProcessProtocol.KEY_SERVER_NAME, activeServerName)
-            putString(ServerProcessProtocol.KEY_STATE, newState.name)
-            putString(ServerProcessProtocol.KEY_DETAIL, detail)
-            putLong(ServerProcessProtocol.KEY_STARTED_AT, startedAtMillis)
-            putBoolean(ServerProcessProtocol.KEY_HAS_EXIT_CODE, lastExitCode != null)
-            lastExitCode?.let { putInt(ServerProcessProtocol.KEY_EXIT_CODE, it) }
-        }
-        broadcastMessage(ServerProcessProtocol.MSG_STATE_CHANGED, bundle)
+        broadcastMessage(ServerProcessProtocol.MSG_STATE_CHANGED, stateBundle())
     }
 
     private fun sendSnapshotTo(client: Messenger) {
@@ -395,20 +500,11 @@ class ServerHostService : Service() {
                 errs[idx] = entry.isError
             }
         }
-
-        val bundle = Bundle().apply {
-            putString(ServerProcessProtocol.KEY_SERVER_ID, activeServerId)
-            putString(ServerProcessProtocol.KEY_SERVER_NAME, activeServerName)
-            putString(ServerProcessProtocol.KEY_STATE, currentState.name)
-            putString(ServerProcessProtocol.KEY_DETAIL, statusDetail)
-            putLong(ServerProcessProtocol.KEY_STARTED_AT, startedAtMillis)
-            putBoolean(ServerProcessProtocol.KEY_HAS_EXIT_CODE, lastExitCode != null)
-            lastExitCode?.let { putInt(ServerProcessProtocol.KEY_EXIT_CODE, it) }
+        val bundle = stateBundle().apply {
             putStringArrayList(ServerProcessProtocol.KEY_SNAPSHOT_LINES, lines)
             putStringArrayList(ServerProcessProtocol.KEY_SNAPSHOT_TIMES, times)
             putBooleanArray(ServerProcessProtocol.KEY_SNAPSHOT_ERRS, errs)
         }
-
         val msg = Message.obtain(null, ServerProcessProtocol.MSG_SNAPSHOT).apply { data = bundle }
         try {
             client.send(msg)
@@ -430,12 +526,8 @@ class ServerHostService : Service() {
 
     private fun ensureNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Dedicated Server Hosting",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Keeps the Android CoreCLR tModLoader dedicated server running in the background."
+        val channel = NotificationChannel(CHANNEL_ID, "Dedicated Server Hosting", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Keeps the tModLoader dedicated server (Linux engine) running in the background."
         }
         manager.createNotificationChannel(channel)
     }
@@ -444,29 +536,10 @@ class ServerHostService : Service() {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val openPending = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val stopIntent = Intent(this, ServerHostService::class.java).apply {
-            action = ServerProcessProtocol.ACTION_STOP_SERVER
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val stopAction = Notification.Action.Builder(
-            android.R.drawable.ic_media_pause,
-            "Stop",
-            stopPending,
-        ).build()
-
+        val openPending = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = Intent(this, ServerHostService::class.java).apply { action = ServerProcessProtocol.ACTION_STOP_SERVER }
+        val stopPending = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stopAction = Notification.Action.Builder(android.R.drawable.ic_media_pause, "Stop", stopPending).build()
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -498,29 +571,21 @@ class ServerHostService : Service() {
     private fun acquireWakeLock() {
         val pm = getSystemService(PowerManager::class.java) ?: return
         if (wakeLock == null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tMLPocketHoster:CoreClrServer").apply {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tMLPocketHoster:LinuxServer").apply {
                 setReferenceCounted(false)
             }
         }
-        if (wakeLock?.isHeld == false) {
-            wakeLock?.acquire(12 * 60 * 60 * 1000L)
-        }
+        if (wakeLock?.isHeld == false) wakeLock?.acquire(12 * 60 * 60 * 1000L)
     }
 
     private fun releaseWakeLock() {
-        runCatching {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        }
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
     }
 
     private fun openLogWriter(logsDir: File) {
         closeLogWriter()
         logsDir.mkdirs()
-        runCatching {
-            logWriter = PrintWriter(FileWriter(File(logsDir, "latest.log"), false), true)
-        }
+        runCatching { logWriter = PrintWriter(FileWriter(File(logsDir, "latest.log"), false), true) }
     }
 
     private fun closeLogWriter() {
@@ -529,9 +594,13 @@ class ServerHostService : Service() {
     }
 
     private companion object {
+        const val APP = ConsoleCommands.APP_PREFIX
         const val CHANNEL_ID = "pockethoster_server_channel"
         const val NOTIFICATION_ID = 4201
         const val MAX_CONSOLE_LINES = 600
-        const val CORECLR_THREAD_STACK_BYTES = 8L * 1024L * 1024L
+        const val STOP_TIMEOUT_MS = 45_000L
+        const val SIGKILL = 9
+        const val MIB = 1024L * 1024L
+        const val SHIM_DIR = "linux/tools/hide_android"
     }
 }
