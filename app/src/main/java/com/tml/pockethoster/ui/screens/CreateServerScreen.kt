@@ -83,7 +83,9 @@ import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
@@ -175,6 +177,9 @@ fun CreateServerScreen(
                     jobs = installs.jobs,
                     catalog = catalog.entries,
                     today = today,
+                    distroPackages = installs.distroPackages,
+                    packageInstallAvailable = installs.packageInstall is ProotAvailability.Available,
+                    packageInstallUnavailableReason = (installs.packageInstall as? ProotAvailability.Unavailable)?.reason,
                 ),
             )
         }
@@ -516,6 +521,14 @@ fun CreateServerScreen(
     )
 }
 
+/**
+ * Confirms and starts an install from the Recommendation card: a download through
+ * InstallationManager, or distribution packages through apt inside the Linux environment (also an
+ * InstallationManager job). Both ask for the notification permission exactly like Installations
+ * (shared [rememberInstallStarter]); a denied permission does not stop the install, which stays
+ * trackable in Profile → Installations. Readiness refreshes when the job finishes, because the
+ * install state flow (and with it the recommendation) is re-read then.
+ */
 @Composable
 private fun RecommendationInstallHost(
     pending: RequiredComponent?,
@@ -523,24 +536,51 @@ private fun RecommendationInstallHost(
     onResult: (String) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val starter = rememberInstallStarter()
     val component = pending ?: return
+    val setId = component.dependencySet
+    val distro = component.component
+    if (setId != null && distro != null) {
+        RecommendationPackagesDialog(
+            component = component,
+            onConfirm = {
+                onDone()
+                starter.start {
+                    InstallationsController.installDependencies(context, distro, setId) { result ->
+                        onResult(
+                            when (result) {
+                                is EnqueueResult.Enqueued -> context.getString(R.string.deps_install_started, setId.title, distro.displayName)
+                                is EnqueueResult.AlreadyRunning -> "${distro.displayName} already has an install in progress"
+                                is EnqueueResult.AlreadyInstalled -> "${setId.title} are already installed"
+                                is EnqueueResult.NotInstallable -> result.reason
+                            },
+                        )
+                    }
+                }
+            },
+            onDismiss = onDone,
+        )
+        return
+    }
     RecommendationInstallDialog(
         component = component,
         onConfirm = {
             onDone()
             val artifact = component.artifact ?: return@RecommendationInstallDialog
             // The same path as Profile → Installations: InstallationManager via the controller.
-            InstallationsController.install(context, artifact) { result ->
-                onResult(
-                    when (result) {
-                        is EnqueueResult.Enqueued -> context.getString(
-                            R.string.recommendation_install_started, artifact.component.displayName, artifact.version,
-                        )
-                        is EnqueueResult.AlreadyRunning -> "${artifact.component.displayName} already has an install in progress"
-                        is EnqueueResult.AlreadyInstalled -> "${artifact.component.displayName} ${artifact.version} is already installed"
-                        is EnqueueResult.NotInstallable -> result.reason
-                    },
-                )
+            starter.start {
+                InstallationsController.install(context, artifact) { result ->
+                    onResult(
+                        when (result) {
+                            is EnqueueResult.Enqueued -> context.getString(
+                                R.string.recommendation_install_started, artifact.component.displayName, artifact.version,
+                            )
+                            is EnqueueResult.AlreadyRunning -> "${artifact.component.displayName} already has an install in progress"
+                            is EnqueueResult.AlreadyInstalled -> "${artifact.component.displayName} ${artifact.version} is already installed"
+                            is EnqueueResult.NotInstallable -> result.reason
+                        },
+                    )
+                }
             }
         },
         onDismiss = onDone,

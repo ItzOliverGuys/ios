@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.navigation.MainScreen
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
@@ -13,6 +14,7 @@ import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
 class MainActivity : ComponentActivity() {
     /** Incremented each time a notification asks to open the Installations screen. */
     private val openInstallationsRequest = mutableIntStateOf(0)
+    private val openInstallationsJobId = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,7 +22,10 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             TMLPocketHosterTheme {
-                MainScreen(openInstallationsRequest = openInstallationsRequest.intValue)
+                MainScreen(
+                    openInstallationsRequest = openInstallationsRequest.intValue,
+                    openInstallationsJobId = openInstallationsJobId.value,
+                )
             }
         }
     }
@@ -33,6 +38,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action != ACTION_OPEN_INSTALLATIONS) return
+        // Every install notification names its job, so its details open (Resume included).
+        openInstallationsJobId.value = intent.getStringExtra(EXTRA_JOB_ID) ?: intent.getStringExtra(EXTRA_RESUME_JOB_ID)
         intent.getStringExtra(EXTRA_RESUME_JOB_ID)?.let { jobId ->
             // Resume from a notification: the app is now visible, so the service may start.
             InstallationsController.resume(this, jobId)
@@ -44,5 +51,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_INSTALLATIONS = "com.tml.pockethoster.action.OPEN_INSTALLATIONS"
         const val EXTRA_RESUME_JOB_ID = "resumeJobId"
+        const val EXTRA_JOB_ID = "jobId"
     }
 }

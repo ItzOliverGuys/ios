@@ -91,6 +91,8 @@ object InstallationsOverview {
         jobs: List<InstallJob>,
         device: DeviceInfo,
     ): List<InstallationSection> {
+        // Dependency jobs (apt inside a distribution) have their own lines (DependencyOverview).
+        val jobs = jobs.filter { it.isArchive }
         fun entry(c: ComponentId) = catalog?.firstOrNull { it.component == c }
         val lines = mutableListOf<InstallationLine>()
 

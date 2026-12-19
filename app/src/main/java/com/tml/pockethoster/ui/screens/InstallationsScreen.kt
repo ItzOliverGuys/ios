@@ -1,9 +1,6 @@
 package com.tml.pockethoster.ui.screens
 
-import android.Manifest
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.install.Bytes
 import com.tml.pockethoster.install.Compatibility
+import com.tml.pockethoster.install.DependencyLine
+import com.tml.pockethoster.install.DependencyOverview
 import com.tml.pockethoster.install.CompatibilityChecker
 import com.tml.pockethoster.install.DeviceInfo
 import com.tml.pockethoster.install.EnqueueResult
@@ -84,6 +83,7 @@ import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.service.InstallNotifications
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.rememberInstallStarter
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +95,8 @@ import kotlinx.coroutines.withContext
 fun InstallationsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A job a notification was tapped for: its details open once the screen has loaded. */
+    focusJobId: String? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -105,15 +107,11 @@ fun InstallationsScreen(
     var layout by remember { mutableStateOf<InstallLayout?>(null) }
     var detailsKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRemove by remember { mutableStateOf<Pair<InstallationLine, InstalledComponent>?>(null) }
-    var askedNotifications by rememberSaveable { mutableStateOf(false) }
     var notificationsAllowed by remember { mutableStateOf(InstallNotifications.canPost(context)) }
-    var pendingStart by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsAllowed = granted
-        pendingStart?.invoke()
-        pendingStart = null
-    }
+    var dependencyDetailsKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDependency by remember { mutableStateOf<DependencyLine?>(null) }
+    var focusHandled by rememberSaveable(focusJobId) { mutableStateOf(false) }
+    val starter = rememberInstallStarter { granted -> notificationsAllowed = granted }
 
     LaunchedEffect(Unit) {
         layout = withContext(Dispatchers.IO) { InstallationsController.manager(context).layout }
@@ -129,15 +127,31 @@ fun InstallationsScreen(
         device?.let { InstallationsOverview.build(catalog.entries, snapshot.installed, snapshot.jobs, it) }
     }
 
-    /** Asks for the notification permission once, on the first install the user starts. */
-    fun startWithNotifications(action: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !InstallNotifications.canPost(context) && !askedNotifications) {
-            askedNotifications = true
-            pendingStart = action
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    /** Asks for the notification permission once per app run (shared with the Create wizard). */
+    fun startWithNotifications(action: () -> Unit) = starter.start {
+        notificationsAllowed = starter.notificationsAllowed
+        action()
+    }
+
+    val dependencyLines = remember(snapshot) {
+        DependencyOverview.build(snapshot.installed, snapshot.distroPackages, snapshot.dependencyRecords, snapshot.jobs, snapshot.packageInstall)
+    }
+
+    // Opening from a notification shows that job's details.
+    LaunchedEffect(focusJobId, sections, dependencyLines) {
+        if (focusJobId == null || focusHandled || sections == null) return@LaunchedEffect
+        val job = snapshot.jobs.firstOrNull { it.id == focusJobId } ?: return@LaunchedEffect
+        if (job.isDependency) {
+            dependencyLines.firstOrNull { it.key == job.installKey }?.let { dependencyDetailsKey = it.key }
         } else {
-            notificationsAllowed = InstallNotifications.canPost(context)
-            action()
+            sections?.flatMap { it.lines }?.firstOrNull { line -> line.job?.id == job.id || line.component == job.component }?.let { detailsKey = it.key }
+        }
+        focusHandled = true
+    }
+
+    fun installDependencies(line: DependencyLine) = startWithNotifications {
+        InstallationsController.installDependencies(context, line.set.distro, line.set.id) { result ->
+            scope.launch { snackbar.showSnackbar(dependencyEnqueueMessage(result, line)) }
         }
     }
 
@@ -203,6 +217,21 @@ fun InstallationsScreen(
                 item(key = "device") {
                     DeviceCard(device = device, installed = snapshot.installed, notificationsAllowed = notificationsAllowed)
                 }
+                if (dependencyLines.isNotEmpty()) {
+                    item(key = "header-dependencies") {
+                        DependenciesHeader()
+                    }
+                    items(dependencyLines, key = { "dep-${it.key}" }) { line ->
+                        DependencyCard(
+                            line = line,
+                            onInstall = { pendingDependency = line },
+                            onRetry = { pendingDependency = line },
+                            onCancel = { line.job?.let { InstallationsController.cancel(context, it.id) } },
+                            onResume = { line.job?.let { j -> startWithNotifications { InstallationsController.resume(context, j.id) } } },
+                            onDetails = { dependencyDetailsKey = line.key },
+                        )
+                    }
+                }
                 sections?.forEach { section ->
                     item(key = "header-${section.category.name}") {
                         Text(
@@ -245,6 +274,33 @@ fun InstallationsScreen(
                 onRemove = { installed -> pendingRemove = detailsLine to installed },
             )
         }
+    }
+
+    dependencyLines.firstOrNull { it.key == dependencyDetailsKey }?.let { line ->
+        ModalBottomSheet(
+            onDismissRequest = { dependencyDetailsKey = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            DependencyDetailsSheet(
+                line = line,
+                onInstall = {
+                    dependencyDetailsKey = null
+                    pendingDependency = line
+                },
+                onCancel = { line.job?.let { InstallationsController.cancel(context, it.id) } },
+            )
+        }
+    }
+
+    pendingDependency?.let { line ->
+        DependencyInstallDialog(
+            line = line,
+            onConfirm = {
+                pendingDependency = null
+                installDependencies(line)
+            },
+            onDismiss = { pendingDependency = null },
+        )
     }
 
     pendingRemove?.let { (line, installed) ->

@@ -65,6 +65,8 @@ fun MainScreen(
     modifier: Modifier = Modifier,
     /** Changes each time a notification asks to open the Installations screen. */
     openInstallationsRequest: Int = 0,
+    /** The job whose notification was tapped; its details open in Installations. */
+    openInstallationsJobId: String? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val repository = remember(context) {
@@ -136,6 +138,7 @@ fun MainScreen(
         InstallationsScreen(
             onBack = { showInstallations = false },
             modifier = modifier,
+            focusJobId = openInstallationsJobId,
         )
         return
     }
@@ -196,6 +199,7 @@ fun MainScreen(
             },
             onBack = { selectedServerId = null },
             modifier = modifier,
+            onOpenInstallations = { showInstallations = true },
         )
         return
     }

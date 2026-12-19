@@ -1,0 +1,192 @@
+package com.tml.pockethoster.linux
+
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Where an output line came from. */
+enum class OutputStream { STDOUT, STDERR }
+
+/** The outcome of one guest command. Output is kept up to [GuestRunner.MAX_CAPTURE] chars each. */
+data class GuestResult(
+    val command: List<String>,
+    val exitCode: Int?,
+    val stdout: String,
+    val stderr: String,
+    val timedOut: Boolean = false,
+    val cancelled: Boolean = false,
+    /** Set when the command could not be started at all (e.g. PRoot missing). */
+    val startError: String? = null,
+    val durationMillis: Long = 0,
+) {
+    val ok: Boolean get() = exitCode == 0 && !timedOut && !cancelled && startError == null
+
+    /** One line for job details: what failed and why. */
+    fun describe(): String = when {
+        startError != null -> "Could not start: $startError"
+        timedOut -> "Timed out: ${command.joinToString(" ")}"
+        cancelled -> "Cancelled: ${command.joinToString(" ")}"
+        else -> "Exit code $exitCode: ${command.joinToString(" ")}"
+    }
+}
+
+/** Cooperative cancellation shared with the job that started a command. */
+fun interface CancelSignal {
+    fun isCancelled(): Boolean
+}
+
+/**
+ * Runs a command inside one installed distribution. The app's only implementation is
+ * [ProotRunner]; unit tests use fakes, so nothing in CI ever touches a real package manager.
+ */
+interface GuestRunner {
+    fun run(
+        command: List<String>,
+        guestEnv: Map<String, String> = emptyMap(),
+        timeoutMillis: Long = DEFAULT_TIMEOUT,
+        cancel: CancelSignal = CancelSignal { false },
+        onLine: (OutputStream, String) -> Unit = { _, _ -> },
+    ): GuestResult
+
+    companion object {
+        const val DEFAULT_TIMEOUT = 10 * 60 * 1000L
+        const val MAX_CAPTURE = 256 * 1024
+    }
+}
+
+/** Why PRoot cannot run on this device or build. */
+sealed class ProotAvailability {
+    data object Available : ProotAvailability()
+    data class Unavailable(val reason: String) : ProotAvailability()
+}
+
+/**
+ * Starts PRoot as a child process with [ProcessBuilder] and captures stdout/stderr line by line.
+ * A timeout or a cancel destroys PRoot (SIGTERM, then SIGKILL after a grace period); because
+ * PRoot is started with `--kill-on-exit` its guest processes die with it, so nothing is left
+ * running. Only commands inside the distribution are run; this class never runs anything on the
+ * Android host except PRoot itself.
+ */
+class ProotRunner(
+    val environment: ProotEnvironment,
+    private val supportedAbis: List<String>,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : GuestRunner {
+
+    fun availability(): ProotAvailability = availability(environment, supportedAbis)
+
+    override fun run(
+        command: List<String>,
+        guestEnv: Map<String, String>,
+        timeoutMillis: Long,
+        cancel: CancelSignal,
+        onLine: (OutputStream, String) -> Unit,
+    ): GuestResult {
+        val start = clock()
+        (availability() as? ProotAvailability.Unavailable)?.let {
+            return GuestResult(command, null, "", "", startError = it.reason)
+        }
+        environment.tmpDir.mkdirs()
+        val invocation = ProotCommandBuilder.build(environment, command, guestEnv)
+        val builder = ProcessBuilder(invocation.argv).directory(environment.tmpDir)
+        builder.environment().clear()
+        builder.environment().putAll(invocation.processEnv)
+        val process = try {
+            builder.start()
+        } catch (e: Exception) {
+            return GuestResult(command, null, "", "", startError = e.message ?: e.javaClass.simpleName)
+        }
+        process.outputStream.close()
+        val out = Capture()
+        val err = Capture()
+        val tOut = pump(process.inputStream, out) { onLine(OutputStream.STDOUT, it) }
+        val tErr = pump(process.errorStream, err) { onLine(OutputStream.STDERR, it) }
+        var timedOut = false
+        var cancelled = false
+        while (true) {
+            if (process.waitFor(200, TimeUnit.MILLISECONDS)) break
+            if (cancel.isCancelled()) {
+                cancelled = true
+                break
+            }
+            if (clock() - start > timeoutMillis) {
+                timedOut = true
+                break
+            }
+        }
+        if (timedOut || cancelled) destroy(process)
+        tOut.join(2_000)
+        tErr.join(2_000)
+        return GuestResult(
+            command = command,
+            exitCode = if (process.isAlive) null else process.exitValue(),
+            stdout = out.text(),
+            stderr = err.text(),
+            timedOut = timedOut,
+            cancelled = cancelled,
+            durationMillis = clock() - start,
+        )
+    }
+
+    private fun destroy(process: Process) {
+        process.destroy()
+        if (!process.waitFor(3, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            process.waitFor(3, TimeUnit.SECONDS)
+        }
+    }
+
+    private class Capture {
+        private val sb = StringBuilder()
+        private val truncated = AtomicBoolean(false)
+
+        @Synchronized
+        fun add(line: String) {
+            if (sb.length + line.length + 1 > GuestRunner.MAX_CAPTURE) {
+                // Keep the end of the output: that is where errors are.
+                val drop = (sb.length + line.length + 1) - GuestRunner.MAX_CAPTURE
+                sb.delete(0, minOf(drop, sb.length))
+                truncated.set(true)
+            }
+            sb.append(line).append('\n')
+        }
+
+        @Synchronized
+        fun text(): String = (if (truncated.get()) "[earlier output truncated]\n" else "") + sb.toString()
+    }
+
+    private fun pump(stream: InputStream, capture: Capture, onLine: (String) -> Unit): Thread =
+        Thread({
+            runCatching {
+                stream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        capture.add(line)
+                        runCatching { onLine(line) }
+                    }
+                }
+            }
+        }, "proot-output").apply {
+            isDaemon = true
+            start()
+        }
+
+    companion object {
+        const val PRIMARY_ABI = "arm64-v8a"
+        const val PROOT_LIB = "libproot.so"
+        const val LOADER_LIB = "libproot-loader.so"
+
+        fun availability(env: ProotEnvironment, supportedAbis: List<String>, checkRootfs: Boolean = true): ProotAvailability = when {
+            PRIMARY_ABI !in supportedAbis -> ProotAvailability.Unavailable(
+                "This device reports ${supportedAbis.joinToString().ifEmpty { "no ABIs" }}; the bundled PRoot is built for arm64-v8a only",
+            )
+            !env.prootBinary.isFile -> ProotAvailability.Unavailable(
+                "PRoot ($PROOT_LIB) is not in this app build. Builds from CI include it; a local build needs native/proot/build-proot.sh",
+            )
+            !env.loaderBinary.isFile -> ProotAvailability.Unavailable("PRoot loader ($LOADER_LIB) is not in this app build")
+            checkRootfs && !File(env.rootfs, "usr").isDirectory ->
+                ProotAvailability.Unavailable("The Linux environment at ${env.rootfs.name} is not installed")
+            else -> ProotAvailability.Available
+        }
+    }
+}

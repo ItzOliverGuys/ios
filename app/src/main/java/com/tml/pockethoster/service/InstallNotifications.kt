@@ -53,7 +53,7 @@ object InstallNotifications {
             .setAutoCancel(spec.autoCancel)
             .setShowWhen(!spec.ongoing)
             .setCategory(if (spec.ongoing) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
-            .setContentIntent(openInstallations(context, spec.notificationId))
+            .setContentIntent(openInstallations(context, spec.notificationId, spec.jobId))
         if (spec.showProgress) builder.setProgress(NotificationSpec.PROGRESS_MAX, spec.progress, spec.indeterminate)
         if (!spec.isFailure && !spec.ongoing) builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && spec.ongoing) {
@@ -85,9 +85,10 @@ object InstallNotifications {
         context.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
     }
 
-    private fun openInstallations(context: Context, requestCode: Int): PendingIntent {
+    private fun openInstallations(context: Context, requestCode: Int, jobId: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             action = MainActivity.ACTION_OPEN_INSTALLATIONS
+            if (jobId.isNotEmpty()) putExtra(MainActivity.EXTRA_JOB_ID, jobId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

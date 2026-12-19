@@ -103,7 +103,7 @@ object CreateServerRequirements {
         ComponentId.DOTNET_RUNTIME,
         installed.filter { it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == RUNTIME_CHANNEL },
         jobs.filter {
-            it.component == ComponentId.DOTNET_RUNTIME &&
+            it.isArchive && it.component == ComponentId.DOTNET_RUNTIME &&
                 (it.channel ?: InstallationsOverview.channelOfVersion(it.version)) == RUNTIME_CHANNEL
         },
         RUNTIME_NAME,
@@ -119,7 +119,7 @@ object CreateServerRequirements {
             .map { it.version }
             .distinct()
             .sortedWith { a, b -> VersionOrder.compare(b, a) }
-        val componentJobs = jobs.filter { it.component == component }
+        val componentJobs = jobs.filter { it.component == component && it.isArchive }
         val active = componentJobs.filter { it.phase.active }.maxByOrNull { it.createdAtMillis }
         val percent = active?.takeIf { it.phase == JobPhase.DOWNLOADING }?.downloadFraction?.let { (it * 100).toInt() }
 

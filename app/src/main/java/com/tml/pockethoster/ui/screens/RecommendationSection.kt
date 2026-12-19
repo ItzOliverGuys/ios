@@ -156,7 +156,13 @@ internal fun RecommendationSection(
                     }
                     if (c.canInstall) {
                         TextButton(onClick = { onInstall(c) }) {
-                            Text(stringResource(R.string.recommendation_install, c.artifact?.version.orEmpty()))
+                            Text(
+                                if (c.dependencySet != null) {
+                                    stringResource(R.string.deps_install)
+                                } else {
+                                    stringResource(R.string.recommendation_install, c.artifact?.version.orEmpty())
+                                },
+                            )
                         }
                     }
                 }
@@ -244,6 +250,23 @@ internal fun RecommendationInstallDialog(
             )
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.recommendation_install_confirm)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Confirms an apt install of distribution packages from the Recommendation card. */
+@Composable
+internal fun RecommendationPackagesDialog(
+    component: RequiredComponent,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val distro = component.component?.displayName.orEmpty()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.deps_confirm_title, component.dependencySet?.title.orEmpty(), distro)) },
+        text = { Text(stringResource(R.string.deps_confirm_message, component.missingPackages.joinToString(), distro)) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.deps_install)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

@@ -378,4 +378,48 @@
         <item quantity="one">%1$d server</item>
         <item quantity="other">%1$d servers</item>
     </plurals>
+    <!-- Linux packages (apt inside a distribution, under PRoot) -->
+    <string name="deps_section">Linux packages</string>
+    <string name="deps_section_subtitle">Installed with apt inside each Linux environment, never on Android</string>
+    <string name="deps_size">%1$d packages · %2$s (dpkg Installed-Size)</string>
+    <string name="deps_missing">Missing: %1$s</string>
+    <string name="deps_install">Install packages</string>
+    <string name="deps_target">Linux environment</string>
+    <string name="deps_method">Method</string>
+    <string name="deps_method_value">apt-get install --no-install-recommends, under PRoot</string>
+    <string name="deps_added">Added by the app</string>
+    <string name="deps_added_value">%1$d packages, %2$s</string>
+    <string name="deps_verified_at">Last verified</string>
+    <string name="deps_packages">Packages</string>
+    <string name="deps_not_installed">Not installed</string>
+    <string name="deps_verification">Verification</string>
+    <string name="deps_last_job">Last install</string>
+    <string name="deps_confirm_title">Install %1$s in %2$s?</string>
+    <string name="deps_confirm_message">apt will download and install %1$s inside %2$s from the distribution\'s own package servers. Nothing is installed on Android itself. Downloads continue in the background with a notification.</string>
+    <string name="deps_install_started">Installing %1$s in %2$s</string>
+
+    <!-- Readiness (device checks, separate from compatibility data) -->
+    <string name="readiness_title">Readiness on this device</string>
+    <string name="readiness_loading">Checking…</string>
+    <string name="readiness_compat">Compatibility data</string>
+    <string name="readiness_software">Software</string>
+    <string name="readiness_distro">Linux environment</string>
+    <string name="readiness_none">None</string>
+    <string name="readiness_cpu">CPU architecture</string>
+    <string name="readiness_runtime">Runtime</string>
+    <string name="readiness_packages">Packages</string>
+    <string name="readiness_packages_all">All %1$d installed</string>
+    <string name="readiness_packages_missing">Missing: %1$s</string>
+    <string name="readiness_natives">Native libraries</string>
+    <string name="readiness_last_verified">Last verified</string>
+    <string name="readiness_never">Never</string>
+    <string name="readiness_show_checks">Show checks</string>
+    <string name="readiness_hide_checks">Hide checks</string>
+    <string name="readiness_check_now">Check now</string>
+
+    <!-- Open-source notices -->
+    <string name="oss_title">Open-source notices</string>
+    <string name="oss_entry_description">PRoot and libtalloc licenses and source code</string>
+    <string name="oss_view_license">View license</string>
+    <string name="oss_close">Close</string>
 </resources>

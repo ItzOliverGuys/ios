@@ -7,6 +7,15 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import com.tml.pockethoster.linux.CancelSignal
+import com.tml.pockethoster.linux.DependencyCancelledException
+import com.tml.pockethoster.linux.DependencyInstallException
+import com.tml.pockethoster.linux.DependencyInstallResult
+import com.tml.pockethoster.linux.DependencyInterruptedException
+import com.tml.pockethoster.linux.DependencyPhase
+import com.tml.pockethoster.linux.DependencyProgress
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
 import org.json.JSONObject
 
 sealed class EnqueueResult {
@@ -14,6 +23,23 @@ sealed class EnqueueResult {
     data class AlreadyRunning(val job: InstallJob) : EnqueueResult()
     data class AlreadyInstalled(val installed: InstalledComponent) : EnqueueResult()
     data class NotInstallable(val reason: String) : EnqueueResult()
+}
+
+/**
+ * Runs the apt part of a dependency job inside the job's distribution. The app's implementation
+ * uses PRoot ([com.tml.pockethoster.linux.AptDependencyInstaller]); tests use a fake, so no unit
+ * test ever runs a real package manager.
+ */
+interface DependencyExecutor {
+    fun execute(
+        job: InstallJob,
+        /** Cancel requested by the user; honoured only until dpkg starts changing files. */
+        cancel: CancelSignal,
+        /** Must stop now (Android's time limit); dpkg is repaired on the next run. */
+        abort: CancelSignal,
+        onProgress: (DependencyProgress) -> Unit,
+        log: (String) -> Unit,
+    ): DependencyInstallResult
 }
 
 sealed class RemoveResult {
@@ -39,9 +65,11 @@ class InstallationManager(
     fileSystemOps: FileSystemOps,
     private val clock: () -> Long = System::currentTimeMillis,
     downloader: Downloader? = null,
+    private val dependencyExecutor: DependencyExecutor? = null,
 ) {
     private val jobs = JobStore(layout)
     private val manifests = ManifestStore(layout)
+    val dependencyRecords = DependencyRecordStore(layout)
     private val downloader = downloader ?: Downloader(http, clock)
     private val extractor = ArchiveExtractor(fileSystemOps)
     private val listeners = CopyOnWriteArrayList<(InstallJob) -> Unit>()
@@ -83,7 +111,7 @@ class InstallationManager(
             it.component == artifact.component && it.version == artifact.version
         }?.let { return EnqueueResult.AlreadyInstalled(it) }
         // Only the latest finished job per component is kept, to show its outcome.
-        all.filter { it.component == artifact.component && it.phase.finished }.forEach { jobs.delete(it.id) }
+        all.filter { it.isArchive && it.component == artifact.component && it.phase.finished }.forEach { jobs.delete(it.id) }
         val now = clock()
         val job = InstallJob(
             id = UUID.randomUUID().toString(),
@@ -102,6 +130,49 @@ class InstallationManager(
         )
         persist(job)
         EnqueueResult.Enqueued(job)
+    }
+
+    /**
+     * Queues an apt install of [missingPackages] (the set's packages the dpkg database does not
+     * list) inside [distro]. Refused while the distribution is not installed or another job
+     * (an archive install or another dependency job) works on it, so apt never runs twice in one
+     * distribution and never while its files are replaced.
+     */
+    fun enqueueDependencies(distro: ComponentId, setId: DependencySetId, missingPackages: List<String>): EnqueueResult = synchronized(lock) {
+        val set = DependencySets.get(distro, setId) ?: return EnqueueResult.NotInstallable("${setId.title} are not defined for ${distro.displayName}")
+        if (dependencyExecutor == null) return EnqueueResult.NotInstallable("Installing distribution packages is not available in this build")
+        if (installed().none { it.component == distro }) return EnqueueResult.NotInstallable("Install ${distro.displayName} first")
+        val all = jobs.loadAll()
+        all.firstOrNull { it.component == distro && !it.phase.finished }?.let { return EnqueueResult.AlreadyRunning(it) }
+        all.filter { it.isDependency && it.installKey == dependencyKey(distro, setId.id) && it.phase.finished }.forEach { jobs.delete(it.id) }
+        val now = clock()
+        val job = InstallJob(
+            id = UUID.randomUUID().toString(),
+            notificationId = nextNotificationId(all),
+            component = distro,
+            version = setId.id,
+            architecture = "arm64",
+            url = "apt:${set.packageNames.joinToString(",")}",
+            format = null,
+            checksum = null,
+            expectedSize = null,
+            phase = JobPhase.QUEUED,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            kind = JobKind.DEPENDENCY,
+            dependencySet = setId.id,
+            packages = missingPackages.ifEmpty { set.packageNames },
+        )
+        persist(job)
+        EnqueueResult.Enqueued(job)
+    }
+
+    /** The last lines of a dependency job's apt/dpkg output. */
+    fun jobLog(jobId: String, maxChars: Int = 16_000): String {
+        val f = jobs.logFile(jobId)
+        if (!f.isFile) return ""
+        val text = runCatching { f.readText() }.getOrDefault("")
+        return if (text.length > maxChars) "…\n" + text.takeLast(maxChars) else text
     }
 
     /** Next job the service should run, oldest first. */
@@ -167,6 +238,7 @@ class InstallationManager(
             stopRequests.remove(jobId)
             job
         }
+        if (start.isDependency) return runDependency(start)
         var job = start
         val control = JobControl { stopRequests[jobId] }
         try {
@@ -204,7 +276,7 @@ class InstallationManager(
             FileTreeOps.deleteRecursively(staging)
             val payload = File(staging, "payload")
             var lastExtractReport = -1.0
-            val extraction = extractor.extract(part, job.format, payload, control) { fraction ->
+            val extraction = extractor.extract(part, requireNotNull(job.format) { "Archive job has no format" }, payload, control) { fraction ->
                 if (fraction - lastExtractReport >= 0.01) {
                     lastExtractReport = fraction
                     job = update(job.copy(phaseProgress = fraction), persist = false)
@@ -252,6 +324,75 @@ class InstallationManager(
                 persist = true,
             )
         } finally {
+            synchronized(lock) {
+                runningJobId = null
+                stopRequests.remove(jobId)
+            }
+        }
+        return job
+    }
+
+    private fun runDependency(start: InstallJob): InstallJob {
+        val jobId = start.id
+        var job = start
+        val logFile = jobs.logFile(jobId)
+        logFile.parentFile?.mkdirs()
+        val logWriter = JobLogWriter(logFile)
+        try {
+            val executor = dependencyExecutor ?: throw DependencyInstallException("Installing distribution packages is not available in this build")
+            job = update(job.copy(phase = JobPhase.PREPARING, error = null, pauseReason = null, phaseProgress = null, phaseMessage = null), persist = true)
+            logWriter.line("== ${job.displayName}: ${job.packages.joinToString(" ")}")
+            var lastPersist = 0L
+            val result = executor.execute(
+                job = job,
+                cancel = CancelSignal { stopRequests[jobId] == StopRequest.CANCEL },
+                abort = CancelSignal { stopRequests[jobId] == StopRequest.TIMEOUT || stopRequests[jobId] == StopRequest.PAUSE },
+                onProgress = { p ->
+                    val phase = when (p.phase) {
+                        DependencyPhase.PREPARING -> JobPhase.PREPARING
+                        DependencyPhase.UPDATING_INDEXES -> JobPhase.UPDATING_INDEXES
+                        DependencyPhase.DOWNLOADING -> JobPhase.DOWNLOADING
+                        DependencyPhase.REPAIRING, DependencyPhase.INSTALLING -> JobPhase.INSTALLING
+                        DependencyPhase.VERIFYING -> JobPhase.VERIFYING
+                    }
+                    val now = clock()
+                    val persistNow = phase != job.phase || now - lastPersist >= 1_000
+                    if (persistNow) lastPersist = now
+                    job = update(
+                        job.copy(phase = phase, phaseProgress = p.fraction, phaseMessage = p.message ?: if (p.phase == DependencyPhase.REPAIRING) p.phase.label else job.phaseMessage.takeIf { phase == job.phase }),
+                        persist = persistNow,
+                    )
+                },
+                log = { logWriter.line(it) },
+            )
+            val record = DependencyRecord.from(job.component, job.dependencySet.orEmpty(), DependencySets.get(job.component, DependencySetId.fromId(job.dependencySet)!!)?.packageNames ?: job.packages, result)
+            dependencyRecords.save(record)
+            logWriter.line("== Verified: " + result.verification.items.joinToString("; ") { "${if (it.ok) "OK" else "FAIL"} ${it.name}: ${it.detail}" })
+            job = update(job.copy(phase = JobPhase.COMPLETED, phaseProgress = null, phaseMessage = null), persist = true)
+        } catch (e: DependencyCancelledException) {
+            logWriter.line("== Cancelled before any package was changed")
+            job = update(job.copy(phase = JobPhase.CANCELLED, phaseProgress = null, phaseMessage = null), persist = true)
+        } catch (e: DependencyInterruptedException) {
+            logWriter.line("== Interrupted: ${e.message}")
+            job = update(
+                job.copy(
+                    phase = JobPhase.PAUSED,
+                    pauseReason = "Interrupted (${e.message}). Resume repairs any half-installed package with dpkg --configure -a.",
+                    phaseProgress = null,
+                    phaseMessage = null,
+                ),
+                persist = true,
+            )
+        } catch (e: Exception) {
+            val output = (e as? DependencyInstallException)?.output.orEmpty()
+            if (output.isNotBlank()) logWriter.line(output)
+            logWriter.line("== Failed: ${e.message ?: e.javaClass.simpleName}")
+            job = update(
+                job.copy(phase = JobPhase.FAILED, error = describe(e, job.phase), phaseProgress = null, phaseMessage = null),
+                persist = true,
+            )
+        } finally {
+            logWriter.close()
             synchronized(lock) {
                 runningJobId = null
                 stopRequests.remove(jobId)
@@ -312,6 +453,7 @@ class InstallationManager(
             ),
         )
         FileTreeOps.deleteRecursively(replaced)
+        if (job.component.category == ComponentCategory.LINUX_DISTRIBUTION) dependencyRecords.deleteForDistro(job.component)
     }
 
     /** Reads the framework version tModLoader declares, e.g. "8.0.0", or null if absent. */
@@ -335,6 +477,7 @@ class InstallationManager(
             return RemoveResult.Failed("Manifest path does not match the install folder")
         }
         if (!manifests.delete(installKey)) return RemoveResult.Failed("Could not update the install record")
+        if (installed.component.category == ComponentCategory.LINUX_DISTRIBUTION) dependencyRecords.deleteForDistro(installed.component)
         if (!FileTreeOps.deleteRecursively(safe)) return RemoveResult.Failed("Some files could not be deleted")
         RemoveResult.Removed
     }
@@ -349,6 +492,18 @@ class InstallationManager(
         val all = jobs.loadAll()
         val recovered = all.map { job ->
             if (!job.phase.active || runningJobId == job.id) return@map job
+            if (job.isDependency) {
+                // apt/dpkg died with the app; the next run repairs with dpkg --configure -a.
+                return@map persist(
+                    job.copy(
+                        phase = JobPhase.PAUSED,
+                        pauseReason = "Interrupted when the app was closed. Resume repairs any half-installed package with dpkg --configure -a.",
+                        phaseProgress = null,
+                        phaseMessage = null,
+                        updatedAtMillis = clock(),
+                    ),
+                )
+            }
             val replaced = layout.replacedDir(job.component, job.version, job.id)
             if (replaced.exists()) {
                 val target = layout.installDir(job.component, job.version)
@@ -416,13 +571,39 @@ class InstallationManager(
             JobPhase.VERIFYING -> "Verification failed"
             JobPhase.EXTRACTING -> "Extraction failed"
             JobPhase.INSTALLING -> "Install failed"
+            JobPhase.PREPARING -> "Preparing the Linux environment failed"
+            JobPhase.UPDATING_INDEXES -> "Updating package indexes failed"
             else -> "Failed"
         }
         return "$what: ${e.message ?: e.javaClass.simpleName}"
     }
 
+    /** Appends lines to a job's log file, keeping it under [MAX_LOG_BYTES]. */
+    private class JobLogWriter(private val file: File) {
+        private val writer = runCatching { java.io.BufferedWriter(java.io.FileWriter(file, true)) }.getOrNull()
+        private var written = if (file.isFile) file.length() else 0L
+
+        @Synchronized
+        fun line(text: String) {
+            val w = writer ?: return
+            if (written > MAX_LOG_BYTES) return
+            runCatching {
+                w.write(text)
+                w.write("\n")
+                written += text.length + 1
+                if (written > MAX_LOG_BYTES) w.write("[log truncated]\n")
+                w.flush()
+            }
+        }
+
+        fun close() {
+            runCatching { writer?.close() }
+        }
+    }
+
     companion object {
         const val NOTIFICATION_ID_BASE = 4100
+        const val MAX_LOG_BYTES = 1024L * 1024
 
         fun parseRuntimeConfig(json: String): String? {
             val options = JSONObject(json).optJSONObject("runtimeOptions") ?: return null

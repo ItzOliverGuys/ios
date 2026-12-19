@@ -81,6 +81,8 @@ fun ServerDetailsScreen(
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opens Profile → Installations from the Readiness card. */
+    onOpenInstallations: (() -> Unit)? = null,
 ) {
     var editing by rememberSaveable(server.id) { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable(server.id) { mutableStateOf(false) }
@@ -113,6 +115,7 @@ fun ServerDetailsScreen(
         } else {
             ServerDetailsContent(
                 server = server,
+                onOpenInstallations = onOpenInstallations,
                 onBack = onBack,
                 onEdit = { editing = true },
                 onDelete = {
@@ -207,6 +210,7 @@ fun ServerDetailsScreen(
 @Composable
 private fun ServerDetailsContent(
     server: ServerConfig,
+    onOpenInstallations: (() -> Unit)?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -230,6 +234,7 @@ private fun ServerDetailsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ServerIdentityCard(server)
+            ReadinessSection(server = server, onOpenInstallations = onOpenInstallations)
             DetailSection(title = stringResource(R.string.configuration_section)) {
                 DetailRow(
                     label = stringResource(R.string.field_server_name),

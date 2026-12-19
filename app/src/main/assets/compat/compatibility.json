@@ -32,8 +32,8 @@
       "runtimeVersion": "6.12 (Debian 13) / 6.8 (Ubuntu 24.04)",
       "supportPhase": null,
       "eolDate": null,
-      "installableInApp": false,
-      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). Installing it needs apt inside the Linux environment, which this app does not do yet. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages.",
+      "installableInApp": true,
+      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). The app installs it with apt inside the Linux environment (under PRoot) when the user confirms. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages. Installing Mono does not make Terraria's server installable: its Linux server files are x86-64.",
       "sources": [
         "https://packages.debian.org/trixie/mono-runtime",
         "https://packages.ubuntu.com/noble/mono-runtime",
@@ -244,7 +244,7 @@
       ],
       "minMemoryMb": null,
       "status": "Unverified",
-      "reason": "The managed TerrariaServer.exe could in principle run under an arm64 Mono, but nobody has shown it works, its bundled native libraries are x86-64 only, and Mono cannot be installed by this app yet.",
+      "reason": "The managed TerrariaServer.exe could in principle run under an arm64 Mono, but nobody has shown it works and its bundled native libraries are x86-64 only. Mono itself can be installed in the Linux environment, but the Terraria server files cannot be installed on ARM64 (the official Linux package is x86-64).",
       "sources": [
         "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
         "https://packages.debian.org/trixie/mono-runtime",

@@ -11,6 +11,9 @@ import com.tml.pockethoster.install.InstalledComponent
 import com.tml.pockethoster.install.RemoteArtifact
 import com.tml.pockethoster.install.VersionOrder
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
+import com.tml.pockethoster.linux.DpkgDatabase
 
 /** The CPU facts the engine needs, from Build.SUPPORTED_ABIS and ActivityManager.MemoryInfo. */
 data class DeviceProfile(
@@ -47,6 +50,12 @@ data class RecommendationInput(
     val catalog: List<CatalogEntry>?,
     /** Today as yyyy-MM-dd, for end-of-support checks. */
     val today: String,
+    /** The dpkg database of each installed distribution; decides "installed" for packages. */
+    val distroPackages: Map<ComponentId, DpkgDatabase> = emptyMap(),
+    /** False when this build or device cannot run apt in a distribution (no PRoot, not arm64). */
+    val packageInstallAvailable: Boolean = true,
+    /** Why [packageInstallAvailable] is false. */
+    val packageInstallUnavailableReason: String? = null,
 )
 
 enum class ComponentState(val label: String) {
@@ -74,9 +83,17 @@ data class RequiredComponent(
     /** What the Install button hands to InstallationManager; null when nothing can be installed. */
     val artifact: RemoteArtifact?,
     val note: String?,
+    /** For distribution packages: the set apt installs inside [component] (the distribution). */
+    val dependencySet: DependencySetId? = null,
+    /** For distribution packages: the packages the dpkg database does not list as installed. */
+    val missingPackages: List<String> = emptyList(),
+    /** For distribution packages: the distribution is installed and apt can run in it now. */
+    val packagesInstallableNow: Boolean = false,
 ) {
     val canInstall: Boolean
-        get() = state == ComponentState.MISSING && artifact != null && artifact.notInstallableReason == null
+        get() = state == ComponentState.MISSING && (
+            (artifact != null && artifact.notInstallableReason == null) || (dependencySet != null && packagesInstallableNow)
+            )
 }
 
 /** One way to run the chosen version (e.g. bundled x86-64 Mono vs. a distribution Mono). */
@@ -435,7 +452,7 @@ class RecommendationEngine(private val data: CompatibilityData) {
     ): List<RequiredComponent> {
         val list = mutableListOf<RequiredComponent>()
         val softwareComponent = input.software.component
-        val activeJobs = input.jobs.filter { it.phase.active }
+        val activeJobs = input.jobs.filter { it.phase.active && it.isArchive }
 
         // Server software
         if (version != null) {
@@ -450,7 +467,7 @@ class RecommendationEngine(private val data: CompatibilityData) {
             }
             val note = when {
                 state == ComponentState.NOT_AVAILABLE && best?.entry?.runtimeType == RuntimeType.MONO ->
-                    "${artifact?.notInstallableReason} Its managed TerrariaServer.exe would need Mono, which the app can't install yet."
+                    "${artifact?.notInstallableReason} Its managed TerrariaServer.exe would need Mono; Mono can be installed in the Linux environment, but the server files themselves cannot be installed on ARM64."
                 state == ComponentState.NOT_AVAILABLE -> artifact?.notInstallableReason
                 state == ComponentState.MISSING && artifact == null -> "Not found in the upstream version list."
                 else -> null
@@ -518,24 +535,61 @@ class RecommendationEngine(private val data: CompatibilityData) {
                         else -> if (artifact == null) "Upstream versions are not loaded yet." else null
                     },
                 )
-                distroProfile?.missingDotnetPackages?.forEach { pkg ->
-                    list += RequiredComponent(
-                        RequiredKind.SYSTEM_PACKAGE, "$pkg (ICU)", null, ComponentState.CANNOT_INSTALL, null, null, null,
-                        "Not in the ${distroProfile.displayName} base system. .NET needs ICU unless globalization-invariant mode is used, " +
-                            "and whether tModLoader works in that mode is unverified. Installing packages inside the Linux environment (apt) is not implemented.",
-                    )
-                }
+                list += packageComponent(input, linux, DependencySetId.DOTNET8, RequiredKind.SYSTEM_PACKAGE)
             }
             RuntimeType.MONO -> {
-                list += RequiredComponent(
-                    RequiredKind.RUNTIME, "Mono runtime (mono-runtime)", null, ComponentState.CANNOT_INSTALL, null,
-                    distroProfile?.monoPackage, null,
-                    "Available as a distribution package for arm64, but installing packages inside the Linux environment (apt) is not implemented.",
-                )
+                list += packageComponent(input, linux, DependencySetId.MONO, RequiredKind.RUNTIME)
             }
             RuntimeType.MONO_BUNDLED, null -> Unit
         }
         return list
+    }
+
+    /**
+     * Distribution packages installed with apt inside [linux]: installed when the distribution's
+     * dpkg database lists every package of the set, installing while a dependency job runs, else
+     * missing (installable once the distribution is installed and PRoot can run).
+     */
+    private fun packageComponent(input: RecommendationInput, linux: LinuxEnvironment, setId: DependencySetId, kind: RequiredKind): RequiredComponent {
+        val distro = linux.component
+        val set = DependencySets.get(distro, setId)!!
+        val distroInstalled = input.installed.any { it.component == distro }
+        val db = input.distroPackages[distro]
+        val missing = if (distroInstalled && db != null) DependencySets.missing(set, db) else set.packageNames
+        val installing = input.jobs.any { it.isDependency && it.component == distro && it.dependencySet == setId.id && it.phase.active }
+        val state = when {
+            distroInstalled && db != null && missing.isEmpty() -> ComponentState.INSTALLED
+            installing -> ComponentState.INSTALLING
+            else -> ComponentState.MISSING
+        }
+        val name = when (setId) {
+            DependencySetId.DOTNET8 -> "${setId.title} (ICU ${DependencySets.icuMajor(distro)}, OpenSSL, zlib…)"
+            DependencySetId.MONO -> "Mono runtime (mono-runtime)"
+        }
+        val note = when {
+            state == ComponentState.INSTALLED -> "All ${set.packageNames.size} packages installed in ${distro.displayName}: ${set.packageNames.joinToString()}."
+            !distroInstalled -> "Installed with apt inside ${distro.displayName} once it is installed: ${set.packageNames.joinToString()}."
+            !input.packageInstallAvailable -> "Missing: ${missing.joinToString()}. ${input.packageInstallUnavailableReason ?: "Package installs are not available on this device."}"
+            else -> "Missing in ${distro.displayName}: ${missing.joinToString()}. Installed with apt inside the Linux environment, never on Android."
+        }
+        val installedVersion = if (state == ComponentState.INSTALLED) {
+            set.packageNames.firstOrNull { it.startsWith("libicu") || it == "mono-runtime" }?.let { db?.get(it) }?.let { "${it.name} ${it.version}" } ?: "installed"
+        } else {
+            null
+        }
+        return RequiredComponent(
+            kind = kind,
+            name = name,
+            component = distro,
+            state = state,
+            installedVersion = installedVersion,
+            recommendedVersion = if (state == ComponentState.MISSING) "${missing.size} package${if (missing.size == 1) "" else "s"}" else null,
+            artifact = null,
+            note = note,
+            dependencySet = setId,
+            missingPackages = if (state == ComponentState.INSTALLED) emptyList() else missing,
+            packagesInstallableNow = distroInstalled && db != null && input.packageInstallAvailable && !installing,
+        )
     }
 
     private fun catalogEntry(input: RecommendationInput, component: ComponentId): CatalogEntry? =
