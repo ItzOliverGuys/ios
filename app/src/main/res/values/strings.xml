@@ -381,8 +381,6 @@
     </plurals>
 
     <!-- Merged CoreCLR, Console, Mods & Steam Workshop strings -->
-    <string name="runtime_card_ready">CoreCLR ready · %1$s (.NET %2$s)</string>
-    <string name="runtime_card_missing">Not installed · tap to install the .NET 10 runtime</string>
     <string name="runtime_ready_to_start">Ready (CoreCLR)</string>
     <string name="status_starting">Starting…</string>
     <string name="status_running">Running</string>
@@ -396,18 +394,16 @@
     <string name="server_controls_section">Server controls</string>
     <string name="mods_workshop_entry_title">Mods &amp; Steam Workshop</string>
     <string name="mods_workshop_entry_description">Manage .tmod files, Mod Packs, Steam Mods, and Steam Plugins per server.</string>
-    <string name="coreclr_runtime_title">Android CoreCLR Runtime</string>
-    <string name="coreclr_install_title">Install required components</string>
-    <string name="coreclr_install_body_sized">tModLoader servers run on the Android CoreCLR runtime (%1$s, %2$s). It isn\'t installed yet, so the app needs to download it from NuGet (Microsoft): %3$s. This only happens once.</string>
-    <string name="coreclr_install_body_unknown">tModLoader servers run on the Android CoreCLR runtime (%1$s, %2$s). It isn\'t installed yet, so the app needs to download it from NuGet (Microsoft). Download size unknown. This only happens once.</string>
-    <string name="coreclr_install_action">Install</string>
-    <string name="coreclr_install_retry">Retry</string>
-    <string name="coreclr_install_installing">Installing…</string>
-    <string name="coreclr_install_close">Close</string>
-    <string name="coreclr_install_failed">Install failed: %1$s</string>
-    <string name="coreclr_broken_title">Android CoreCLR won\'t load</string>
-    <string name="coreclr_broken_body">The runtime files are installed but failed to load: %1$s</string>
-    <string name="coreclr_broken_reinstall">Reinstall</string>
+    <string name="linux_setup_title">Install required components</string>
+    <string name="linux_setup_body">Servers run inside a Linux environment on your phone. Before the app can host anything it needs to download and install:</string>
+    <string name="linux_setup_size_known">Download size: %1$s.</string>
+    <string name="linux_setup_size_known_plus_apt">Download size: %1$s, plus the Debian packages apt downloads (their size is only known once apt runs).</string>
+    <string name="linux_setup_size_unknown">Download size unknown until the download sources have been checked.</string>
+    <string name="linux_setup_checking">Checking download sources…</string>
+    <string name="linux_setup_catalog_failed">Couldn\'t reach the download sources: %1$s</string>
+    <string name="linux_setup_install">Install</string>
+    <string name="linux_setup_retry">Retry</string>
+    <string name="linux_setup_installing">Installing…</string>
     <string name="tml_missing_title">tModLoader isn\'t installed</string>
     <string name="tml_missing_body">This server needs a tModLoader server package. Install one from Profile → Installations, then press Start again.</string>
     <string name="tml_missing_open">Open Installations</string>

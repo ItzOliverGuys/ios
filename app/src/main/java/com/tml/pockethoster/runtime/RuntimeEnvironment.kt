@@ -35,10 +35,6 @@ data class CoreClrRuntimeStatus(
     val bclReady: Boolean
         get() = bclDir?.let { File(it, "System.Private.CoreLib.dll").isFile } == true
 
-    /** True when the runtime files are on disk (downloaded or bundled), whether or not they load. */
-    val runtimeFilesDetected: Boolean
-        get() = source != CoreClrSource.NONE
-
     val isCoreClrReady: Boolean
         get() = nativeHostLoaded && libCoreClrPresent && probeError == null && (bclReady || bclAssetBundled)
 }
@@ -91,26 +87,14 @@ object RuntimeEnvironment {
     fun downloadedRuntimeRoot(filesDir: File, abi: String): File =
         File(filesDir, "runtime/coreclr/$abi/installed")
 
-    /** The runtime version this build is pinned to for [abi] (.NET 10 on arm64). */
-    fun pinnedVersion(abi: String): String =
-        if (abi == ABI_ARM32) BuildConfig.CORECLR_VERSION_ARM32 else BuildConfig.CORECLR_VERSION_ARM64
-
-    /**
-     * The complete downloaded runtime of the pinned major for [abi], if any. Runtimes of other
-     * majors (for example a .NET 11 runtime installed earlier) are left on disk and ignored.
-     */
-    fun findDownloadedRuntimeDir(
-        filesDir: File,
-        abi: String,
-        pinnedVersion: String = pinnedVersion(abi),
-    ): Pair<String, File>? {
+    fun findDownloadedRuntimeDir(filesDir: File, abi: String): Pair<String, File>? {
         val root = downloadedRuntimeRoot(filesDir, abi)
-        val complete = root.listFiles()
+        val candidates = root.listFiles()
             ?.filter { it.isDirectory && File(it, "libcoreclr.so").isFile && File(it, "System.Private.CoreLib.dll").isFile }
-            ?.associateBy { it.name }
+            ?.sortedByDescending { it.name }
             .orEmpty()
-        val chosen = CoreClrVersionPolicy.selectRuntimeVersion(complete.keys, pinnedVersion) ?: return null
-        return chosen to complete.getValue(chosen)
+        val match = candidates.firstOrNull() ?: return null
+        return match.name to match
     }
 
     fun inspectCoreClrStatus(context: Context): CoreClrRuntimeStatus {
@@ -176,7 +160,7 @@ object RuntimeEnvironment {
             probeError = if (!nativeLoaded) {
                 CoreClrNativeHost.loadError() ?: "libpockethoster_coreclr.so failed to load"
             } else {
-                "Android CoreCLR is not downloaded yet. Install it from the Install required components prompt."
+                "Android CoreCLR is not downloaded yet. Open the Runtime tab to download .NET CoreCLR (~32 MB)."
             },
             bclAssetBundled = false,
         )

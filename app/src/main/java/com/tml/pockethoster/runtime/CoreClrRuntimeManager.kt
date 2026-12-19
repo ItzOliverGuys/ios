@@ -13,69 +13,55 @@ import java.util.Properties
 import java.util.zip.ZipInputStream
 
 data class CoreClrDownloadOption(
+    val id: String,
     val label: String,
     val abi: String,
     val rid: String,
     val version: String,
-    /** Exact number of bytes the download fetches, or null when it is not known ahead of time. */
-    val downloadSizeBytes: Long?,
+    val approximateSizeMb: Int,
+    val recommended: Boolean,
 )
 
 /**
  * Downloads and installs official Microsoft Android CoreCLR runtime packs on demand
  * into `<filesDir>/runtime/coreclr/<abi>/installed/<version>/` so the APK stays slim.
  *
- * The runtime is pinned: on arm64 the app always uses the .NET 10 runtime pack
- * ([BuildConfig.CORECLR_VERSION_ARM64], 10.0.16 by default). On 10.0.16 it uses HTTP byte-range
- * downloads to skip ~150 MB of static libraries and fetch only the 32,518,144 bytes it needs.
- * Microsoft publishes no .NET 10 CoreCLR pack for 32-bit ARM (`android-arm` starts at 11.0), so
- * 32-bit devices keep using [BuildConfig.CORECLR_VERSION_ARM32].
+ * Uses HTTP byte-range downloads on .NET 10.0.16 (`android-arm64`) — matching
+ * `tML-Pocket-Launcher` — to skip ~150 MB of static libraries and fetch only ~32 MB.
  */
 class CoreClrRuntimeManager(private val context: Context) {
-    /** The single runtime this build installs for [abi]. */
-    fun pinnedOption(abi: String): CoreClrDownloadOption = pinnedOptionFor(abi)
-
-    companion object {
-        val SKIP_DEBUG_NATIVE = setOf("libmscordaccore.so", "libmscordbi.so")
-
-        /** The version whose byte ranges below were measured. */
-        const val RANGED_ARM64_VERSION = "10.0.16"
-
-        // Exact local ZIP record ranges in Microsoft.NETCore.App.Runtime.android-arm64 10.0.16
-        // excluding ~150 MB of unused static .a libraries (matches tML-Pocket-Launcher).
-        val NET10_ARM64_RANGES = listOf(
-            1_057_096L..5_039_805L,
-            157_485_606L..159_223_006L,
-            160_062_337L..186_846_170L,
-            189_895_739L..189_909_937L,
-        )
-
-        fun rangedDownloadBytes(): Long = NET10_ARM64_RANGES.sumOf { it.last - it.first + 1L }
-
-        fun usesRanges(rid: String, version: String): Boolean =
-            rid == "android-arm64" && version == RANGED_ARM64_VERSION
-
-        fun pinnedOptionFor(
-            abi: String,
-            arm64Version: String = BuildConfig.CORECLR_VERSION_ARM64,
-            arm32Version: String = BuildConfig.CORECLR_VERSION_ARM32,
-        ): CoreClrDownloadOption = if (abi == RuntimeEnvironment.ABI_ARM32) {
+    fun availableOptions(abi: String): List<CoreClrDownloadOption> = when (abi) {
+        RuntimeEnvironment.ABI_ARM32 -> listOf(
             CoreClrDownloadOption(
-                label = ".NET $arm32Version (ARMv7 32-bit)",
+                id = "net11-arm32",
+                label = ".NET ${BuildConfig.CORECLR_VERSION_ARM32} (ARMv7 32-bit)",
                 abi = RuntimeEnvironment.ABI_ARM32,
                 rid = "android-arm",
-                version = arm32Version,
-                downloadSizeBytes = null,
-            )
-        } else {
+                version = BuildConfig.CORECLR_VERSION_ARM32,
+                approximateSizeMb = 36,
+                recommended = true,
+            ),
+        )
+        else -> listOf(
             CoreClrDownloadOption(
-                label = ".NET $arm64Version",
+                id = "net10-arm64",
+                label = ".NET ${BuildConfig.CORECLR_VERSION_ARM64} LTS (Recommended)",
                 abi = RuntimeEnvironment.ABI_ARM64,
                 rid = "android-arm64",
-                version = arm64Version,
-                downloadSizeBytes = if (usesRanges("android-arm64", arm64Version)) rangedDownloadBytes() else null,
-            )
-        }
+                version = BuildConfig.CORECLR_VERSION_ARM64,
+                approximateSizeMb = 33,
+                recommended = true,
+            ),
+            CoreClrDownloadOption(
+                id = "net11-arm64",
+                label = ".NET ${BuildConfig.CORECLR_VERSION_ARM64_NET11} (Preview / Alt)",
+                abi = RuntimeEnvironment.ABI_ARM64,
+                rid = "android-arm64",
+                version = BuildConfig.CORECLR_VERSION_ARM64_NET11,
+                approximateSizeMb = 38,
+                recommended = false,
+            ),
+        )
     }
 
     fun deleteDownloadedRuntime(abi: String): Boolean {
@@ -92,7 +78,8 @@ class CoreClrRuntimeManager(private val context: Context) {
         val cacheZip = File(context.cacheDir, "$pkgId.${option.version}.nupkg.part")
 
         try {
-            if (usesRanges(option.rid, option.version)) {
+            val usedRanges = option.rid == "android-arm64" && option.version == "10.0.16"
+            if (usedRanges) {
                 val rangeOk = runCatching {
                     downloadRangesToFile(url, NET10_ARM64_RANGES, cacheZip, onProgress)
                 }.isSuccess
@@ -188,13 +175,11 @@ class CoreClrRuntimeManager(private val context: Context) {
             }
             File(staging, ".installed.properties").outputStream().use { stamp.store(it, null) }
 
-            // Clean older builds of the same major so only the active runtime occupies disk space.
-            // A runtime of another major (e.g. .NET 11 next to .NET 10) is left on disk, unused.
+            // Clean any older versions under this ABI so only the active runtime occupies disk space
             root.listFiles()
-                ?.filter { it.isDirectory && it != staging && CoreClrVersionPolicy.shouldRemoveOnInstall(it.name, version) }
+                ?.filter { it.isDirectory && it != staging }
                 ?.forEach { it.deleteRecursively() }
 
-            finalDir.deleteRecursively()
             if (!staging.renameTo(finalDir)) {
                 staging.copyRecursively(finalDir, overwrite = true)
                 staging.deleteRecursively()
@@ -307,5 +292,18 @@ class CoreClrRuntimeManager(private val context: Context) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private companion object {
+        val SKIP_DEBUG_NATIVE = setOf("libmscordaccore.so", "libmscordbi.so")
+
+        // Exact local ZIP record ranges in Microsoft.NETCore.App.Runtime.android-arm64 10.0.16
+        // excluding ~150 MB of unused static .a libraries (matches tML-Pocket-Launcher).
+        val NET10_ARM64_RANGES = listOf(
+            1_057_096L..5_039_805L,
+            157_485_606L..159_223_006L,
+            160_062_337L..186_846_170L,
+            189_895_739L..189_909_937L,
+        )
     }
 }

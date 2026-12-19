@@ -71,17 +71,17 @@ import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.provider.ServerDocumentsProvider
-import com.tml.pockethoster.runtime.CoreClrAutoInstaller
-import com.tml.pockethoster.runtime.CoreClrInstallState
-import com.tml.pockethoster.runtime.CoreClrRuntimeManager
-import com.tml.pockethoster.runtime.CoreClrSetupPolicy
 import com.tml.pockethoster.runtime.InstalledTmlVersion
 import com.tml.pockethoster.runtime.RuntimeEnvironment
-import com.tml.pockethoster.runtime.StartGate
+import com.tml.pockethoster.install.LinuxSetup
+import com.tml.pockethoster.install.LinuxSetupAction
+import com.tml.pockethoster.install.LinuxStartGate
+import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.runtime.TmlPackageManager
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeController
-import com.tml.pockethoster.ui.components.CoreClrInstallDialog
+import com.tml.pockethoster.ui.components.LinuxSetupDialog
+import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
@@ -112,9 +112,10 @@ fun MainScreen(
     }
     val storage = remember(context) { PrivateServerStorage.repository(context.filesDir) }
     val migration = remember(context) { LegacyStorageMigration(context) }
-    val coreClrManager = remember(context) { CoreClrRuntimeManager(context) }
     val packageManager = remember(context) { TmlPackageManager(context) }
-    val coreClrInstallState by CoreClrAutoInstaller.state.collectAsState()
+    val installs by InstallationsController.state.collectAsState()
+    val catalog by InstallationsController.catalog.collectAsState()
+    val installStarter = rememberInstallStarter()
     val runtimeController = remember(context) { ServerRuntimeController(context) }
     val runtimeSnapshot by runtimeController.snapshot.collectAsState()
 
@@ -137,11 +138,11 @@ fun MainScreen(
     // True when the Mods screen was opened from the Files tab's Workshop button: it opens on
     // the Steam Workshop browser and Back returns to the same Files folder.
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
-    // A reinstall the user asked for (Profile card, Workshop, or a runtime that fails to load).
-    // While the runtime files are missing the install dialog shows regardless of this flag.
-    var manualCoreClrInstall by rememberSaveable { mutableStateOf(false) }
-    // Why the last Start press could not start the server (tModLoader missing, runtime broken).
-    var startBlockedBy by remember { mutableStateOf<StartGate?>(null) }
+    // Set once the user pressed Install in the required-components dialog: from then on, a step
+    // that becomes installable (the .NET 8 dependencies once Debian 13 lands) is queued too.
+    var linuxSetupRequested by rememberSaveable { mutableStateOf(false) }
+    // Shown when Start is pressed for a tModLoader server with no tModLoader package installed.
+    var showTmlMissing by remember { mutableStateOf(false) }
     var consoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var runtimeRefreshTick by remember { mutableIntStateOf(0) }
@@ -180,23 +181,49 @@ fun MainScreen(
         selectedTab = MainTab.Console
     }
 
-    // Start launches right away with the mods already enabled for that server; mods are
-    // enabled or disabled beforehand from the Mods screen. A missing runtime re-opens the install
-    // dialog; a missing tModLoader package points to Installations (never auto-downloaded).
-    fun requestStartServer(server: ServerConfig) {
-        val gate = CoreClrSetupPolicy.startGate(
-            isTModLoaderServer = server.software == ServerSoftware.TMODLOADER,
-            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
-            coreClrReady = runtimeStatus.isCoreClrReady,
-            hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
+    val linuxSetup = remember(installs, catalog.entries) {
+        LinuxSetup.state(
+            installed = installs.installed,
+            jobs = installs.jobs,
+            distroPackages = installs.distroPackages,
+            records = installs.dependencyRecords,
+            packageInstall = installs.packageInstall,
+            catalog = catalog.entries,
         )
-        when (gate) {
-            StartGate.START -> executeServerLaunch(server)
-            StartGate.INSTALL_RUNTIME -> {
-                CoreClrAutoInstaller.reset()
-                runtimeRefreshTick++
+    }
+
+    fun runLinuxSetup(retry: Boolean) {
+        // A press with no usable download sources yet fetches them again; the effect below
+        // queues the installs once they arrive.
+        if (retry && (catalog.entries == null || linuxSetup.catalogError != null)) {
+            InstallationsController.loadCatalog(force = true)
+        }
+        LinuxSetup.nextActions(linuxSetup, catalog.entries, retry).forEach { action ->
+            when (action) {
+                is LinuxSetupAction.Install -> InstallationsController.install(context, action.artifact) { }
+                LinuxSetupAction.InstallDependencies ->
+                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.DEPENDENCY_SET) { }
+                is LinuxSetupAction.Resume -> InstallationsController.resume(context, action.jobId)
             }
-            StartGate.RUNTIME_BROKEN, StartGate.INSTALL_TMODLOADER -> startBlockedBy = gate
+        }
+    }
+
+    // Start launches right away with the mods already enabled for that server; mods are
+    // enabled or disabled beforehand from the Mods screen. While the Linux components are
+    // missing the install dialog is showing (it cannot be dismissed); a missing tModLoader
+    // package points to Installations and is never downloaded without the user's say.
+    // TODO(follow-up): Start still launches through the existing host; it moves to the Linux engine next.
+    fun requestStartServer(server: ServerConfig) {
+        when (
+            LinuxSetup.startGate(
+                isTModLoaderServer = server.software == ServerSoftware.TMODLOADER,
+                allInstalled = linuxSetup.allInstalled,
+                hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
+            )
+        ) {
+            LinuxStartGate.START -> executeServerLaunch(server)
+            LinuxStartGate.INSTALL_COMPONENTS -> InstallationsController.refresh(context)
+            LinuxStartGate.INSTALL_TMODLOADER -> showTmlMissing = true
         }
     }
 
@@ -247,12 +274,17 @@ fun MainScreen(
         }
     }
 
-    // A finished install re-checks the runtime on disk; the dialog closes once files are detected.
-    LaunchedEffect(coreClrInstallState) {
-        if (coreClrInstallState is CoreClrInstallState.Installed) {
-            manualCoreClrInstall = false
-            runtimeRefreshTick++
-        }
+    // Read installs from disk and the download sources once at launch, for the setup dialog.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { InstallationsController.manager(context) }
+        InstallationsController.refresh(context)
+        InstallationsController.loadCatalog()
+    }
+
+    // After Install was pressed, queue whatever became installable (the .NET 8 dependencies need
+    // Debian 13 first). Failed or interrupted steps wait for Retry instead of looping.
+    LaunchedEffect(linuxSetupRequested, linuxSetup, catalog.entries) {
+        if (linuxSetupRequested && !linuxSetup.allInstalled) runLinuxSetup(retry = false)
     }
 
     // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen
@@ -288,63 +320,39 @@ fun MainScreen(
         selectedTab = MainTab.Home
     }
 
-    // Launch-time "Install required components" dialog for the pinned .NET 10 Android CoreCLR
-    // runtime. It cannot be dismissed while the runtime files are missing, and is never shown
-    // while a server is running. Emitted before the overlays so it shows above every screen.
-    val coreClrOption = remember(runtimeStatus.abiInfo.activeRuntimeAbi) {
-        coreClrManager.pinnedOption(runtimeStatus.abiInfo.activeRuntimeAbi)
-    }
-    if (CoreClrSetupPolicy.shouldShowDialog(
-            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
-            serverActive = anyServerActive,
-            manualRequest = manualCoreClrInstall,
-        )
-    ) {
-        CoreClrInstallDialog(
-            option = coreClrOption,
-            state = coreClrInstallState,
-            runtimeFilesDetected = runtimeStatus.runtimeFilesDetected,
-            onInstall = { CoreClrAutoInstaller.install(context, coreClrOption.abi) },
-            onClose = {
-                manualCoreClrInstall = false
-                CoreClrAutoInstaller.reset()
+    // Launch-time "Install required components" dialog for the Linux engine: Debian 13, the
+    // .NET 8 linux-arm64 runtime and the .NET 8 dependencies for Debian. It cannot be dismissed
+    // while any of them is missing and is never shown while a server is running. Emitted before
+    // the overlays so it shows above every screen.
+    if (LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)) {
+        LinuxSetupDialog(
+            state = linuxSetup,
+            catalogLoading = catalog.loading,
+            catalogReady = catalog.entries != null,
+            onInstall = {
+                installStarter.start {
+                    linuxSetupRequested = true
+                    runLinuxSetup(retry = true)
+                }
             },
         )
     }
 
-    when (startBlockedBy) {
-        StartGate.INSTALL_TMODLOADER -> AlertDialog(
-            onDismissRequest = { startBlockedBy = null },
+    if (showTmlMissing) {
+        AlertDialog(
+            onDismissRequest = { showTmlMissing = false },
             title = { Text(stringResource(R.string.tml_missing_title)) },
             text = { Text(stringResource(R.string.tml_missing_body)) },
             confirmButton = {
                 Button(onClick = {
-                    startBlockedBy = null
+                    showTmlMissing = false
                     showInstallations = true
                 }) { Text(stringResource(R.string.tml_missing_open)) }
             },
             dismissButton = {
-                TextButton(onClick = { startBlockedBy = null }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { showTmlMissing = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
-        StartGate.RUNTIME_BROKEN -> AlertDialog(
-            onDismissRequest = { startBlockedBy = null },
-            title = { Text(stringResource(R.string.coreclr_broken_title)) },
-            text = {
-                Text(stringResource(R.string.coreclr_broken_body, runtimeStatus.probeError ?: "unknown error"))
-            },
-            confirmButton = {
-                Button(onClick = {
-                    startBlockedBy = null
-                    CoreClrAutoInstaller.reset()
-                    manualCoreClrInstall = true
-                }) { Text(stringResource(R.string.coreclr_broken_reinstall)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { startBlockedBy = null }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-        else -> Unit
     }
 
     // Overlay 1: Oliver's InstallationsScreen (preserved untouched)
@@ -377,10 +385,6 @@ fun MainScreen(
                 modsOpenedForWorkshop = false
                 selectedServerId = null
                 selectedTab = MainTab.Files
-            },
-            onOpenRuntimeSetup = {
-                CoreClrAutoInstaller.reset()
-                manualCoreClrInstall = true
             },
             onModsChanged = { modsRefreshTick++ },
             onBack = {
@@ -569,7 +573,6 @@ fun MainScreen(
                                     MainTab.Settings -> SettingsScreen(
                                         appearance = appearance,
                                         onAppearanceChange = onAppearanceChange,
-                                        runtimeStatus = runtimeStatus,
                                         onOpenInstallations = { showInstallations = true },
                                         onOpenModsWorkshop = {
                                             val moddable = serverList.filter { it.software.supportsMods }
@@ -577,10 +580,6 @@ fun MainScreen(
                                                 ?: moddable.firstOrNull()?.id
                                             modsOpenedForWorkshop = false
                                             showModsScreen = true
-                                        },
-                                        onOpenCoreClrRuntime = {
-                                            CoreClrAutoInstaller.reset()
-                                            manualCoreClrInstall = true
                                         },
                                     )
                                 }
