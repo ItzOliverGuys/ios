@@ -121,13 +121,15 @@ fun SteamWorkshopPanel(
     onImportLocalPlugin: (() -> Unit)? = null,
     onItemInstalled: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Search text to open with, e.g. a missing dependency's name from the start check. */
+    initialSearch: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var pluginCategory by rememberSaveable { mutableStateOf(PluginSubCategory.SERVER_PLUGINS) }
-    var searchInput by rememberSaveable(mode) { mutableStateOf("") }
-    var submittedSearch by rememberSaveable(mode) { mutableStateOf("") }
+    var searchInput by rememberSaveable(mode, initialSearch) { mutableStateOf(initialSearch.orEmpty()) }
+    var submittedSearch by rememberSaveable(mode, initialSearch) { mutableStateOf(initialSearch.orEmpty().trim()) }
     var selectedSort by rememberSaveable(mode) { mutableStateOf("popular") }
     var page by rememberSaveable(mode) { mutableIntStateOf(1) }
     var reloadNonce by remember { mutableIntStateOf(0) }

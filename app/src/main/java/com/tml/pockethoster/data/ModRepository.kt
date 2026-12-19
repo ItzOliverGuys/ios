@@ -1,5 +1,9 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.domain.DependencyReport
+import com.tml.pockethoster.domain.InstalledModInfo
+import com.tml.pockethoster.domain.MissingDependency
+import com.tml.pockethoster.domain.ModDependencyResolver
 import com.tml.pockethoster.domain.ModSide
 import com.tml.pockethoster.domain.TmodMetadata
 import com.tml.pockethoster.domain.TmodReader
@@ -39,6 +43,11 @@ data class InstalledModItem(
     val enabledDependents: List<String>,
     val workshopId: String? = null,
     val isPlugin: Boolean = false,
+    /**
+     * Required dependencies that would stop this (enabled) mod from loading: not installed,
+     * disabled, or too old. Empty for disabled mods. From [ModDependencyResolver].
+     */
+    val startBlockingDeps: List<MissingDependency> = emptyList(),
 ) {
     val displayName: String
         get() = metadata?.cleanTitle ?: fileName.removeSuffix(".tmod")
@@ -52,7 +61,8 @@ data class InstalledModItem(
         }
 
     val hasIssues: Boolean
-        get() = parseError != null || missingRequiredDeps.isNotEmpty() || (enabled && side == ModSide.CLIENT)
+        get() = parseError != null || missingRequiredDeps.isNotEmpty() || startBlockingDeps.isNotEmpty() ||
+            (enabled && side == ModSide.CLIENT)
 }
 
 data class ModToggleOutcome(
@@ -96,6 +106,9 @@ class ModRepository(private val modsDir: File) {
 
         val enabledSetLower = readEnabledIds().map { it.lowercase(Locale.US) }.toSet()
         val memory = memoryStore.load()
+        val report = ModDependencyResolver.check(
+            validByLower.values.map { it.toDependencyInfo(it.name.lowercase(Locale.US) in enabledSetLower) },
+        )
 
         val dependentsMap = mutableMapOf<String, MutableList<String>>()
         validByLower.values.forEach { meta ->
@@ -130,11 +143,32 @@ class ModRepository(private val modsDir: File) {
                 enabledDependents = dependentsMap[id.lowercase(Locale.US)].orEmpty().sorted(),
                 workshopId = memory.recordForMod(id)?.workshopId,
                 isPlugin = memory.isPlugin(id) || meta?.side == ModSide.SERVER || meta?.side == ModSide.NO_SYNC,
+                startBlockingDeps = if (isEnabled && meta != null) report.forMod(meta.name) else emptyList(),
             )
         }.sortedWith(
             compareByDescending<InstalledModItem> { it.enabled }
                 .thenBy { it.displayName.lowercase(Locale.US) },
         )
+    }
+
+    /**
+     * Checks the enabled mods' required dependencies (modReferences) against the installed
+     * `.tmod` files and enabled.json, the way tModLoader will when the server loads them.
+     * Unreadable `.tmod` files are skipped.
+     */
+    fun dependencyReport(): DependencyReport {
+        val files = modsDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+            .orEmpty()
+        if (files.isEmpty()) return DependencyReport.EMPTY
+        val enabledLower = readEnabledIds().map { it.lowercase(Locale.US) }.toSet()
+        if (enabledLower.isEmpty()) return DependencyReport.EMPTY
+        val infos = files.mapNotNull { file ->
+            runCatching { TmodReader.read(file) }.getOrNull()?.let { meta ->
+                meta.toDependencyInfo(meta.name.lowercase(Locale.US) in enabledLower)
+            }
+        }
+        return ModDependencyResolver.check(infos)
     }
 
     fun readEnabledIds(): List<String> {
@@ -495,6 +529,15 @@ class ModRepository(private val modsDir: File) {
             tmp.delete()
         }
     }
+
+    private fun TmodMetadata.toDependencyInfo(enabled: Boolean) = InstalledModInfo(
+        name = name,
+        version = version,
+        enabled = enabled,
+        displayName = cleanTitle,
+        modReferences = dependencies,
+        weakReferences = optionalDependencies,
+    )
 
     companion object {
         fun parseDependencyRef(reference: String): Pair<String, String> =

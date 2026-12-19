@@ -95,6 +95,7 @@ class ServerRepository(
                 createdAt = System.currentTimeMillis(),
                 linuxEnvironment = draft.linuxEnvironment,
                 dotnetRuntime = draft.dotnetRuntime?.trim()?.takeIf { it.isNotEmpty() },
+                memoryLimitMb = draft.memoryLimitMb?.let(MemoryAllocation::clamp),
             )
             writeConfig(profileDir, server)
             // The server's own files folder starts empty; nothing is created inside it.
