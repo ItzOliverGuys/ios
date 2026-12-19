@@ -20,13 +20,32 @@ import kotlinx.coroutines.flow.update
 /**
  * UI-process client controller that communicates with [ServerHostService] (`:server` process)
  * over Android Binder [Messenger].
+ *
+ * Exposes two decoupled streams so UI screens outside the active Console never lag:
+ * - [status]: lightweight run state (updates only on state changes)
+ * - [consoleLines]: coalesced every 60 ms so rapid worldgen/mod output doesn't flood Compose
  */
 class ServerRuntimeController(private val appContext: Context) {
+    private val _status = MutableStateFlow(ServerRunStatus())
+    val status: StateFlow<ServerRunStatus> = _status.asStateFlow()
+
+    private val _consoleLines = MutableStateFlow<List<ConsoleLine>>(emptyList())
+    val consoleLines: StateFlow<List<ConsoleLine>> = _consoleLines.asStateFlow()
+
     private val _snapshot = MutableStateFlow(ServerRuntimeSnapshot())
     val snapshot: StateFlow<ServerRuntimeSnapshot> = _snapshot.asStateFlow()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingLines = ArrayDeque<Pair<ConsoleLine, Boolean>>()
+    private var flushScheduled = false
+
     private var serviceMessenger: Messenger? = null
     private var isBound: Boolean = false
+
+    private val flushLinesRunnable = Runnable {
+        flushScheduled = false
+        flushPendingConsoleLines()
+    }
 
     private val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -34,7 +53,7 @@ class ServerRuntimeController(private val appContext: Context) {
             when (msg.what) {
                 ServerProcessProtocol.MSG_SNAPSHOT -> applySnapshot(data)
                 ServerProcessProtocol.MSG_STATE_CHANGED -> applyStateUpdate(data)
-                ServerProcessProtocol.MSG_CONSOLE_LINE -> appendConsoleLine(data)
+                ServerProcessProtocol.MSG_CONSOLE_LINE -> enqueueConsoleLine(data)
                 else -> super.handleMessage(msg)
             }
         }
@@ -51,25 +70,22 @@ class ServerRuntimeController(private val appContext: Context) {
         override fun onServiceDisconnected(name: ComponentName?) {
             serviceMessenger = null
             isBound = false
-            _snapshot.update { current ->
-                if (current.state == ServerRunState.RUNNING ||
-                    current.state == ServerRunState.STARTING ||
-                    current.state == ServerRunState.STOPPING
-                ) {
-                    current.copy(
-                        state = ServerRunState.STOPPED,
-                        statusDetail = current.statusDetail ?: "Server process ended",
-                    )
-                } else {
-                    current
-                }
+            flushPendingConsoleLines()
+            val prev = _status.value
+            if (prev.state == ServerRunState.RUNNING ||
+                prev.state == ServerRunState.STARTING ||
+                prev.state == ServerRunState.STOPPING
+            ) {
+                val updated = prev.copy(
+                    state = ServerRunState.STOPPED,
+                    statusDetail = prev.statusDetail ?: "Server process ended",
+                )
+                _status.value = updated
+                syncSnapshot(updated, _consoleLines.value)
             }
         }
     }
 
-    /**
-     * Reattaches if `:server` is already running without creating a new service process.
-     */
     fun bindIfRunning() {
         if (isBound) return
         val intent = Intent(appContext, ServerHostService::class.java)
@@ -79,6 +95,8 @@ class ServerRuntimeController(private val appContext: Context) {
     }
 
     fun unbind() {
+        mainHandler.removeCallbacks(flushLinesRunnable)
+        flushScheduled = false
         if (!isBound) return
         sendToService(ServerProcessProtocol.MSG_UNSUBSCRIBE, replyTo = replyMessenger)
         runCatching { appContext.unbindService(connection) }
@@ -86,22 +104,28 @@ class ServerRuntimeController(private val appContext: Context) {
         isBound = false
     }
 
-    /**
-     * [notice] is an optional "[Pocket Hoster]" line the service prints at the top of this run's
-     * console and log (e.g. "starting anyway with missing mod dependencies").
-     */
     fun startServer(serverId: String, serverName: String, notice: String? = null) {
-        _snapshot.value = ServerRuntimeSnapshot(
+        pendingLines.clear()
+        mainHandler.removeCallbacks(flushLinesRunnable)
+        flushScheduled = false
+
+        val initialLines = listOfNotNull(
+            ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} Starting $serverName…"),
+            notice?.let { ConsoleLine(nowStamp(), it, true) },
+        )
+        val initialStatus = ServerRunStatus(
             activeServerId = serverId,
             activeServerName = serverName,
+            activeSessionId = null,
             state = ServerRunState.STARTING,
             statusDetail = "Starting…",
             startedAtMillis = System.currentTimeMillis(),
-            consoleLines = listOfNotNull(
-                ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} Starting $serverName…"),
-                notice?.let { ConsoleLine(nowStamp(), it, true) },
-            ),
+            lastExitCode = null,
+            serverHasRestartCommand = false,
         )
+        _status.value = initialStatus
+        _consoleLines.value = initialLines
+        syncSnapshot(initialStatus, initialLines)
 
         val startIntent = Intent(appContext, ServerHostService::class.java).apply {
             action = ServerProcessProtocol.ACTION_START_SERVER
@@ -111,17 +135,13 @@ class ServerRuntimeController(private val appContext: Context) {
         try {
             ContextCompat.startForegroundService(appContext, startIntent)
         } catch (error: RuntimeException) {
-            // E.g. ForegroundServiceStartNotAllowedException when the app is not allowed to
-            // start a foreground service right now: show why instead of crashing.
             if (!ForegroundServiceTypes.isRefusal(error)) throw error
             val message = ForegroundServiceTypes.serverRefusalMessage(error)
-            _snapshot.update {
-                it.copy(
-                    state = ServerRunState.ERROR,
-                    statusDetail = message,
-                    consoleLines = (it.consoleLines + ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} $message", true)).takeLast(MAX_UI_LINES),
-                )
-            }
+            val errStatus = initialStatus.copy(state = ServerRunState.ERROR, statusDetail = message)
+            val errLines = (initialLines + ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} $message", true)).takeLast(MAX_UI_LINES)
+            _status.value = errStatus
+            _consoleLines.value = errLines
+            syncSnapshot(errStatus, errLines)
             return
         }
         appContext.bindService(
@@ -142,24 +162,21 @@ class ServerRuntimeController(private val appContext: Context) {
         }
     }
 
-    /** Kills the server's PRoot process tree at once (SIGKILL), without saving. */
     fun forceKillServer() {
         sendToService(ServerProcessProtocol.MSG_FORCE_KILL)
     }
 
-    /** Saves and stops the running server, then starts it again; [notice] is printed first. */
     fun restartServer(notice: String? = null) {
         val bundle = notice?.let { Bundle().apply { putString(ServerProcessProtocol.KEY_NOTICE, it) } }
         sendToService(ServerProcessProtocol.MSG_RESTART, bundle)
     }
 
-    /** Shows an app message in the Console without sending anything to the server. */
     fun appendLocalLine(text: String, isError: Boolean = false) {
-        _snapshot.update { it.copy(consoleLines = (it.consoleLines + ConsoleLine(nowStamp(), text, isError)).takeLast(MAX_UI_LINES)) }
+        flushPendingConsoleLines()
+        val updated = (_consoleLines.value + ConsoleLine(nowStamp(), text, isError)).takeLast(MAX_UI_LINES)
+        _consoleLines.value = updated
+        syncSnapshot(_status.value, updated)
     }
-
-    private fun nowStamp(): String =
-        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
 
     fun sendCommand(command: String) {
         val trimmed = command.trim()
@@ -171,8 +188,13 @@ class ServerRuntimeController(private val appContext: Context) {
     }
 
     fun clearLocalConsole() {
-        _snapshot.update { it.copy(consoleLines = emptyList()) }
+        pendingLines.clear()
+        _consoleLines.value = emptyList()
+        syncSnapshot(_status.value, emptyList())
     }
+
+    private fun nowStamp(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
 
     private fun sendToService(what: Int, bundle: Bundle? = null, replyTo: Messenger? = null) {
         val target = serviceMessenger ?: return
@@ -189,6 +211,7 @@ class ServerRuntimeController(private val appContext: Context) {
     }
 
     private fun applySnapshot(data: Bundle) {
+        pendingLines.clear()
         val lines = data.getStringArrayList(ServerProcessProtocol.KEY_SNAPSHOT_LINES).orEmpty()
         val times = data.getStringArrayList(ServerProcessProtocol.KEY_SNAPSHOT_TIMES).orEmpty()
         val errs = data.getBooleanArray(ServerProcessProtocol.KEY_SNAPSHOT_ERRS) ?: BooleanArray(0)
@@ -205,49 +228,86 @@ class ServerRuntimeController(private val appContext: Context) {
         } else {
             null
         }
-        _snapshot.value = ServerRuntimeSnapshot(
+        val nextStatus = ServerRunStatus(
             activeServerId = data.getString(ServerProcessProtocol.KEY_SERVER_ID),
             activeServerName = data.getString(ServerProcessProtocol.KEY_SERVER_NAME),
+            activeSessionId = data.getString(ServerProcessProtocol.KEY_SESSION_ID),
             state = state,
             statusDetail = data.getString(ServerProcessProtocol.KEY_DETAIL),
             startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, 0L),
             lastExitCode = exitCode,
-            consoleLines = entries,
             serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
         )
+        _status.value = nextStatus
+        _consoleLines.value = entries
+        syncSnapshot(nextStatus, entries)
     }
 
     private fun applyStateUpdate(data: Bundle) {
+        flushPendingConsoleLines()
         val state = parseState(data.getString(ServerProcessProtocol.KEY_STATE))
         val exitCode = if (data.getBoolean(ServerProcessProtocol.KEY_HAS_EXIT_CODE)) {
             data.getInt(ServerProcessProtocol.KEY_EXIT_CODE)
         } else {
             null
         }
-        _snapshot.update { current ->
-            current.copy(
-                activeServerId = data.getString(ServerProcessProtocol.KEY_SERVER_ID) ?: current.activeServerId,
-                activeServerName = data.getString(ServerProcessProtocol.KEY_SERVER_NAME) ?: current.activeServerName,
-                state = state,
-                statusDetail = data.getString(ServerProcessProtocol.KEY_DETAIL),
-                startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, current.startedAtMillis),
-                lastExitCode = exitCode ?: current.lastExitCode,
-                serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
-            )
-        }
+        val prev = _status.value
+        val nextStatus = prev.copy(
+            activeServerId = data.getString(ServerProcessProtocol.KEY_SERVER_ID) ?: prev.activeServerId,
+            activeServerName = data.getString(ServerProcessProtocol.KEY_SERVER_NAME) ?: prev.activeServerName,
+            activeSessionId = data.getString(ServerProcessProtocol.KEY_SESSION_ID) ?: prev.activeSessionId,
+            state = state,
+            statusDetail = data.getString(ServerProcessProtocol.KEY_DETAIL),
+            startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, prev.startedAtMillis),
+            lastExitCode = exitCode ?: prev.lastExitCode,
+            serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
+        )
+        _status.value = nextStatus
+        syncSnapshot(nextStatus, _consoleLines.value)
     }
 
-    private fun appendConsoleLine(data: Bundle) {
+    private fun enqueueConsoleLine(data: Bundle) {
         val entry = ConsoleLine(
             timestamp = data.getString(ServerProcessProtocol.KEY_LINE_TIME) ?: "--:--:--",
             text = data.getString(ServerProcessProtocol.KEY_LINE_TEXT).orEmpty(),
             isError = data.getBoolean(ServerProcessProtocol.KEY_LINE_ERR, false),
         )
         val replacesLast = data.getBoolean(ServerProcessProtocol.KEY_LINE_REPLACES_LAST, false)
-        _snapshot.update { current ->
-            val base = if (replacesLast && current.consoleLines.isNotEmpty()) current.consoleLines.dropLast(1) else current.consoleLines
-            current.copy(consoleLines = (base + entry).takeLast(MAX_UI_LINES))
+        pendingLines.addLast(entry to replacesLast)
+        if (!flushScheduled) {
+            flushScheduled = true
+            mainHandler.postDelayed(flushLinesRunnable, CONSOLE_BATCH_MS)
         }
+    }
+
+    private fun flushPendingConsoleLines() {
+        if (pendingLines.isEmpty()) return
+        val mutable = _consoleLines.value.toMutableList()
+        while (pendingLines.isNotEmpty()) {
+            val (entry, replacesLast) = pendingLines.removeFirst()
+            if (replacesLast && mutable.isNotEmpty()) {
+                mutable[mutable.lastIndex] = entry
+            } else {
+                mutable.add(entry)
+            }
+        }
+        val trimmed = if (mutable.size > MAX_UI_LINES) mutable.takeLast(MAX_UI_LINES) else mutable
+        _consoleLines.value = trimmed
+        syncSnapshot(_status.value, trimmed)
+    }
+
+    private fun syncSnapshot(s: ServerRunStatus, lines: List<ConsoleLine>) {
+        _snapshot.value = ServerRuntimeSnapshot(
+            activeServerId = s.activeServerId,
+            activeServerName = s.activeServerName,
+            activeSessionId = s.activeSessionId,
+            state = s.state,
+            statusDetail = s.statusDetail,
+            startedAtMillis = s.startedAtMillis,
+            lastExitCode = s.lastExitCode,
+            consoleLines = lines,
+            serverHasRestartCommand = s.serverHasRestartCommand,
+        )
     }
 
     private fun parseState(raw: String?): ServerRunState =
@@ -255,5 +315,6 @@ class ServerRuntimeController(private val appContext: Context) {
 
     private companion object {
         const val MAX_UI_LINES = 600
+        const val CONSOLE_BATCH_MS = 60L
     }
 }

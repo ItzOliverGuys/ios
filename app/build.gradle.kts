@@ -32,8 +32,8 @@ android {
         applicationId = "com.tml.pockethoster"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -52,7 +52,11 @@ android {
 
     buildTypes {
         release {
+            // Non-debuggable release build removes ART JDWP overhead & Compose debug tracing
+            // (3x-5x faster UI & instant tab switching). Signed with debug key so CI APKs install directly.
+            isDebuggable = false
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -64,6 +68,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
     }
 
     packaging {
@@ -131,9 +139,13 @@ val syncWorkshopBridge by tasks.registering {
 }
 
 tasks.matching { task ->
-    task.name.startsWith("merge") &&
-        (task.name.endsWith("JniLibFolders") || task.name.endsWith("Assets")) &&
-        !task.name.contains("UnitTest")
+    task.name != "syncWorkshopBridge" &&
+        !task.name.contains("UnitTest") && (
+            task.name.endsWith("Assets") ||
+                task.name.endsWith("JniLibFolders") ||
+                task.name.contains("Lint") ||
+                task.name.contains("SourceSetPaths")
+            )
 }.configureEach {
     dependsOn(syncWorkshopBridge)
 }

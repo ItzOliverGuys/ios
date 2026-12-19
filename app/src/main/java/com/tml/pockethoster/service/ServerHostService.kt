@@ -17,6 +17,7 @@ import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
 import com.tml.pockethoster.MainActivity
+import com.tml.pockethoster.data.ConsoleSessionStore
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.NotEnoughSpaceException
 import com.tml.pockethoster.data.ServerRepository
@@ -71,7 +72,8 @@ class ServerHostService : Service() {
     private val forceStopped = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var logWriter: PrintWriter? = null
+    private var sessionWriter: ConsoleSessionStore.ActiveSessionWriter? = null
+    @Volatile private var activeSessionId: String? = null
 
     @Volatile private var process: Process? = null
     @Volatile private var processPid: Int? = null
@@ -134,7 +136,7 @@ class ServerHostService : Service() {
         // The service is going away: never leave a server running without its host.
         killProcessTree()
         releaseWakeLock()
-        closeLogWriter()
+        closeSessionWriter(lastExitCode, statusDetail)
         super.onDestroy()
     }
 
@@ -172,7 +174,7 @@ class ServerHostService : Service() {
             return
         }
         acquireWakeLock()
-        openLogWriter(ServerRuntimePaths.logsDir(filesDir, server.id))
+        openSessionWriter(ServerRuntimePaths.logsDir(filesDir, server.id))
         notice?.let { appendLine(it, isError = true) }
         updateState(ServerRunState.STARTING, "Preparing the Linux environment…")
 
@@ -195,6 +197,9 @@ class ServerHostService : Service() {
                     startedAtMillis = System.currentTimeMillis()
                     lastExitCode = null
                     hasRestartCommand = false
+                    closeSessionWriter(exit, "Restarted")
+                    synchronized(consoleLock) { consoleRing.clear() }
+                    openSessionWriter(ServerRuntimePaths.logsDir(filesDir, serverId))
                     updateState(ServerRunState.STARTING, "Restarting…")
                     updateNotification(activeServerName ?: "Server", "Restarting…")
                     continue
@@ -216,7 +221,7 @@ class ServerHostService : Service() {
             killProcessTree()
             runningFlag.set(false)
             releaseWakeLock()
-            closeLogWriter()
+            closeSessionWriter(lastExitCode, statusDetail)
             stopForegroundCompat()
             stopSelf()
         }
@@ -275,8 +280,14 @@ class ServerHostService : Service() {
             runCatching { assets.open(HideAndroidShim.ASSET_PATH) }.getOrNull()
         }
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
-        val modRepo = ModRepository(ServerRuntimePaths.modsDir(filesDir, server.id))
+        ServerRuntimePaths.migrateExistingServerModsToLibrary(filesDir)
+        val modRepo = ModRepository(
+            modsDir = ServerRuntimePaths.modsDir(filesDir, server.id),
+            libraryDir = ServerRuntimePaths.sharedModsLibraryDir(filesDir),
+        )
+        modRepo.ensureEnabledFileExists()
         val enabledMods = modRepo.readEnabledIds()
+        modRepo.syncEnabledModsToServerDir(enabledMods)
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)
@@ -538,8 +549,7 @@ class ServerHostService : Service() {
                 consoleRing.removeFirst()
             }
             consoleRing.addLast(entry)
-            logWriter?.println("[${entry.timestamp}]${if (isError) " [ERR]" else ""} ${entry.text}")
-            logWriter?.flush()
+            sessionWriter?.writeLine(entry)
         }
         val bundle = Bundle().apply {
             putString(ServerProcessProtocol.KEY_LINE_TIME, entry.timestamp)
@@ -553,6 +563,7 @@ class ServerHostService : Service() {
     private fun stateBundle(): Bundle = Bundle().apply {
         putString(ServerProcessProtocol.KEY_SERVER_ID, activeServerId)
         putString(ServerProcessProtocol.KEY_SERVER_NAME, activeServerName)
+        putString(ServerProcessProtocol.KEY_SESSION_ID, activeSessionId)
         putString(ServerProcessProtocol.KEY_STATE, currentState.name)
         putString(ServerProcessProtocol.KEY_DETAIL, statusDetail)
         putLong(ServerProcessProtocol.KEY_STARTED_AT, startedAtMillis)
@@ -673,15 +684,18 @@ class ServerHostService : Service() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
     }
 
-    private fun openLogWriter(logsDir: File) {
-        closeLogWriter()
-        logsDir.mkdirs()
-        runCatching { logWriter = PrintWriter(FileWriter(File(logsDir, "latest.log"), false), true) }
+    private fun openSessionWriter(logsDir: File) {
+        closeSessionWriter(lastExitCode, statusDetail)
+        runCatching {
+            val writer = ConsoleSessionStore(logsDir).startSession(startedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
+            sessionWriter = writer
+            activeSessionId = writer.sessionId
+        }
     }
 
-    private fun closeLogWriter() {
-        runCatching { logWriter?.close() }
-        logWriter = null
+    private fun closeSessionWriter(exitCode: Int?, summary: String?) {
+        runCatching { sessionWriter?.finish(exitCode, summary) }
+        sessionWriter = null
     }
 
     private companion object {

@@ -35,6 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,15 +103,32 @@ object BackgroundAccess {
     }
 }
 
-/** Background access, read again each time the app comes back to the foreground. */
+/** Background access, read off the main thread and refreshed when returning to the foreground. */
 @Composable
 fun rememberBackgroundAccessState(): BackgroundAccessState {
-    val context = LocalContext.current
-    var state by remember { mutableStateOf(BackgroundAccess.read(context)) }
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var state by remember {
+        mutableStateOf(
+            BackgroundAccessState(
+                sdkInt = Build.VERSION.SDK_INT,
+                notificationsGranted = true,
+                batteryExempt = true,
+                xiaomiFamily = BackgroundAccessPolicy.isXiaomiFamily(Build.MANUFACTURER, Build.BRAND),
+            ),
+        )
+    }
+    LaunchedEffect(context) {
+        state = withContext(Dispatchers.IO) { BackgroundAccess.read(context) }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) state = BackgroundAccess.read(context)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    state = withContext(Dispatchers.IO) { BackgroundAccess.read(context) }
+                }
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,19 +80,66 @@ data class ModPack(
 )
 
 /**
- * Manages `.tmod` files, `enabled.json`, dependency resolution, and mod packs
- * inside a server's `SaveData/Mods/` directory.
+ * Manages `.tmod` files, per-server `enabled.json`, dependency resolution, and mod packs.
+ *
+ * When [libraryDir] is provided (the app-wide shared mod library `<filesDir>/mods-library/`):
+ * - All servers share the same downloaded `.tmod` library (no re-downloading per server).
+ * - Each server keeps its own independent `enabled.json`, `mod-memory.json`, and Mod Packs in [modsDir].
+ * - Enabling/disabling mods (and launching the server) materializes ONLY this server's enabled
+ *   `.tmod` files into [modsDir] (using hard links when supported, falling back to file copies).
+ *
+ * When [libraryDir] is null, operates purely inside [modsDir] (used by standalone unit tests).
  */
-class ModRepository(private val modsDir: File) {
+class ModRepository(
+    private val modsDir: File,
+    private val libraryDir: File? = null,
+) {
     private val enabledFile: File get() = File(modsDir, "enabled.json")
     private val packsFile: File get() = File(modsDir, "pockethoster-modpacks.json")
+    private val storageDir: File get() = libraryDir ?: modsDir
+    private val isSharedMode: Boolean get() = libraryDir != null && libraryDir.absolutePath != modsDir.absolutePath
+
     val memoryStore: ServerModMemoryStore = ServerModMemoryStore(modsDir)
+    val libraryMemoryStore: ServerModMemoryStore? = libraryDir?.let(::ServerModMemoryStore)
+
+    private fun collectTmodFiles(): List<File> {
+        val byKey = linkedMapOf<String, File>()
+
+        if (libraryDir != null && libraryDir.isDirectory) {
+            libraryDir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                ?.sortedBy { it.name.lowercase(Locale.US) }
+                ?.forEach { file ->
+                    byKey[file.name.lowercase(Locale.US)] = file
+                }
+        }
+
+        if (modsDir.isDirectory && (!isSharedMode || modsDir != libraryDir)) {
+            modsDir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                ?.sortedBy { it.name.lowercase(Locale.US) }
+                ?.forEach { localFile ->
+                    val key = localFile.name.lowercase(Locale.US)
+                    if (isSharedMode && libraryDir != null) {
+                        val libTarget = File(libraryDir, localFile.name)
+                        if (!libTarget.isFile) {
+                            libraryDir.mkdirs()
+                            linkOrCopy(localFile, libTarget)
+                        }
+                        if (!byKey.containsKey(key)) {
+                            byKey[key] = if (libTarget.isFile) libTarget else localFile
+                        }
+                    } else if (!byKey.containsKey(key)) {
+                        byKey[key] = localFile
+                    }
+                }
+        }
+
+        return byKey.values.sortedBy { it.name.lowercase(Locale.US) }
+    }
 
     fun listMods(): List<InstalledModItem> {
-        val files = modsDir.listFiles()
-            ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
-            ?.sortedBy { it.name.lowercase(Locale.US) }
-            .orEmpty()
+        val files = collectTmodFiles()
 
         val parsedByFile = files.map { file ->
             file to runCatching { TmodReader.read(file) }
@@ -105,7 +153,8 @@ class ModRepository(private val modsDir: File) {
         }
 
         val enabledSetLower = readEnabledIds().map { it.lowercase(Locale.US) }.toSet()
-        val memory = memoryStore.load()
+        val serverMem = memoryStore.load()
+        val libMem = libraryMemoryStore?.load()
         val report = ModDependencyResolver.check(
             validByLower.values.map { it.toDependencyInfo(it.name.lowercase(Locale.US) in enabledSetLower) },
         )
@@ -131,6 +180,13 @@ class ModRepository(private val modsDir: File) {
                 emptyList()
             }
 
+            val workshopId = serverMem.recordForMod(id)?.workshopId
+                ?: libMem?.recordForMod(id)?.workshopId
+            val isPlugin = serverMem.isPlugin(id) ||
+                (libMem?.isPlugin(id) == true) ||
+                meta?.side == ModSide.SERVER ||
+                meta?.side == ModSide.NO_SYNC
+
             InstalledModItem(
                 id = id,
                 fileName = file.name,
@@ -141,8 +197,8 @@ class ModRepository(private val modsDir: File) {
                 sizeBytes = file.length(),
                 dependencies = deps,
                 enabledDependents = dependentsMap[id.lowercase(Locale.US)].orEmpty().sorted(),
-                workshopId = memory.recordForMod(id)?.workshopId,
-                isPlugin = memory.isPlugin(id) || meta?.side == ModSide.SERVER || meta?.side == ModSide.NO_SYNC,
+                workshopId = workshopId,
+                isPlugin = isPlugin,
                 startBlockingDeps = if (isEnabled && meta != null) report.forMod(meta.name) else emptyList(),
             )
         }.sortedWith(
@@ -151,15 +207,8 @@ class ModRepository(private val modsDir: File) {
         )
     }
 
-    /**
-     * Checks the enabled mods' required dependencies (modReferences) against the installed
-     * `.tmod` files and enabled.json, the way tModLoader will when the server loads them.
-     * Unreadable `.tmod` files are skipped.
-     */
     fun dependencyReport(): DependencyReport {
-        val files = modsDir.listFiles()
-            ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
-            .orEmpty()
+        val files = collectTmodFiles()
         if (files.isEmpty()) return DependencyReport.EMPTY
         val enabledLower = readEnabledIds().map { it.lowercase(Locale.US) }.toSet()
         if (enabledLower.isEmpty()) return DependencyReport.EMPTY
@@ -169,6 +218,60 @@ class ModRepository(private val modsDir: File) {
             }
         }
         return ModDependencyResolver.check(infos)
+    }
+
+    fun ensureEnabledFileExists() {
+        if (!enabledFile.isFile) {
+            writeEnabledIds(emptySet())
+        }
+    }
+
+    fun syncEnabledModsToServerDir(enabledIds: Collection<String> = readEnabledIds()) {
+        if (!isSharedMode || libraryDir == null) return
+        val enabledLower = enabledIds.map { it.lowercase(Locale.US) }.toSet()
+
+        val libraryById = linkedMapOf<String, Pair<String, File>>()
+        if (libraryDir.isDirectory) {
+            libraryDir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                ?.forEach { file ->
+                    val metaName = runCatching { TmodReader.read(file).name }.getOrNull()
+                    val canonical = metaName ?: file.nameWithoutExtension
+                    libraryById[canonical.lowercase(Locale.US)] = canonical to file
+                    libraryById.putIfAbsent(file.nameWithoutExtension.lowercase(Locale.US), canonical to file)
+                }
+        }
+
+        if (enabledLower.isNotEmpty()) {
+            modsDir.mkdirs()
+        }
+
+        val activeFileNamesLower = mutableSetOf<String>()
+        for (reqLower in enabledLower) {
+            val pair = libraryById[reqLower] ?: continue
+            val (canonicalName, srcFile) = pair
+            val destFile = File(modsDir, "$canonicalName.tmod")
+            activeFileNamesLower.add(destFile.name.lowercase(Locale.US))
+            if (!destFile.isFile || destFile.length() != srcFile.length()) {
+                linkOrCopy(srcFile, destFile)
+            }
+        }
+
+        if (modsDir.isDirectory) {
+            modsDir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                ?.forEach { localFile ->
+                    if (localFile.name.lowercase(Locale.US) in activeFileNamesLower) return@forEach
+                    val libCopy = File(libraryDir, localFile.name)
+                    if (!libCopy.isFile) {
+                        libraryDir.mkdirs()
+                        linkOrCopy(localFile, libCopy)
+                    }
+                    if (libCopy.isFile && libCopy.length() == localFile.length()) {
+                        localFile.delete()
+                    }
+                }
+        }
     }
 
     fun readEnabledIds(): List<String> {
@@ -315,16 +418,16 @@ class ModRepository(private val modsDir: File) {
     }
 
     fun importModStream(inputStream: InputStream, fallbackFileName: String): TmodMetadata {
-        modsDir.mkdirs()
-        val tempFile = File.createTempFile(".mod-import-", ".tmod", modsDir)
+        storageDir.mkdirs()
+        val tempFile = File.createTempFile(".mod-import-", ".tmod", storageDir)
         try {
             FileOutputStream(tempFile).use { out ->
                 inputStream.copyTo(out, bufferSize = 64 * 1024)
             }
             val metadata = TmodReader.read(tempFile, verifyHash = false)
-            val targetFile = File(modsDir, "${metadata.name}.tmod")
+            val targetFile = File(storageDir, "${metadata.name}.tmod")
 
-            modsDir.listFiles()
+            storageDir.listFiles()
                 ?.filter { it.isFile && it != tempFile && it != targetFile && it.extension.equals("tmod", true) }
                 ?.forEach { existing ->
                     val existingId = runCatching { TmodReader.read(existing).name }.getOrNull()
@@ -338,6 +441,9 @@ class ModRepository(private val modsDir: File) {
                 tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
             }
+            if (isSharedMode && readEnabledIds().any { it.equals(metadata.name, ignoreCase = true) }) {
+                syncEnabledModsToServerDir()
+            }
             return metadata
         } catch (error: Exception) {
             tempFile.delete()
@@ -350,7 +456,19 @@ class ModRepository(private val modsDir: File) {
             setModEnabled(mod.id, enable = false)
         }
         memoryStore.removeModRecord(mod.id)
-        return mod.file.delete()
+        libraryMemoryStore?.removeModRecord(mod.id)
+        var deleted = mod.file.delete()
+        val localCopy = File(modsDir, mod.fileName)
+        if (localCopy.isFile) {
+            deleted = localCopy.delete() || deleted
+        }
+        if (libraryDir != null) {
+            val libCopy = File(libraryDir, mod.fileName)
+            if (libCopy.isFile) {
+                deleted = libCopy.delete() || deleted
+            }
+        }
+        return deleted
     }
 
     fun restoreLastRunMods(): ModToggleOutcome {
@@ -362,28 +480,28 @@ class ModRepository(private val modsDir: File) {
         return applyModPack(ModPack("Last Run", mem.lastRunModIds, mem.lastRunAtMillis))
     }
 
-    /**
-     * Copies installed `.tmod` files and optional enabled selection from another server's
-     * ModRepository into THIS server without sharing mutable state between the two servers.
-     */
     fun copyModsFrom(sourceRepo: ModRepository, copyEnabledState: Boolean): Int {
-        modsDir.mkdirs()
         val sourceMods = sourceRepo.listMods().filter { it.metadata != null }
         val sourceMemory = sourceRepo.memoryStore.load()
         var copied = 0
-        for (mod in sourceMods) {
-            val dest = File(modsDir, "${mod.id}.tmod")
-            mod.file.copyTo(dest, overwrite = true)
-            sourceMemory.recordForMod(mod.id)?.let { rec ->
-                memoryStore.recordWorkshopModInstalled(
-                    modId = rec.modId,
-                    workshopId = rec.workshopId,
-                    title = rec.title,
-                    version = rec.version,
-                    isPlugin = rec.isPlugin,
-                )
+        if (!isSharedMode) {
+            modsDir.mkdirs()
+            for (mod in sourceMods) {
+                val dest = File(modsDir, "${mod.id}.tmod")
+                mod.file.copyTo(dest, overwrite = true)
+                sourceMemory.recordForMod(mod.id)?.let { rec ->
+                    memoryStore.recordWorkshopModInstalled(
+                        modId = rec.modId,
+                        workshopId = rec.workshopId,
+                        title = rec.title,
+                        version = rec.version,
+                        isPlugin = rec.isPlugin,
+                    )
+                }
+                copied++
             }
-            copied++
+        } else {
+            copied = sourceMods.size
         }
         if (copyEnabledState) {
             val sourceEnabled = sourceRepo.readEnabledIds()
@@ -504,6 +622,7 @@ class ModRepository(private val modsDir: File) {
         modsDir.mkdirs()
         val json = JSONArray(ids.sorted()).toString(2)
         writeAtomic(enabledFile, json)
+        syncEnabledModsToServerDir(ids)
     }
 
     private fun writeModPacks(packs: List<ModPack>) {
@@ -527,6 +646,16 @@ class ModRepository(private val modsDir: File) {
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
+        }
+    }
+
+    private fun linkOrCopy(src: File, dest: File) {
+        dest.parentFile?.mkdirs()
+        if (dest.exists()) dest.delete()
+        runCatching {
+            Files.createLink(dest.toPath(), src.toPath())
+        }.onFailure {
+            src.copyTo(dest, overwrite = true)
         }
     }
 

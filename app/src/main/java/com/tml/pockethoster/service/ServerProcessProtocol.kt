@@ -14,9 +14,26 @@ data class ConsoleLine(
     val isError: Boolean = false,
 )
 
+/**
+ * Lightweight server run status collected by Home/Cards/Navigation.
+ * Deliberately excludes [consoleLines] so high-frequency server log bursts
+ * never trigger recompositions outside the open Console screen.
+ */
+data class ServerRunStatus(
+    val activeServerId: String? = null,
+    val activeServerName: String? = null,
+    val activeSessionId: String? = null,
+    val state: ServerRunState = ServerRunState.STOPPED,
+    val statusDetail: String? = null,
+    val startedAtMillis: Long = 0L,
+    val lastExitCode: Int? = null,
+    val serverHasRestartCommand: Boolean = false,
+)
+
 data class ServerRuntimeSnapshot(
     val activeServerId: String? = null,
     val activeServerName: String? = null,
+    val activeSessionId: String? = null,
     val state: ServerRunState = ServerRunState.STOPPED,
     val statusDetail: String? = null,
     val startedAtMillis: Long = 0L,
@@ -49,6 +66,7 @@ object ServerProcessProtocol {
     // Bundle keys
     const val KEY_SERVER_ID = "serverId"
     const val KEY_SERVER_NAME = "serverName"
+    const val KEY_SESSION_ID = "sessionId"
     const val KEY_STATE = "state"
     const val KEY_DETAIL = "detail"
     const val KEY_STARTED_AT = "startedAt"

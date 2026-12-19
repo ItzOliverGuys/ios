@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.service.ServerRunState
-import com.tml.pockethoster.service.ServerRuntimeSnapshot
+import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.ui.components.ServerCard
 import com.tml.pockethoster.ui.components.ServerCopyUi
 
@@ -56,9 +56,10 @@ fun HomeScreen(
     loadFailed: Boolean,
     onOpenServer: (ServerConfig) -> Unit,
     onDeleteServer: (ServerConfig) -> Unit,
+    onOpenConsole: (ServerConfig) -> Unit = {},
     onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
-    runtimeSnapshot: ServerRuntimeSnapshot = ServerRuntimeSnapshot(),
+    runStatus: ServerRunStatus = ServerRunStatus(),
     linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
     copyStates: Map<String, ServerCopyUi> = emptyMap(),
@@ -71,7 +72,7 @@ fun HomeScreen(
     onDismissNotice: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val anyActive = runtimeSnapshot.activeServerId != null && runtimeSnapshot.state in ACTIVE_STATES
+    val anyActive = runStatus.activeServerId != null && runStatus.state in ACTIVE_STATES
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -98,9 +99,10 @@ fun HomeScreen(
                         // The card body does nothing; Server details is in the ⋮ sheet.
                         onOpenDetails = { onOpenServer(server) },
                         onDelete = { onDeleteServer(server) },
+                        onOpenConsole = { onOpenConsole(server) },
                         onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
-                        runState = if (runtimeSnapshot.activeServerId == server.id) runtimeSnapshot.state else ServerRunState.STOPPED,
+                        runState = if (runStatus.activeServerId == server.id) runStatus.state else ServerRunState.STOPPED,
                         linuxReady = linuxReady,
                         hasTmlInstalled = hasTmlInstalled,
                         copyState = copyStates[server.id] ?: ServerCopyUi.Missing,

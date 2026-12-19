@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +84,7 @@ private val DangerRed = Color(0xFFE5484D)
 @Composable
 fun ServerCard(
     server: ServerConfig,
+    onOpenConsole: () -> Unit = {},
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -173,6 +175,36 @@ fun ServerCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                if (isTml && status != ServerCardStatus.OFFLINE) {
+                    Surface(
+                        onClick = onOpenConsole,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_console),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (controls.showForceStop) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                }
                 if (isTml && controls.showForceStop) {
                     ForceStopPill(onClick = { confirmForce = true })
                 }
@@ -268,6 +300,9 @@ fun ServerCard(
                     ) {
                         Text(stringResource(R.string.status_stopping), maxLines = 1)
                     }
+                }
+                if (isTml) {
+                    CardIconButton(Icons.Outlined.Terminal, stringResource(R.string.action_console), onOpenConsole)
                 }
                 CardIconButton(Icons.Outlined.FolderOpen, stringResource(R.string.files_shortcut), onOpenFiles)
                 CardIconButton(Icons.Outlined.Settings, stringResource(R.string.settings_shortcut), onOpenSettings)

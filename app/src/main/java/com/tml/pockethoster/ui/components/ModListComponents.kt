@@ -577,6 +577,9 @@ fun ModDetailBottomSheet(
     onDismiss: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onDelete: (() -> Unit)? = null,
+    canDownloadDependencies: Boolean = false,
+    isDownloadingDependencies: Boolean = false,
+    onDownloadDependencies: ((List<String>) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember { mutableStateOf(false) }
@@ -739,8 +742,39 @@ fun ModDetailBottomSheet(
                                         )
                                     }
                                 }
-                                StatusBadgePill(text = badgeText, container = bg, content = fg)
+                                if (canDownloadDependencies &&
+                                    onDownloadDependencies != null &&
+                                    (dep.state == DependencyState.MISSING || dep.state == DependencyState.OUTDATED)
+                                ) {
+                                    TextButton(
+                                        onClick = { onDownloadDependencies(listOf(dep.modId)) },
+                                        enabled = !isDownloadingDependencies,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("Download", fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    StatusBadgePill(text = badgeText, container = bg, content = fg)
+                                }
                             }
+                        }
+                    }
+
+                    val missingReqIds = mod.missingRequiredDeps.map { it.modId }.distinct()
+                    if (canDownloadDependencies && onDownloadDependencies != null && missingReqIds.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = { onDownloadDependencies(missingReqIds) },
+                            enabled = !isDownloadingDependencies,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (missingReqIds.size == 1) {
+                                    "Download Missing Dependency (${missingReqIds.first()})"
+                                } else {
+                                    "Download All ${missingReqIds.size} Missing Dependencies"
+                                },
+                            )
                         }
                     }
                 }
