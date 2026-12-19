@@ -102,7 +102,7 @@ private enum class ModsSubTab(val label: String) {
 fun ModsScreen(
     servers: List<ServerConfig>,
     selectedServer: ServerConfig?,
-    coreClrReady: Boolean,
+    linuxReady: Boolean,
     onSelectServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
     onModsChanged: () -> Unit,
@@ -389,7 +389,7 @@ fun ModsScreen(
                         server = selectedServer,
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
-                        coreClrReady = coreClrReady,
+                        linuxReady = linuxReady,
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false
                             refreshTick++
@@ -405,7 +405,7 @@ fun ModsScreen(
                         server = selectedServer,
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
-                        coreClrReady = coreClrReady,
+                        linuxReady = linuxReady,
                         onImportLocalPlugin = { importLocalPluginLauncher.launch(arrayOf("*/*")) },
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false

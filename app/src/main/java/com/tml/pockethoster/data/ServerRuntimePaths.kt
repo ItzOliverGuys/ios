@@ -44,12 +44,18 @@ object ServerRuntimePaths {
         logsDir(filesDir, serverId).mkdirs()
     }
 
-    fun writeTerrariaServerConfig(filesDir: File, server: ServerConfig): File {
+    /**
+     * Writes serverconfig.txt into the server's folder. With [guestServerDir] (the folder as the
+     * Linux guest sees it, e.g. /srv/server) every path in the file is a guest path, because the
+     * server reads it inside PRoot; without it, the paths are the app-storage paths.
+     */
+    fun writeTerrariaServerConfig(filesDir: File, server: ServerConfig, guestServerDir: String? = null): File {
         ensureSubdirectories(filesDir, server.id)
+        val saveData = guestServerDir?.let { File(it.trimEnd('/'), "SaveData") }
         val text = TerrariaServerConfigGenerator.buildConfigText(
             server = server,
-            worldsDir = worldsDir(filesDir, server.id),
-            modsDir = modsDir(filesDir, server.id),
+            worldsDir = saveData?.let { File(it, "Worlds") } ?: worldsDir(filesDir, server.id),
+            modsDir = saveData?.let { File(it, "Mods") } ?: modsDir(filesDir, server.id),
         )
         val file = serverConfigTxtFile(filesDir, server.id)
         val tmp = File(file.parentFile, "${file.name}.tmp")

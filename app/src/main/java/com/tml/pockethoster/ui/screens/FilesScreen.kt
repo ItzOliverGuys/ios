@@ -1239,6 +1239,7 @@ private fun ServerFilesBrowser(
         )
         is FilesOverlay.ConfirmDelete -> DeleteConfirmDialog(
             count = current.paths.size,
+            paths = current.paths,
             onConfirm = {
                 overlay = null
                 clearSelection()

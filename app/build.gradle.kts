@@ -13,10 +13,6 @@ plugins {
 }
 
 val targetAbiProp = (findProperty("targetAbi") as String?)?.trim().orEmpty().ifEmpty { "universal" }
-val bundleCoreClrProp = ((findProperty("bundleCoreClr") as String?) ?: "false").toBoolean()
-val coreClrVersionArm64 = (findProperty("coreClrVersionArm64") as String?)?.trim().orEmpty().ifEmpty { "10.0.16" }
-val coreClrVersionArm64Net11 = (findProperty("coreClrVersionArm64Net11") as String?)?.trim().orEmpty().ifEmpty { "11.0.0" }
-val coreClrVersionArm32 = (findProperty("coreClrVersionArm32") as String?)?.trim().orEmpty().ifEmpty { "11.0.0" }
 
 val requestedAbis: List<String> = when (targetAbiProp) {
     "all" -> listOf("arm64-v8a", "armeabi-v7a")
@@ -26,9 +22,6 @@ val requestedAbis: List<String> = when (targetAbiProp) {
     else -> listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 }
 
-val generatedCoreClrRoot = layout.buildDirectory.dir("generated/coreclr")
-val generatedJniLibsDir = generatedCoreClrRoot.map { it.dir("jniLibs") }
-val generatedAssetsDir = generatedCoreClrRoot.map { it.dir("assets") }
 val generatedWorkshopAssetsDir = layout.buildDirectory.dir("generated/workshop/assets")
 
 android {
@@ -45,32 +38,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TARGET_ABI", "\"$targetAbiProp\"")
-        buildConfigField("boolean", "CORECLR_BUNDLED", bundleCoreClrProp.toString())
-        buildConfigField("String", "CORECLR_VERSION_ARM64", "\"$coreClrVersionArm64\"")
-        buildConfigField("String", "CORECLR_VERSION_ARM64_NET11", "\"$coreClrVersionArm64Net11\"")
-        buildConfigField("String", "CORECLR_VERSION_ARM32", "\"$coreClrVersionArm32\"")
 
         ndk {
             abiFilters += requestedAbis
-        }
-
-        externalNativeBuild {
-            cmake {
-                cppFlags += listOf("-std=c++17", "-fexceptions")
-            }
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
         }
     }
 
     sourceSets {
         getByName("main") {
-            jniLibs.srcDir(generatedJniLibsDir)
-            assets.srcDir(generatedAssetsDir)
             assets.srcDir(generatedWorkshopAssetsDir)
         }
     }
@@ -114,135 +89,8 @@ kotlin {
     }
 }
 
-val syncCoreClrRuntime by tasks.registering {
-    group = "coreclr"
-    description = "Optionally bundles Microsoft Android CoreCLR NuGet pack(s) when -PbundleCoreClr=true."
-
-    val cacheDir = layout.buildDirectory.dir("coreclr-nuget-cache")
-    val outJniDir = generatedJniLibsDir
-    val outAssetsDir = generatedAssetsDir
-
-    outputs.dir(outJniDir)
-    outputs.dir(outAssetsDir)
-
-    doLast {
-        val jniRoot = outJniDir.get().asFile
-        val assetsRoot = outAssetsDir.get().asFile
-        jniRoot.deleteRecursively()
-        assetsRoot.deleteRecursively()
-
-        val coreClrAssetsDir = File(assetsRoot, "coreclr").apply { mkdirs() }
-        val runtimeInfo = Properties()
-        runtimeInfo.setProperty("bundled", bundleCoreClrProp.toString())
-        runtimeInfo.setProperty("abis", requestedAbis.joinToString(","))
-
-        if (!bundleCoreClrProp) {
-            File(coreClrAssetsDir, "runtime-info.properties").outputStream().use {
-                runtimeInfo.store(it, "Slim APK mode: CoreCLR downloads on demand in Profile -> Android CoreCLR Runtime.")
-            }
-            return@doLast
-        }
-
-        val nugetCache = cacheDir.get().asFile.apply { mkdirs() }
-        val skipDebugNative = setOf("libmscordaccore.so", "libmscordbi.so")
-
-        for (abi in requestedAbis) {
-            val (rid, version) = when (abi) {
-                "arm64-v8a" -> "android-arm64" to coreClrVersionArm64
-                "armeabi-v7a" -> "android-arm" to coreClrVersionArm32
-                else -> continue
-            }
-
-            val pkgId = "microsoft.netcore.app.runtime.$rid"
-            val nupkgFile = File(nugetCache, "$pkgId.$version.nupkg")
-            if (!nupkgFile.isFile || nupkgFile.length() == 0L) {
-                val url = "https://api.nuget.org/v3-flatcontainer/$pkgId/$version/$pkgId.$version.nupkg"
-                logger.lifecycle("Downloading CoreCLR pack ($abi): $url")
-                val tmpFile = File(nugetCache, "$pkgId.$version.nupkg.part")
-                URI(url).toURL().openStream().use { input ->
-                    tmpFile.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
-                    }
-                }
-                if (!tmpFile.renameTo(nupkgFile)) {
-                    tmpFile.copyTo(nupkgFile, overwrite = true)
-                    tmpFile.delete()
-                }
-            }
-
-            val abiJniDir = File(jniRoot, abi).apply { mkdirs() }
-            val abiAssetDir = File(coreClrAssetsDir, abi).apply { mkdirs() }
-            val bclZipFile = File(abiAssetDir, "bcl.zip")
-
-            var nativeCount = 0
-            var dllCount = 0
-
-            ZipFile(nupkgFile).use { zip ->
-                ZipOutputStream(bclZipFile.outputStream().buffered()).use { bclOut ->
-                    val nativePrefix = "runtimes/$rid/native/"
-                    val libPrefix = "runtimes/$rid/lib/"
-                    val seenDlls = HashSet<String>()
-
-                    val entries = zip.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        if (entry.isDirectory) continue
-                        val name = entry.name
-
-                        if (name.startsWith(nativePrefix)) {
-                            val fileName = name.substringAfterLast('/')
-                            if (fileName.startsWith("lib") &&
-                                fileName.endsWith(".so") &&
-                                fileName !in skipDebugNative
-                            ) {
-                                val outFile = File(abiJniDir, fileName)
-                                zip.getInputStream(entry).use { input ->
-                                    outFile.outputStream().use { output -> input.copyTo(output) }
-                                }
-                                nativeCount++
-                            }
-                        } else if (name.startsWith(libPrefix) && name.endsWith(".dll")) {
-                            val fileName = name.substringAfterLast('/')
-                            if (seenDlls.add(fileName)) {
-                                bclOut.putNextEntry(ZipEntry(fileName))
-                                zip.getInputStream(entry).use { input -> input.copyTo(bclOut) }
-                                bclOut.closeEntry()
-                                dllCount++
-                            }
-                        }
-                    }
-                }
-            }
-
-            require(File(abiJniDir, "libcoreclr.so").isFile) {
-                "Expected libcoreclr.so in $pkgId $version ($abi), found $nativeCount native libs"
-            }
-            require(dllCount > 0) {
-                "Expected managed BCL assemblies in $pkgId $version ($abi)"
-            }
-
-            val abiManifest = Properties().apply {
-                setProperty("abi", abi)
-                setProperty("rid", rid)
-                setProperty("version", version)
-                setProperty("nativeCount", nativeCount.toString())
-                setProperty("dllCount", dllCount.toString())
-            }
-            File(abiAssetDir, "manifest.properties").outputStream().use {
-                abiManifest.store(it, null)
-            }
-            runtimeInfo.setProperty("version.$abi", version)
-            logger.lifecycle("Staged CoreCLR $version ($abi): $nativeCount native .so, $dllCount BCL .dll")
-        }
-
-        File(coreClrAssetsDir, "runtime-info.properties").outputStream().use {
-            runtimeInfo.store(it, null)
-        }
-    }
-}
-
 val syncWorkshopBridge by tasks.registering {
-    group = "coreclr"
+    group = "workshop"
     description = "Packages compiled SteamKit2 Workshop bridge assemblies into assets/workshop/workshop.zip."
 
     val publishDir = rootProject.file("workshop-bridge/publish")
@@ -287,7 +135,7 @@ tasks.matching { task ->
         (task.name.endsWith("JniLibFolders") || task.name.endsWith("Assets")) &&
         !task.name.contains("UnitTest")
 }.configureEach {
-    dependsOn(syncCoreClrRuntime, syncWorkshopBridge)
+    dependsOn(syncWorkshopBridge)
 }
 
 dependencies {

@@ -380,8 +380,21 @@
         <item quantity="other">%1$d servers</item>
     </plurals>
 
-    <!-- Merged CoreCLR, Console, Mods & Steam Workshop strings -->
-    <string name="runtime_ready_to_start">Ready (CoreCLR)</string>
+    <!-- Server run controls (Linux engine), Console, Mods & Steam Workshop strings -->
+    <string name="runtime_ready_to_start">Ready (Linux)</string>
+    <string name="runtime_ready_copy_on_start">Ready · tModLoader is copied on first start</string>
+    <string name="runtime_linux_needed">Linux components needed</string>
+    <string name="runtime_tml_needed">Install tModLoader first</string>
+    <string name="server_copying_tml">Copying tModLoader · %1$d%%</string>
+    <string name="server_copy_wait">tModLoader is still being copied into this server (%1$d%%). Start it when the copy finishes.</string>
+    <string name="action_restart">Restart</string>
+    <string name="force_stop">Force stop</string>
+    <string name="force_stop_in">Force stop in %1$ds</string>
+    <string name="force_stop_title">Force stop the server</string>
+    <string name="force_stop_body">Force stopping may cause data loss or server malfunction. It is recommended to stop your server normally — safer for your server and your data.</string>
+    <string name="server_starting_line">Server starting up</string>
+    <string name="server_stopping_line">Stopping…</string>
+    <string name="files_delete_core_warning">%1$s belongs to this server\'s own tModLoader copy. Without it the server cannot start until tModLoader is copied in again.</string>
     <string name="status_starting">Starting…</string>
     <string name="status_running">Running</string>
     <string name="status_stopping">Stopping…</string>

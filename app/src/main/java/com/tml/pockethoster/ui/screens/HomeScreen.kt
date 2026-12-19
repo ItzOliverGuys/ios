@@ -41,6 +41,9 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeSnapshot
 import com.tml.pockethoster.ui.components.ServerCard
+import com.tml.pockethoster.ui.components.ServerCopyUi
+
+private val ACTIVE_STATES = setOf(ServerRunState.STARTING, ServerRunState.RUNNING, ServerRunState.STOPPING)
 
 @Composable
 fun HomeScreen(
@@ -50,10 +53,16 @@ fun HomeScreen(
     onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
     runtimeSnapshot: ServerRuntimeSnapshot = ServerRuntimeSnapshot(),
-    coreClrReady: Boolean = false,
+    linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
+    copyStates: Map<String, ServerCopyUi> = emptyMap(),
+    onStartServer: (ServerConfig) -> Unit = {},
+    onStopServer: () -> Unit = {},
+    onRestartServer: () -> Unit = {},
+    onForceStopServer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val anyActive = runtimeSnapshot.activeServerId != null && runtimeSnapshot.state in ACTIVE_STATES
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -80,8 +89,15 @@ fun HomeScreen(
                         onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
                         runState = if (runtimeSnapshot.activeServerId == server.id) runtimeSnapshot.state else ServerRunState.STOPPED,
-                        coreClrReady = coreClrReady,
+                        linuxReady = linuxReady,
                         hasTmlInstalled = hasTmlInstalled,
+                        copyState = copyStates[server.id] ?: ServerCopyUi.Missing,
+                        // One server runs at a time.
+                        startEnabled = !anyActive,
+                        onStart = { onStartServer(server) },
+                        onStop = onStopServer,
+                        onRestart = onRestartServer,
+                        onForceStop = onForceStopServer,
                     )
                 }
             }

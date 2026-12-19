@@ -22,6 +22,8 @@ data class ServerRuntimeSnapshot(
     val startedAtMillis: Long = 0L,
     val lastExitCode: Int? = null,
     val consoleLines: List<ConsoleLine> = emptyList(),
+    /** Set when the running server's own output listed a `restart` command. */
+    val serverHasRestartCommand: Boolean = false,
 )
 
 object ServerProcessProtocol {
@@ -35,6 +37,7 @@ object ServerProcessProtocol {
     const val MSG_SEND_COMMAND = 3
     const val MSG_REQUEST_STOP = 4
     const val MSG_FORCE_KILL = 5
+    const val MSG_RESTART = 6
 
     // Service -> Client messages
     const val MSG_SNAPSHOT = 101
@@ -56,4 +59,7 @@ object ServerProcessProtocol {
     const val KEY_SNAPSHOT_LINES = "snapshotLines"
     const val KEY_SNAPSHOT_TIMES = "snapshotTimes"
     const val KEY_SNAPSHOT_ERRS = "snapshotErrs"
+    /** On a console line: it replaces the previous line (a world-generation progress update). */
+    const val KEY_LINE_REPLACES_LAST = "lineReplacesLast"
+    const val KEY_HAS_RESTART_COMMAND = "hasRestartCommand"
 }
