@@ -684,6 +684,11 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MIN_PORT,
         ServerConfigValidator.MAX_PORT,
     )
+    ValidationIssue.PASSWORD_TOO_LONG -> stringResource(
+        R.string.error_password_too_long,
+        ServerConfigValidator.MAX_PASSWORD_LENGTH,
+    )
+    ValidationIssue.PASSWORD_INVALID -> stringResource(R.string.error_password_invalid)
 }
 
 @Composable

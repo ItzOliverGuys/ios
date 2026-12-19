@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.linux.MemoryAllocationTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.522Z" hostname="(none)" time="0.004">
+  <properties/>
+  <testcase name="labels" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <testcase name="warningsAbove70PercentAndAboveTheDevice" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.003"/>
+  <testcase name="automaticIsHalfOfRamBetween768MbAnd4Gb" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <testcase name="hexIsTheBytesDotNetExpects" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <testcase name="effectiveUsesTheChosenValueWhenSetAndIsNotTiedToDeviceRam" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <testcase name="clampKeepsTheFixedRangeAndSnapsToSteps" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <testcase name="optionsRunFrom512MbTo16GbIn256ThenIn512Steps" classname="com.tml.pockethoster.linux.MemoryAllocationTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

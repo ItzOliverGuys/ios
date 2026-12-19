@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.TmlServerCopierTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.396Z" hostname="(none)" time="0.173">
+  <properties/>
+  <testcase name="coreItemsAreTopLevelOnly" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.033"/>
+  <testcase name="deletedCoreItemMakesTheCopyMissingAndARecopyReplacesLeftovers" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.038"/>
+  <testcase name="refusesWhenSpaceIsShort" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.022"/>
+  <testcase name="cancelLeavesNoMarkerAndNoStaging" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.021"/>
+  <testcase name="templateWithoutEntryDllIsRefused" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.024"/>
+  <testcase name="copiesEverythingIntoTheServerFolderAndKeepsServerItems" classname="com.tml.pockethoster.data.TmlServerCopierTest" time="0.033"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

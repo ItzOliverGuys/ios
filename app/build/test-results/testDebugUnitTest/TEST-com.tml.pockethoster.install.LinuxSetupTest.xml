@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.install.LinuxSetupTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.390Z" hostname="(none)" time="0.015">
+  <properties/>
+  <testcase name="startGate" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.001"/>
+  <testcase name="noCatalogMeansNothingToStartAndSizeUnknown" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.004"/>
+  <testcase name="dialogNeverShownWhileServerRunsOrBeforeLoad" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.001"/>
+  <testcase name="firstPressInstallsDistroAndRuntimeButDependenciesWaitForDebian" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.002"/>
+  <testcase name="dependenciesQueuedOnceDebianIsInstalled" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.004"/>
+  <testcase name="freshDeviceNeedsAllThree" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.0"/>
+  <testcase name="failedStepIsRetriedOnlyOnPress" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.001"/>
+  <testcase name="allThreeDetectedClosesTheDialog" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.0"/>
+  <testcase name="dotnet10DoesNotCountAsTheRuntime" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.0"/>
+  <testcase name="runningDownloadReportsProgress" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.0"/>
+  <testcase name="failedDependencyJobShowsErrorAndRetries" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.0"/>
+  <testcase name="pausedJobIsResumedOnPress" classname="com.tml.pockethoster.install.LinuxSetupTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

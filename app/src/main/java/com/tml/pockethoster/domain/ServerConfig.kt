@@ -24,6 +24,8 @@ enum class ValidationIssue {
     SEED_INVALID,
     MAX_PLAYERS_OUT_OF_RANGE,
     PORT_OUT_OF_RANGE,
+    PASSWORD_TOO_LONG,
+    PASSWORD_INVALID,
 }
 
 data class WorldSettings(
@@ -51,6 +53,8 @@ data class ServerConfig(
      * settings; null means automatic (see linux.MemoryAllocation).
      */
     val memoryLimitMb: Int? = null,
+    /** Join password written to serverconfig.txt; empty means anyone can join. */
+    val password: String = "",
 )
 
 data class ServerDraft(
@@ -75,6 +79,7 @@ object ServerConfigValidator {
     const val MAX_PLAYERS = 255
     const val MIN_PORT = 1
     const val MAX_PORT = 65535
+    const val MAX_PASSWORD_LENGTH = 64
 
     fun validateName(value: String): ValidationIssue? {
         val trimmed = value.trim()
@@ -114,6 +119,13 @@ object ServerConfigValidator {
 
     fun validatePort(value: Int): ValidationIssue? =
         if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.PORT_OUT_OF_RANGE
+
+    /** Empty is allowed (no password). Control characters would break serverconfig.txt. */
+    fun validatePassword(value: String): ValidationIssue? = when {
+        value.length > MAX_PASSWORD_LENGTH -> ValidationIssue.PASSWORD_TOO_LONG
+        value.any { it.isISOControl() } || value != value.trim() -> ValidationIssue.PASSWORD_INVALID
+        else -> null
+    }
 
     fun validate(draft: ServerDraft): List<ValidationIssue> {
         val issues = mutableListOf<ValidationIssue>()

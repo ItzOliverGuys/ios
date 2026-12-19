@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.StorageAccessTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.321Z" hostname="(none)" time="0.022">
+  <properties/>
+  <testcase name="oldServersFolderIsFoundWhicheverLevelIsPicked" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.003"/>
+  <testcase name="readAccessNeedsAPersistedReadGrantForThatFolder" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.001"/>
+  <testcase name="renamedDocumentMissingFromItsFolderIsNotConfirmed" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.007"/>
+  <testcase name="renameReturningANewIdIsVerified" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.003"/>
+  <testcase name="renameToADifferentNameThanRequestedIsReported" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.002"/>
+  <testcase name="renameWithRevokedPermissionReportsThePermissionError" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.001"/>
+  <testcase name="missingRevokedOrReadOnlyGrantsMeanNoAccess" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.001"/>
+  <testcase name="renameThrowingGivesAClearErrorAndLeavesTheItem" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.002"/>
+  <testcase name="renameReturningNullWithoutRenamingIsAFailureNotASuccess" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.001"/>
+  <testcase name="renameReturningNullWithAnUnreportedNewIdIsConfirmedByTheFolder" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.0"/>
+  <testcase name="aFolderWithoutOldServerFilesIsNotUsedAndNothingIsCreated" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.001"/>
+  <testcase name="renameReturningNullAfterAnInPlaceRenameIsConfirmedByReadingItBack" classname="com.tml.pockethoster.data.StorageAccessTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.linux.AptDependencyInstallerTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.408Z" hostname="(none)" time="0.042">
+  <properties/>
+  <testcase name="nonArm64DistributionIsRefused" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.013"/>
+  <testcase name="distroLockSerialisesRunsInOneDistribution" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.003"/>
+  <testcase name="userCancelIsIgnoredOnceDpkgUnpacks" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.009"/>
+  <testcase name="aptOutputHelpers" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.001"/>
+  <testcase name="installsMissingPackagesAfterUpdate" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.003"/>
+  <testcase name="cancelBeforeDpkgStartsIsACleanCancel" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.002"/>
+  <testcase name="abortDuringDpkgIsAnInterruption" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.002"/>
+  <testcase name="interruptedInstallIsRepairedFirst" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.003"/>
+  <testcase name="wrongArchitectureCandidateIsRefused" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.002"/>
+  <testcase name="pendingDpkgUpdatesAlsoTriggerRepair" classname="com.tml.pockethoster.linux.AptDependencyInstallerTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

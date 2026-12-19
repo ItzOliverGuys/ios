@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.install.CatalogSourcesTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.793Z" hostname="(none)" time="0.084">
+  <properties/>
+  <testcase name="oneFailingSourceDoesNotHideOthers" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.067"/>
+  <testcase name="terrariaVersionsAreListedButNotInstallable" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.004"/>
+  <testcase name="ubuntuSumsGiveArm64PointReleasesNewestFirst" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.001"/>
+  <testcase name="versionOrderIsNumeric" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.001"/>
+  <testcase name="tmodloaderReleasesUseZipAssetAndDigest" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.001"/>
+  <testcase name="runtimeConfigGivesRequiredDotnet" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.006"/>
+  <testcase name="dotnetChannelsAndLinuxArm64Runtime" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.002"/>
+  <testcase name="debianArtifactComesFromPinnedCommitAndLayerDigest" classname="com.tml.pockethoster.install.CatalogSourcesTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

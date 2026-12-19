@@ -555,4 +555,26 @@ class ServerRepositoryTest {
         assertNull(repository.setMemoryLimit(server.id, null).memoryLimitMb)
         assertNull(ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
     }
+
+    @Test
+    fun passwordIsSavedKeptOnEditAndClearable() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val server = repository.createServer(draft())
+        assertEquals("", server.password)
+
+        assertEquals("let me in", repository.setPassword(server.id, "let me in").password)
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        // Editing other settings keeps it.
+        repository.updateServer(server.id, draft(name = "Renamed"))
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        // Invalid passwords are refused and change nothing.
+        assertThrows(IllegalArgumentException::class.java) { repository.setPassword(server.id, "two\nlines") }
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        assertEquals("", repository.setPassword(server.id, "").password)
+        assertEquals("", ServerRepository(filesDir).loadServer(server.id)?.password)
+    }
 }

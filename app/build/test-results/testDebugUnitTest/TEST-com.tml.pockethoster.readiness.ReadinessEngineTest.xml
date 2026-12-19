@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.readiness.ReadinessEngineTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.654Z" hostname="(none)" time="0.017">
+  <properties/>
+  <testcase name="icuNotLoadedFails" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.009"/>
+  <testcase name="runtimeNotCheckedYetNeedsAttention" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="readyOnlyAfterARealServerRun" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.001"/>
+  <testcase name="wrongArchitecturePackagesNeedAttention" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="checkWithAnotherDotnetVersionMustRunAgain" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.001"/>
+  <testcase name="missingPackagesNeedInstallation" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="nonArm64DeviceIsUnsupported" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.001"/>
+  <testcase name="missingProotOnArm64IsAFailure" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="requiredNativeProblemFailsOptionalOnlyLimits" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.003"/>
+  <testcase name="unsupportedCompatDataBlocks" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.001"/>
+  <testcase name="terrariaIsUnsupportedOnArm64" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="nothingInstalledNeedsInstallation" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.001"/>
+  <testcase name="allChecksPassedIsStillUnverifiedWithoutAServerRun" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <testcase name="armeabiV7aBuildOnArm64PhoneIsUnsupportedNotFailed" classname="com.tml.pockethoster.readiness.ReadinessEngineTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Server settings (grouped rows and their pages) -->
+    <string name="ss_title">Settings</string>
+    <string name="ss_group_game">GAME</string>
+    <string name="ss_group_server">SERVER</string>
+    <string name="ss_stat_version">VERSION</string>
+    <string name="ss_stat_memory">MEMORY</string>
+    <string name="ss_stat_max_players">MAX PLAYERS</string>
+    <string name="ss_memory_auto">Auto · %1$s</string>
+    <string name="ss_row_gameplay">Gameplay</string>
+    <string name="ss_row_world">World</string>
+    <string name="ss_row_mods">Mods</string>
+    <string name="ss_row_software">Software</string>
+    <string name="ss_row_performance">Performance</string>
+    <string name="ss_row_network">Network</string>
+    <string name="ss_page_server">Server</string>
+    <string name="ss_world_summary">%1$s · %2$s</string>
+    <string name="ss_seed_random">Random seed</string>
+    <string name="ss_seed_value">Seed %1$s</string>
+    <string name="ss_mods_summary">%1$d installed · %2$d enabled</string>
+    <string name="ss_mods_open">Open the Mods screen</string>
+    <string name="ss_mods_page_body">Install, enable and disable this server\'s mods, including Steam Workshop items, on the Mods screen. Enabled mods load the next time the server starts.</string>
+    <string name="ss_software_summary">%1$s · .NET %2$s · %3$s</string>
+    <string name="ss_linux_unknown">Linux (PRoot)</string>
+    <string name="ss_software_dotnet">.NET runtime</string>
+    <string name="ss_software_dotnet_value">.NET %1$s (Linux, arm64)</string>
+    <string name="ss_software_linux">Linux environment</string>
+    <string name="ss_software_hint">Software, version, .NET runtime and Linux environment are fixed when the server is created.</string>
+    <string name="ss_performance_auto">Automatic RAM · %1$s</string>
+    <string name="ss_performance_fixed">%1$s RAM</string>
+    <string name="ss_network_summary">Port %1$d · Max %2$d · %3$s</string>
+    <string name="ss_password_on">Password on</string>
+    <string name="ss_password_off">No password</string>
+    <string name="ss_password_label">Join password (optional)</string>
+    <string name="ss_password_hint">Players are asked for it when they join. Leave empty to let anyone join.</string>
+    <string name="ss_password_show">Show password</string>
+    <string name="ss_password_hide">Hide password</string>
+    <string name="ss_applies_next_start">Changes apply the next time the server starts.</string>
+    <string name="ss_open_page">Open %1$s</string>
+    <string name="error_password_too_long">Password is too long (max %1$d characters)</string>
+    <string name="error_password_invalid">Password cannot contain line breaks or start or end with a space</string>
+
+    <!-- Home server card -->
+    <string name="card_status_offline">OFFLINE</string>
+    <string name="card_status_starting">STARTING</string>
+    <string name="card_status_online">ONLINE</string>
+    <string name="card_status_stopping">STOPPING</string>
+    <string name="card_software_tml">tModLoader</string>
+    <string name="card_software_terraria">Terraria</string>
+    <string name="card_subtitle">%1$s %2$s · Max %3$d players</string>
+    <string name="card_more_actions">More actions for %1$s</string>
+    <string name="card_menu_details">Server details</string>
+    <string name="card_menu_details_hint">Console, mods and saved configuration</string>
+    <string name="card_menu_delete_running">Stop the server before deleting it</string>
+    <string name="card_menu_status_offline">Offline</string>
+    <string name="card_menu_status_online">Online</string>
+</resources>

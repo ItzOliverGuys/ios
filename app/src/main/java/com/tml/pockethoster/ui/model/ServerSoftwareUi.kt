@@ -54,3 +54,9 @@ fun LinuxEnvironment.icon(): ImageVector = when (this) {
     LinuxEnvironment.DEBIAN_13 -> Icons.Outlined.Terminal
     LinuxEnvironment.UBUNTU_24_04 -> Icons.Outlined.DeveloperBoard
 }
+
+/** Short software name for cards and summaries: "tModLoader", "Terraria". */
+fun ServerSoftware.shortLabelRes(): Int = when (this) {
+    ServerSoftware.TERRARIA -> R.string.card_software_terraria
+    ServerSoftware.TMODLOADER -> R.string.card_software_tml
+}

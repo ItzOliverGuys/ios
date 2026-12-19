@@ -898,13 +898,14 @@ private fun ServerHostingActionsCard(
     val effectiveState = if (isActiveServer) runState else ServerRunState.STOPPED
 
     DetailSection(title = stringResource(R.string.server_controls_section)) {
-        // Start · Restart · Force stop in one compact row, enabled by state. Start checks the
+        // Start · Stop · Restart · Force stop in one compact row, enabled by state. Start checks the
         // Linux components and the tModLoader package itself (MainScreen).
         ServerRunButtons(
             state = effectiveState,
             isThisServer = true,
             startEnabled = !anotherServerRunning,
             onStart = onStart,
+            onStop = onStop,
             onRestart = onRestart,
             onForceStop = onForceStop,
             modifier = Modifier.fillMaxWidth(),

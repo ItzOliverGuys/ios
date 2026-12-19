@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. Same exclusions as backup_rules.xml for cloud backup and device transfer. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="linux/" />
+        <exclude domain="file" path="runtimes/" />
+        <exclude domain="file" path="software/" />
+        <exclude domain="file" path="downloads/" />
+        <exclude domain="file" path="installations/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="linux/" />
+        <exclude domain="file" path="runtimes/" />
+        <exclude domain="file" path="software/" />
+        <exclude domain="file" path="downloads/" />
+        <exclude domain="file" path="installations/" />
+    </device-transfer>
+</data-extraction-rules>

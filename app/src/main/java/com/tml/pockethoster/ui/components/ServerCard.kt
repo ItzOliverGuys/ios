@@ -2,53 +2,66 @@ package com.tml.pockethoster.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.R
-import androidx.compose.ui.graphics.Color
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.service.ServerRunState
-import com.tml.pockethoster.ui.model.icon
-import com.tml.pockethoster.ui.model.labelRes
+import com.tml.pockethoster.ui.model.ServerCardMenu
+import com.tml.pockethoster.ui.model.ServerCardStatus
+import com.tml.pockethoster.ui.model.ServerInitials
+import com.tml.pockethoster.ui.model.ServerMenuAction
+import com.tml.pockethoster.ui.model.shortLabelRes
 
 /** How far a server's own tModLoader copy is. */
 sealed class ServerCopyUi {
@@ -58,12 +71,22 @@ sealed class ServerCopyUi {
     data class Failed(val message: String) : ServerCopyUi()
 }
 
+private val StatusAmber = Color(0xFFEAB308)
+private val DangerRed = Color(0xFFE5484D)
+
+/**
+ * Home server card: status dot + label, initials tile, name, "tModLoader <ver> · Max N players",
+ * then Start (wide) · Files · Settings · ⋮. While the server runs: Stop + Restart; while it starts
+ * or stops: the Force stop pill. Tapping the card itself does nothing; every action is a button.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerCard(
     server: ServerConfig,
-    onClick: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onDelete: () -> Unit,
     runState: ServerRunState = ServerRunState.STOPPED,
     linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
@@ -77,28 +100,26 @@ fun ServerCard(
 ) {
     val isTml = server.software == ServerSoftware.TMODLOADER
     val copying = copyState as? ServerCopyUi.Copying
-    val readyToStart = isTml && linuxReady && (copyState == ServerCopyUi.Present || hasTmlInstalled)
+    val status = ServerCardStatus.of(runState)
     val statusDotColor = when {
-        runState == ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary
-        runState == ServerRunState.STARTING || runState == ServerRunState.STOPPING || copying != null -> Color(0xFFEAB308)
         runState == ServerRunState.ERROR -> MaterialTheme.colorScheme.error
-        readyToStart -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        status == ServerCardStatus.ONLINE -> MaterialTheme.colorScheme.primary
+        status == ServerCardStatus.STARTING || status == ServerCardStatus.STOPPING || copying != null -> StatusAmber
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val statusText = when {
-        runState == ServerRunState.RUNNING -> stringResource(R.string.status_running)
-        runState == ServerRunState.STARTING -> stringResource(R.string.status_starting)
-        runState == ServerRunState.STOPPING -> stringResource(R.string.status_stopping)
+    // A short line under the subtitle only when something stands before Start.
+    val readinessHint: String? = when {
         runState == ServerRunState.ERROR -> stringResource(R.string.status_error)
+        status != ServerCardStatus.OFFLINE -> null
         copying != null -> stringResource(R.string.server_copying_tml, copying.percent)
         !isTml -> stringResource(R.string.runtime_unavailable)
         !linuxReady -> stringResource(R.string.runtime_linux_needed)
-        copyState == ServerCopyUi.Present -> stringResource(R.string.runtime_ready_to_start)
-        hasTmlInstalled -> stringResource(R.string.runtime_ready_copy_on_start)
+        copyState == ServerCopyUi.Present || hasTmlInstalled -> null
         else -> stringResource(R.string.runtime_tml_needed)
     }
     val controls = RunControls.of(runState, isThisServer = true)
     var confirmForce by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
     LaunchedEffect(controls.showForceStop) { if (!controls.showForceStop) confirmForce = false }
     if (confirmForce) {
         ForceStopDialog(
@@ -109,70 +130,33 @@ fun ServerCard(
             onDismiss = { confirmForce = false },
         )
     }
+    if (showMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { showMenu = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            ServerMenuSheet(
+                server = server,
+                runState = runState,
+                onAction = { action ->
+                    showMenu = false
+                    when (action) {
+                        ServerMenuAction.DETAILS -> onOpenDetails()
+                        ServerMenuAction.DELETE -> onDelete()
+                    }
+                },
+            )
+        }
+    }
+    // No onClick: the card body is not a button.
     Surface(
-        onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Surface(
-                    modifier = Modifier.size(48.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = server.software.icon(),
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = server.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.size(2.dp))
-                    Text(
-                        text = stringResource(server.software.labelRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.software_version_summary,
-                            server.version ?: stringResource(R.string.version_not_selected),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (isTml && controls.showForceStop) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    ForceStopPill(onClick = { confirmForce = true })
-                }
-            }
-            if (isTml && controls.showProgress) {
-                Spacer(modifier = Modifier.size(8.dp))
-                RunProgressLine(runState)
-            }
-
-            Spacer(modifier = Modifier.size(14.dp))
-
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -182,119 +166,237 @@ fun ServerCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = stringResource(status.labelRes()),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.max_players_configured,
-                                server.world.maxPlayers,
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                if (isTml && controls.showForceStop) {
+                    ForceStopPill(onClick = { confirmForce = true })
                 }
             }
-
-            Spacer(modifier = Modifier.size(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-            Spacer(modifier = Modifier.size(12.dp))
-
+            Spacer(modifier = Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                ServerInitialsTile(server.name, size = 44)
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = server.world.worldName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = stringResource(
-                            R.string.world_summary,
-                            stringResource(server.world.worldSize.labelRes()),
-                            stringResource(server.world.difficulty.labelRes()),
-                            stringResource(R.string.review_port_value, server.world.port),
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = cardSubtitle(server),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                IconButton(onClick = onOpenFiles) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = stringResource(R.string.files_shortcut),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = stringResource(R.string.settings_shortcut),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (readinessHint != null) {
+                        Text(
+                            text = readinessHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (runState == ServerRunState.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            if (isTml && (controls.showStart || controls.showStopRestart)) {
-                Spacer(modifier = Modifier.size(10.dp))
-                if (controls.showStart) {
-                    Button(
-                        onClick = onStart,
-                        enabled = startEnabled && copying == null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_start))
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isTml && controls.showProgress) {
+                Spacer(modifier = Modifier.height(8.dp))
+                RunProgressLine(runState)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val compact = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                when {
+                    controls.showStopRestart -> {
                         Button(
                             onClick = onStop,
                             enabled = controls.stopEnabled,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = compact,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
+                                containerColor = DangerRed.copy(alpha = 0.22f),
+                                contentColor = DangerRed,
                             ),
                         ) {
                             Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.action_stop))
+                            Text(stringResource(R.string.action_stop), maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = onRestart,
                             enabled = controls.restartEnabled,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = compact,
                         ) {
                             Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.action_restart))
+                            Text(stringResource(R.string.action_restart), maxLines = 1)
                         }
+                    }
+                    controls.showStart -> Button(
+                        onClick = onStart,
+                        enabled = isTml && startEnabled && copying == null,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        contentPadding = compact,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_start), fontWeight = FontWeight.SemiBold)
+                    }
+                    // Stopping: nothing to press but the Force stop pill above.
+                    else -> Button(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        contentPadding = compact,
+                    ) {
+                        Text(stringResource(R.string.status_stopping), maxLines = 1)
+                    }
+                }
+                CardIconButton(Icons.Outlined.FolderOpen, stringResource(R.string.files_shortcut), onOpenFiles)
+                CardIconButton(Icons.Outlined.Settings, stringResource(R.string.settings_shortcut), onOpenSettings)
+                CardIconButton(Icons.Outlined.MoreVert, stringResource(R.string.card_more_actions, server.name)) { showMenu = true }
+            }
+        }
+    }
+}
+
+@Composable
+private fun cardSubtitle(server: ServerConfig): String = stringResource(
+    R.string.card_subtitle,
+    stringResource(server.software.shortLabelRes()),
+    server.version ?: stringResource(R.string.version_not_selected),
+    server.world.maxPlayers,
+).replace("  ", " ")
+
+private fun ServerCardStatus.labelRes(): Int = when (this) {
+    ServerCardStatus.OFFLINE -> R.string.card_status_offline
+    ServerCardStatus.STARTING -> R.string.card_status_starting
+    ServerCardStatus.ONLINE -> R.string.card_status_online
+    ServerCardStatus.STOPPING -> R.string.card_status_stopping
+}
+
+@Composable
+private fun CardIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(40.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = description, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+/** The ⋮ sheet: the server at the top, then only actions that work. Delete is red. */
+@Composable
+private fun ServerMenuSheet(
+    server: ServerConfig,
+    runState: ServerRunState,
+    onAction: (ServerMenuAction) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ServerInitialsTile(server.name, size = 44)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(server.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = cardSubtitle(server) + " · " + stringResource(
+                        if (ServerCardStatus.of(runState) == ServerCardStatus.OFFLINE) R.string.card_menu_status_offline else R.string.card_menu_status_online,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        ServerCardMenu.actions().forEach { action ->
+            val enabled = ServerCardMenu.enabled(action, runState)
+            val danger = action == ServerMenuAction.DELETE
+            if (danger) HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            val color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                danger -> DangerRed
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { onAction(action) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (danger) Icons.Outlined.Delete else Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column {
+                    Text(
+                        text = stringResource(if (danger) R.string.delete_server else R.string.card_menu_details),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = color,
+                    )
+                    val hint = when {
+                        danger && !enabled -> stringResource(R.string.card_menu_delete_running)
+                        !danger -> stringResource(R.string.card_menu_details_hint)
+                        else -> null
+                    }
+                    if (hint != null) {
+                        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
     }
 }
+
+/** Lime-tinted two-letter tile for a server. */
+@Composable
+fun ServerInitialsTile(name: String, size: Int = 44, modifier: Modifier = Modifier) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        modifier = modifier.size(size.dp),
+        shape = RoundedCornerShape((size / 3.4f).dp),
+        color = primary.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, primary.copy(alpha = 0.45f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = ServerInitials.of(name),
+                style = if (size >= 44) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Black,
+                color = primary,
+            )
+        }
+    }
+}
+

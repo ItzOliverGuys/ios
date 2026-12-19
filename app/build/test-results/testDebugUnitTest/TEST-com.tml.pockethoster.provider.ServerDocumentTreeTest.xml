@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.provider.ServerDocumentTreeTest" tests="21" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.593Z" hostname="(none)" time="0.052">
+  <properties/>
+  <testcase name="documentsRemovedMeanwhileAreSkippedOrNotFound" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.007"/>
+  <testcase name="platformMimeLookupIsUsedFirst" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="isChildDocumentFollowsTheIdHierarchy" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.001"/>
+  <testcase name="serverFolderWithoutProfileShowsItsUuid" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.001"/>
+  <testcase name="rootIdTitleAndDocumentAreStable" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.0"/>
+  <testcase name="openReturnsOnlyRegularFilesInsideServers" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="missingDocumentsAreReportedAsNotFound" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="rootListsOnlyServerFoldersShownByServerName" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="createFilesAndFoldersWithFreeNamesAndExtensions" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="serverFoldersAndRootCannotBeRenamedMovedOrDeleted" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="inAppFilesAndProviderSeeTheSameFiles" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.003"/>
+  <testcase name="listingAndNavigationReportNamesTypesSizesAndDates" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.001"/>
+  <testcase name="symbolicLinksCannotEscapeOrCrossServers" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.004"/>
+  <testcase name="nothingCanBeCreatedAtTheTopLevel" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.001"/>
+  <testcase name="profilesAndOtherPrivateDataAreNeverExposed" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="deleteRemovesFoldersRecursivelyButNotLinkTargets" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="concurrentCreatesNeverReuseAName" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.009"/>
+  <testcase name="renameKeepsTheFolderAndNeverOverwrites" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <testcase name="copyAndMoveStayInsideOneServerAndNeverOverwrite" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.003"/>
+  <testcase name="invalidAndTraversalIdsAreRejected" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.001"/>
+  <testcase name="searchFindsNamesInsideServersOnly" classname="com.tml.pockethoster.provider.ServerDocumentTreeTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.ModRepositoryTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:35.996Z" hostname="(none)" time="0.067">
+  <properties/>
+  <testcase name="rejectsEnablingModWithMissingOrOutdatedDependency" classname="com.tml.pockethoster.data.ModRepositoryTest" time="0.033"/>
+  <testcase name="parsesBinaryTmodMetadataAndStripsTerrariaRichText" classname="com.tml.pockethoster.data.ModRepositoryTest" time="0.002"/>
+  <testcase name="enablingModAutoEnablesRequiredDependenciesAndDisablingCascades" classname="com.tml.pockethoster.data.ModRepositoryTest" time="0.006"/>
+  <testcase name="eachServerMaintainsIsolatedModMemoryAndSupportsCopyAndRestore" classname="com.tml.pockethoster.data.ModRepositoryTest" time="0.021"/>
+  <testcase name="savesAndAppliesModPacksCleanly" classname="com.tml.pockethoster.data.ModRepositoryTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

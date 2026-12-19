@@ -141,6 +141,7 @@ class ServerRepository(
             linuxEnvironment = existing.linuxEnvironment,
             dotnetRuntime = existing.dotnetRuntime,
             memoryLimitMb = existing.memoryLimitMb,
+            password = existing.password,
         )
 
         try {
@@ -162,6 +163,26 @@ class ServerRepository(
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         val updated = existing.copy(memoryLimitMb = memoryLimitMb?.let(MemoryAllocation::clamp))
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    /**
+     * Sets the server's join password ("" for none). Only this setting changes.
+     * @throws IllegalArgumentException when the password is not valid for serverconfig.txt.
+     */
+    fun setPassword(id: String, password: String): ServerConfig {
+        require(ServerConfigValidator.validatePassword(password) == null) { "Invalid server password" }
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(password = password)
         if (updated == existing) return existing
         try {
             writeConfig(profileDir, updated)
@@ -258,6 +279,7 @@ class ServerRepository(
             server.linuxEnvironment?.let { setProperty(KEY_LINUX_ENVIRONMENT, it.storageKey) }
             server.dotnetRuntime?.let { setProperty(KEY_DOTNET_RUNTIME, it) }
             server.memoryLimitMb?.let { setProperty(KEY_MEMORY_LIMIT_MB, it.toString()) }
+            server.password.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_PASSWORD, it) }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -349,6 +371,9 @@ class ServerRepository(
             linuxEnvironment = linuxEnvironment,
             dotnetRuntime = dotnetRuntime,
             memoryLimitMb = memoryLimitMb,
+            // Optional; an unusable value is treated as no password.
+            password = properties.getProperty(KEY_PASSWORD).orEmpty()
+                .takeIf { ServerConfigValidator.validatePassword(it) == null }.orEmpty(),
         )
     }
 
@@ -371,5 +396,6 @@ class ServerRepository(
         const val KEY_LINUX_ENVIRONMENT = "linuxEnvironment"
         const val KEY_DOTNET_RUNTIME = "dotnetRuntime"
         const val KEY_MEMORY_LIMIT_MB = "memoryLimitMb"
+        const val KEY_PASSWORD = "password"
     }
 }

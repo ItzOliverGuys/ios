@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.TextFilesTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.386Z" hostname="(none)" time="0.005">
+  <properties/>
+  <testcase name="binaryFilesDoNotOpen" classname="com.tml.pockethoster.data.TextFilesTest" time="0.001"/>
+  <testcase name="validUtf8Decodes" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="findMatchesIsCaseInsensitiveAndCapped" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="tempNameStaysAValidFileName" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="knownTextExtensionsOpenInTheEditor" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="invalidUtf8AndNulBytesAreRefused" classname="com.tml.pockethoster.data.TextFilesTest" time="0.002"/>
+  <testcase name="sizeGuardAllowsUpToTwoMegabytes" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="crlfAndBomAreKeptOnSave" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="extensionlessAndDotFilesAreSniffed" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <testcase name="lfFilesStayLf" classname="com.tml.pockethoster.data.TextFilesTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

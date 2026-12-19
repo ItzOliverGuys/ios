@@ -79,8 +79,8 @@ data class RunControls(
 }
 
 /**
- * The compact Start · Restart · Force stop row of the Console and Server details: all three are
- * always shown, enabled by state. Pure, so it is unit-tested. (Home cards use [RunControls].)
+ * The compact Start · Stop · Restart · Force stop row of the Console and Server details: all four
+ * are always shown, enabled by state. Pure, so it is unit-tested. (Home cards use [RunControls].)
  */
 data class RunRowControls(
     /** Only when stopped or errored. */
@@ -91,6 +91,8 @@ data class RunRowControls(
     val forceStopEnabled: Boolean,
     /** A spinner with "Server starting up" / "Stopping…" under the row. */
     val showProgress: Boolean,
+    /** Graceful stop (saves the world, then exits): only while running. */
+    val stopEnabled: Boolean = false,
 ) {
     companion object {
         /** [isThisServer]: the running server is this one. Another server's state never applies. */
@@ -99,7 +101,7 @@ data class RunRowControls(
             return when (s) {
                 ServerRunState.STOPPED, ServerRunState.ERROR -> RunRowControls(true, false, false, false)
                 ServerRunState.STARTING -> RunRowControls(false, false, true, true)
-                ServerRunState.RUNNING -> RunRowControls(false, true, true, false)
+                ServerRunState.RUNNING -> RunRowControls(false, true, true, false, stopEnabled = true)
                 ServerRunState.STOPPING -> RunRowControls(false, false, true, true)
             }
         }
@@ -226,8 +228,8 @@ fun ForceStopDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 }
 
 /**
- * Compact Start · Restart · Force stop row, used by Console and Server details. All three show
- * at once and are enabled by [RunRowControls]; Force stop opens [ForceStopDialog] first.
+ * Compact Start · Stop · Restart · Force stop row, used by Console and Server details. All four
+ * show at once and are enabled by [RunRowControls]; Force stop opens [ForceStopDialog] first.
  * [startEnabled] additionally blocks Start (e.g. another server is running).
  */
 @Composable
@@ -236,6 +238,7 @@ fun ServerRunButtons(
     isThisServer: Boolean,
     startEnabled: Boolean,
     onStart: () -> Unit,
+    onStop: () -> Unit,
     onRestart: () -> Unit,
     onForceStop: () -> Unit,
     modifier: Modifier = Modifier,
@@ -260,6 +263,16 @@ fun ServerRunButtons(
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.action_start), style = MaterialTheme.typography.labelLarge)
+            }
+            OutlinedButton(
+                onClick = onStop,
+                enabled = controls.stopEnabled,
+                modifier = Modifier.height(36.dp),
+                contentPadding = compact,
+            ) {
+                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.action_stop), style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onRestart,

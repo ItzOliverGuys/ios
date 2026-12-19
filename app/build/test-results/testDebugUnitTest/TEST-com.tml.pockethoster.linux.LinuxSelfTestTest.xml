@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.linux.LinuxSelfTestTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:37.479Z" hostname="(none)" time="0.041">
+  <properties/>
+  <testcase name="cancelSkipsTheRest" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.019"/>
+  <testcase name="unsupportedAbiRunsNothingInTheGuest" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.002"/>
+  <testcase name="binaryFacts" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="rootIdAndArchitecture" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.0"/>
+  <testcase name="missingDependenciesSkipIcuAndProbe" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.004"/>
+  <testcase name="noDotnetSkipsBothDotnetChecks" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="icuMonoAndDotnet" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="networkCheckRunsOnlyWhenAsked" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="aCommandThatCannotStartIsAFailureNotACrash" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="aptUpdateNeedsServersReachedWithoutErrors" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.0"/>
+  <testcase name="fullRunPassesAndNeverUsesDataWithoutConsent" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.007"/>
+  <testcase name="dpkgAuditMustBeSilent" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.0"/>
+  <testcase name="packageStatesFindHalfDonePackages" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="durationsFormat" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.002"/>
+  <testcase name="osReleaseMatchesEachDistro" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.001"/>
+  <testcase name="runtimeCheckBooleansAreCSharpStyle" classname="com.tml.pockethoster.linux.LinuxSelfTestTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -118,8 +117,8 @@ internal fun CompactFileRow(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = fileIcon(document),
-                        contentDescription = null,
+                        imageVector = if (selected) Icons.Filled.CheckCircle else fileIcon(document),
+                        contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
                         modifier = Modifier.size(16.dp),
                         tint = if (highlighted) primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -148,14 +147,7 @@ internal fun CompactFileRow(
                 }
             }
             when {
-                selectionMode -> Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                        contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
-                        tint = if (selected) primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                selectionMode -> Spacer(modifier = Modifier.size(8.dp))
                 onMore != null -> IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,

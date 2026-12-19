@@ -190,14 +190,14 @@ fun ConsoleScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Controls bar: Start · Restart · Force stop in one compact row, enabled by state.
-            // (Graceful stop: type `exit` in the command line below.)
+            // Controls bar: Start · Stop · Restart · Force stop in one compact row, enabled by state.
             if (selectedServer != null && selectedServer.software == ServerSoftware.TMODLOADER) {
                 ServerRunButtons(
                     state = runtimeSnapshot.state,
                     isThisServer = isSelectedActive,
                     startEnabled = !anyOtherRunning,
                     onStart = { onStartServer(selectedServer) },
+                    onStop = onStopServer,
                     onRestart = onRestartServer,
                     onForceStop = onForceKillServer,
                     modifier = Modifier.fillMaxWidth(),

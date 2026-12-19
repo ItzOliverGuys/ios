@@ -89,6 +89,7 @@ import com.tml.pockethoster.service.ServerRuntimeController
 import com.tml.pockethoster.ui.components.LinuxSetupDialog
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.DeleteServerDialog
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
@@ -137,6 +138,8 @@ fun MainScreen(
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var selectedServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSettingsServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The server whose "Delete server?" confirmation is open (from the Home card's ⋮ sheet).
+    var deleteServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
@@ -487,6 +490,7 @@ fun MainScreen(
             },
             onBack = { selectedSettingsServerId = null },
             modifier = modifier,
+            onOpenMods = { server -> openModsFor(server) },
         )
         return
     }
@@ -532,6 +536,19 @@ fun MainScreen(
             onOpenInstallations = { showInstallations = true },
         )
         return
+    }
+
+    serverList.firstOrNull { it.id == deleteServerId }?.let { target ->
+        DeleteServerDialog(
+            server = target,
+            repository = repository,
+            onDeleted = { deletedId ->
+                servers = servers?.filterNot { it.id == deletedId }
+                deleteServerId = null
+                modsRefreshTick++
+            },
+            onDismiss = { deleteServerId = null },
+        )
     }
 
     val activeConsoleServer = remember(serverList, consoleServerId, runtimeSnapshot.activeServerId) {
@@ -596,6 +613,7 @@ fun MainScreen(
                                         servers = servers,
                                         loadFailed = loadFailed,
                                         onOpenServer = { selectedServerId = it.id },
+                                        onDeleteServer = { deleteServerId = it.id },
                                         onOpenFiles = { server ->
                                             filesServerId = server.id
                                             selectedTab = MainTab.Files

@@ -50,6 +50,7 @@ fun HomeScreen(
     servers: List<ServerConfig>?,
     loadFailed: Boolean,
     onOpenServer: (ServerConfig) -> Unit,
+    onDeleteServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
     runtimeSnapshot: ServerRuntimeSnapshot = ServerRuntimeSnapshot(),
@@ -85,7 +86,9 @@ fun HomeScreen(
                 else -> items(servers, key = { it.id }) { server ->
                     ServerCard(
                         server = server,
-                        onClick = { onOpenServer(server) },
+                        // The card body does nothing; Server details is in the ⋮ sheet.
+                        onOpenDetails = { onOpenServer(server) },
+                        onDelete = { onDeleteServer(server) },
                         onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
                         runState = if (runtimeSnapshot.activeServerId == server.id) runtimeSnapshot.state else ServerRunState.STOPPED,

@@ -92,4 +92,12 @@ class RunControlsTest {
         assertTrue(RunControls.of(ServerRunState.STARTING, true).showForceStop)
         assertTrue(RunControls.of(ServerRunState.STOPPING, true).showForceStop)
     }
+
+    @Test
+    fun rowStopOnlyWhileRunning() {
+        for (state in ServerRunState.entries) {
+            assertEquals(state.name, state == ServerRunState.RUNNING, RunRowControls.of(state, isThisServer = true).stopEnabled)
+        }
+        assertFalse(RunRowControls.of(ServerRunState.RUNNING, isThisServer = false).stopEnabled)
+    }
 }

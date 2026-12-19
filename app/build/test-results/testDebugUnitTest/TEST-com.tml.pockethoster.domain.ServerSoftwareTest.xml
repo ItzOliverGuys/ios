@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.domain.ServerSoftwareTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:09:36.580Z" hostname="(none)" time="0.0">
+  <properties/>
+  <testcase name="onlyTModLoaderSupportsMods" classname="com.tml.pockethoster.domain.ServerSoftwareTest" time="0.0"/>
+  <testcase name="vanillaTerrariaDoesNotSupportMods" classname="com.tml.pockethoster.domain.ServerSoftwareTest" time="0.0"/>
+  <testcase name="tModLoaderSupportsMods" classname="com.tml.pockethoster.domain.ServerSoftwareTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
