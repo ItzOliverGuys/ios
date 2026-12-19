@@ -6,12 +6,6 @@ on:
   # Every pull request, including ones stacked on another phase branch.
   pull_request:
   workflow_dispatch:
-    inputs:
-      bundle_coreclr:
-        description: "Bundle CoreCLR runtime inside APK (offline build, ~49 MB)"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -37,7 +31,7 @@ jobs:
       - name: Run unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest -PbundleCoreClr=false
+          ./gradlew testDebugUnitTest
 
   proot:
     name: Build PRoot for arm64-v8a (NDK)
@@ -257,8 +251,7 @@ jobs:
       - name: Build ${{ matrix.abi }} APK & compile androidTest
         run: |
           chmod +x gradlew
-          BUNDLE="${{ inputs.bundle_coreclr || 'false' }}"
-          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }} -PbundleCoreClr="${BUNDLE}"
+          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }}
 
       - name: Prepare APK artifact
         run: |
@@ -336,7 +329,7 @@ jobs:
       - name: Build x86_64 app and test APKs
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
+          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=x86_64
 
       - name: Free disk space before emulator
         run: |
@@ -354,7 +347,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
+          script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64
 
       - name: Upload instrumented test report
         if: always()

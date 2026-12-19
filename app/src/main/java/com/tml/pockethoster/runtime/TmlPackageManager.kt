@@ -28,49 +28,15 @@ data class RemoteTmlRelease(
 
 /**
  * Discovers tModLoader dedicated server packages from BOTH:
- * 1. Oliver's Installations manager (`<filesDir>/software/tmodloader/<version>/`)
- * 2. CoreCLR runtime packages (`<filesDir>/runtime/tmodloader/<version>/`)
+ * 1. Oliver's Installations manager (`<filesDir>/software/tmodloader/<version>/`), the master
+ *    templates each server's own copy is made from
+ * 2. packages installed by earlier versions (`<filesDir>/runtime/tmodloader/<version>/`)
  *
- * Also handles bundled CoreCLR BCL extraction and direct ZIP / GitHub installation.
+ * Also handles direct ZIP / GitHub installation.
  */
 class TmlPackageManager(private val context: Context) {
     private val installationsTmlRoot = File(context.filesDir, "software/tmodloader")
     private val runtimeTmlRoot = File(context.filesDir, "runtime/tmodloader")
-
-    fun ensureBclExtracted(abi: String, expectedVersion: String): File {
-        val targetDir = RuntimeEnvironment.bclDir(context.filesDir, abi)
-        val markerFile = File(targetDir, ".version")
-        val coreLib = File(targetDir, "System.Private.CoreLib.dll")
-
-        if (coreLib.isFile && markerFile.isFile && markerFile.readText().trim() == expectedVersion) {
-            return targetDir
-        }
-
-        val assetPath = RuntimeEnvironment.bclAssetPath(abi)
-        val tempDir = File(targetDir.parentFile, "bcl.extracting").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-
-        try {
-            context.assets.open(assetPath).use { assetStream ->
-                extractZipSafely(assetStream, tempDir)
-            }
-            if (!File(tempDir, "System.Private.CoreLib.dll").isFile) {
-                throw IOException("Bundled BCL archive is missing System.Private.CoreLib.dll")
-            }
-            File(tempDir, ".version").writeText(expectedVersion)
-            targetDir.deleteRecursively()
-            if (!tempDir.renameTo(targetDir)) {
-                tempDir.copyRecursively(targetDir, overwrite = true)
-                tempDir.deleteRecursively()
-            }
-            return targetDir
-        } catch (error: Exception) {
-            tempDir.deleteRecursively()
-            throw if (error is IOException) error else IOException("Failed to extract CoreCLR BCL", error)
-        }
-    }
 
     fun listInstalledTmlVersions(): List<InstalledTmlVersion> {
         val found = linkedMapOf<String, InstalledTmlVersion>()
