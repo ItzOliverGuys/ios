@@ -24,9 +24,9 @@ No prebuilt binary is downloaded. Every input is pinned:
   Licence and copyright notice: `native/proot/licenses/proot-COPYING.txt`
   (also shipped as `assets/licenses/proot-COPYING.txt`, shown in Settings → Open-source notices).
 - Changes applied by the build script: compiled with `-DPROOT_UNBUNDLE_LOADER` pointing at the
-  app's `libproot-loader.so`, version suffix `-tmlph`, and `-include string.h` (upstream
-  `extension/ashmem_memfd/ashmem_memfd.c` uses `strcmp`/`memset` without the header, which NDK
-  clang rejects). No source file is patched.
+  app's `libproot-loader.so`, version suffix `-tmlph`, and `-Wno-error=implicit-function-declaration` (upstream
+  `extension/ashmem_memfd/ashmem_memfd.c` calls `strcmp`/`memset` without `<string.h>`, which
+  NDK clang otherwise rejects; clang resolves both as library builtins). No source file is patched.
 
 ## libtalloc (linked statically into `libproot.so`)
 

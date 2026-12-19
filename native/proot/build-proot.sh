@@ -94,9 +94,11 @@ git -C "$PROOT_SRC" checkout -q FETCH_HEAD
 # in PROOT_LOADER, so the compiled-in fallback path is deliberately one that does not exist.
 # HAS_LOADER_32BIT is cleared: no 32-bit loader is built or shipped (arm64 guests only).
 export CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"${PROOT_VERSION}-tmlph\\\" -I$TALLOC_INC"
-# extension/ashmem_memfd/ashmem_memfd.c calls strcmp/memset without <string.h>; NDK clang
-# treats implicit declarations as errors, so the header is force-included (no source patch).
-export CFLAGS="-O2 -fPIE -include string.h"
+# extension/ashmem_memfd/ashmem_memfd.c calls strcmp/memset without <string.h>. NDK clang makes
+# implicit declarations an error; clang knows both library builtins' real signatures, so the
+# error is downgraded to a warning (force-including <string.h> breaks loader.c, which defines
+# its own static basename()). No source file is patched.
+export CFLAGS="-O2 -fPIE -Wno-error=implicit-function-declaration"
 export LDFLAGS="-pie -L$TALLOC_LIB $PAGE_FLAGS"
 export LOADER_LDFLAGS="$PAGE_FLAGS"
 if [ "$TOOLCHAIN" = "host" ]; then
