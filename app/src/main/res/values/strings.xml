@@ -462,20 +462,17 @@
     <!-- Files: text editor -->
     <string name="files_cant_open_type">Can\'t open this file type</string>
     <string name="files_too_large_to_edit">%1$s is too large to edit (limit %2$s)</string>
-    <string name="editor_close">Close editor</string>
+    <string name="editor_close">Back</string>
     <string name="editor_save">Save</string>
     <string name="editor_saving">Saving…</string>
     <string name="editor_saved">Saved</string>
     <string name="editor_save_failed">Could not save: %1$s</string>
     <string name="editor_undo">Undo</string>
     <string name="editor_redo">Redo</string>
-    <string name="editor_find">Find in file</string>
-    <string name="editor_find_placeholder">Find</string>
     <string name="editor_find_count">%1$d of %2$d</string>
     <string name="editor_find_none">No matches</string>
     <string name="editor_find_next">Next match</string>
     <string name="editor_find_previous">Previous match</string>
-    <string name="editor_find_close">Close find</string>
     <string name="editor_loading">Opening file…</string>
     <string name="editor_lines">%1$d lines</string>
     <string name="editor_read_only">Read-only</string>
@@ -485,9 +482,18 @@
     <string name="editor_not_text_message">This file isn\'t UTF-8 text, so it can\'t be edited here.</string>
     <string name="editor_load_failed_title">Could not open file</string>
     <string name="editor_reload">Reload</string>
-    <string name="editor_running_log_warning">This server is running and still writing to this log, so it opens read-only. Reload to see new lines.</string>
+    <string name="editor_running_log_warning">The server is running and still writing to this log, so it can only be viewed. Stop the server to edit it; Reload shows new lines.</string>
     <string name="editor_unsaved_title">Unsaved changes</string>
-    <string name="editor_unsaved_message">Save your changes to %1$s before closing?</string>
+    <string name="editor_unsaved_message">Save your changes to %1$s?</string>
     <string name="editor_discard">Discard</string>
-    <string name="editor_cancel">Cancel</string>
+    <string name="editor_edit">Edit</string>
+    <string name="editor_editing_subtitle">Editing · %1$s</string>
+    <string name="editor_keep_editing">Keep editing</string>
+    <string name="editor_share">Share</string>
+    <string name="editor_share_title">Share %1$s</string>
+    <string name="editor_share_failed">No app can share this file</string>
+    <string name="editor_search_placeholder">Search in file…</string>
+    <string name="editor_search_clear">Clear search</string>
+    <string name="editor_wrap_on">Wrap long lines</string>
+    <string name="editor_wrap_off">Don\'t wrap long lines</string>
 </resources>
