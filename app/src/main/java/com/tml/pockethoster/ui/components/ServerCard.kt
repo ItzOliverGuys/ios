@@ -31,7 +31,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import androidx.compose.ui.graphics.Color
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 
@@ -41,8 +44,27 @@ fun ServerCard(
     onClick: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenSettings: () -> Unit,
+    runState: ServerRunState = ServerRunState.STOPPED,
+    coreClrReady: Boolean = false,
+    hasTmlInstalled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val isTml = server.software == ServerSoftware.TMODLOADER
+    val statusDotColor = when {
+        runState == ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary
+        runState == ServerRunState.STARTING || runState == ServerRunState.STOPPING -> Color(0xFFEAB308)
+        runState == ServerRunState.ERROR -> MaterialTheme.colorScheme.error
+        isTml && coreClrReady && hasTmlInstalled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusText = when {
+        runState == ServerRunState.RUNNING -> stringResource(R.string.status_running)
+        runState == ServerRunState.STARTING -> stringResource(R.string.status_starting)
+        runState == ServerRunState.STOPPING -> stringResource(R.string.status_stopping)
+        runState == ServerRunState.ERROR -> stringResource(R.string.status_error)
+        isTml && coreClrReady && hasTmlInstalled -> stringResource(R.string.runtime_ready_to_start)
+        else -> stringResource(R.string.runtime_unavailable)
+    }
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
@@ -104,11 +126,11 @@ fun ServerCard(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant),
+                        .background(statusDotColor),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.runtime_unavailable),
+                    text = statusText,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

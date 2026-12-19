@@ -6,13 +6,19 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      bundle_coreclr:
+        description: "Bundle CoreCLR runtime inside APK (offline build, ~49 MB)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Debug APK
+  unit-tests:
+    name: Run Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -31,23 +37,67 @@ jobs:
       - name: Run unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest -PbundleCoreClr=false
 
-      - name: Build APK
-        run: ./gradlew assembleDebug
+  build-apk:
+    name: Build ${{ matrix.abi }} Debug APK
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            artifact: tML-Pocket-Hoster-arm64-v8a-debug
+          - abi: armeabi-v7a
+            artifact: tML-Pocket-Hoster-armeabi-v7a-debug
 
-      - name: Compile instrumentation tests
-        run: ./gradlew assembleDebugAndroidTest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup .NET 10 SDK (for Steam Workshop bridge)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish SteamKit2 Workshop bridge
+        run: |
+          dotnet publish workshop-bridge/PocketHoster.Workshop.csproj \
+            -c Release \
+            -o workshop-bridge/publish
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build ${{ matrix.abi }} APK & compile androidTest
+        run: |
+          chmod +x gradlew
+          BUNDLE="${{ inputs.bundle_coreclr || 'false' }}"
+          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }} -PbundleCoreClr="${BUNDLE}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: tML-Pocket-Hoster-debug
+          name: ${{ matrix.artifact }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
   instrumented-tests:
     name: Instrumented tests (emulator)
+    needs: unit-tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -70,10 +120,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Build app and test APKs
+      - name: Build x86_64 app and test APKs
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleDebugAndroidTest
+          ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
 
       - name: Run instrumented tests on an emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -83,7 +133,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: ./gradlew connectedDebugAndroidTest
+          script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
 
       - name: Upload instrumented test report
         if: always()

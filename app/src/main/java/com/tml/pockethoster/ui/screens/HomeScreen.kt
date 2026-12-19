@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.service.ServerRunState
+import com.tml.pockethoster.service.ServerRuntimeSnapshot
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ServerCard
 
@@ -48,6 +50,9 @@ fun HomeScreen(
     onOpenServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
+    runtimeSnapshot: ServerRuntimeSnapshot = ServerRuntimeSnapshot(),
+    coreClrReady: Boolean = false,
+    hasTmlInstalled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -76,6 +81,9 @@ fun HomeScreen(
                         onClick = { onOpenServer(server) },
                         onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
+                        runState = if (runtimeSnapshot.activeServerId == server.id) runtimeSnapshot.state else ServerRunState.STOPPED,
+                        coreClrReady = coreClrReady,
+                        hasTmlInstalled = hasTmlInstalled,
                     )
                 }
             }

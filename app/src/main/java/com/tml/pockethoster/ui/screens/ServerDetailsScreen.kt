@@ -26,7 +26,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +67,8 @@ import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
+import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
@@ -77,6 +83,17 @@ import kotlinx.coroutines.withContext
 fun ServerDetailsScreen(
     server: ServerConfig,
     repository: ServerRepository,
+    enabledModsCount: Int = 0,
+    isActiveServer: Boolean = false,
+    runState: ServerRunState = ServerRunState.STOPPED,
+    anotherServerRunning: Boolean = false,
+    coreClrReady: Boolean = false,
+    hasTmlInstalled: Boolean = false,
+    onStartServer: () -> Unit = {},
+    onStopServer: () -> Unit = {},
+    onOpenMods: () -> Unit = {},
+    onOpenConsole: () -> Unit = {},
+    onOpenCoreClrSetup: () -> Unit = {},
     onServerUpdated: (ServerConfig) -> Unit,
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
@@ -113,6 +130,17 @@ fun ServerDetailsScreen(
         } else {
             ServerDetailsContent(
                 server = server,
+                enabledModsCount = enabledModsCount,
+                isActiveServer = isActiveServer,
+                runState = runState,
+                anotherServerRunning = anotherServerRunning,
+                coreClrReady = coreClrReady,
+                hasTmlInstalled = hasTmlInstalled,
+                onStartServer = onStartServer,
+                onStopServer = onStopServer,
+                onOpenMods = onOpenMods,
+                onOpenConsole = onOpenConsole,
+                onOpenCoreClrSetup = onOpenCoreClrSetup,
                 onBack = onBack,
                 onEdit = { editing = true },
                 onDelete = {
@@ -207,6 +235,17 @@ fun ServerDetailsScreen(
 @Composable
 private fun ServerDetailsContent(
     server: ServerConfig,
+    enabledModsCount: Int,
+    isActiveServer: Boolean,
+    runState: ServerRunState,
+    anotherServerRunning: Boolean,
+    coreClrReady: Boolean,
+    hasTmlInstalled: Boolean,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
+    onOpenMods: () -> Unit,
+    onOpenConsole: () -> Unit,
+    onOpenCoreClrSetup: () -> Unit,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -230,6 +269,21 @@ private fun ServerDetailsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ServerIdentityCard(server)
+            if (server.software == ServerSoftware.TMODLOADER) {
+                ServerHostingActionsCard(
+                    enabledModsCount = enabledModsCount,
+                    isActiveServer = isActiveServer,
+                    runState = runState,
+                    anotherServerRunning = anotherServerRunning,
+                    coreClrReady = coreClrReady,
+                    hasTmlInstalled = hasTmlInstalled,
+                    onStart = onStartServer,
+                    onStop = onStopServer,
+                    onOpenMods = onOpenMods,
+                    onOpenConsole = onOpenConsole,
+                    onOpenSetup = onOpenCoreClrSetup,
+                )
+            }
             DetailSection(title = stringResource(R.string.configuration_section)) {
                 DetailRow(
                     label = stringResource(R.string.field_server_name),
@@ -812,6 +866,83 @@ private fun EditSection(
             ) {
                 content()
             }
+        }
+    }
+}
+
+
+@Composable
+private fun ServerHostingActionsCard(
+    enabledModsCount: Int,
+    isActiveServer: Boolean,
+    runState: ServerRunState,
+    anotherServerRunning: Boolean,
+    coreClrReady: Boolean,
+    hasTmlInstalled: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenMods: () -> Unit,
+    onOpenConsole: () -> Unit,
+    onOpenSetup: () -> Unit,
+) {
+    val effectiveState = if (isActiveServer) runState else ServerRunState.STOPPED
+    val isBusy = effectiveState == ServerRunState.RUNNING ||
+        effectiveState == ServerRunState.STARTING ||
+        effectiveState == ServerRunState.STOPPING
+    val needsSetup = !coreClrReady || !hasTmlInstalled
+    val canStart = !needsSetup && !anotherServerRunning &&
+        (effectiveState == ServerRunState.STOPPED || effectiveState == ServerRunState.ERROR)
+
+    DetailSection(title = stringResource(R.string.server_controls_section)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isBusy) {
+                Button(
+                    onClick = onStop,
+                    enabled = effectiveState != ServerRunState.STOPPING,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_stop))
+                }
+            } else {
+                Button(
+                    onClick = { if (needsSetup) onOpenSetup() else onStart() },
+                    enabled = canStart || needsSetup,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (needsSetup) stringResource(R.string.runtime_setup_action)
+                        else stringResource(R.string.action_start),
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenMods,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("${stringResource(R.string.action_mods)} ($enabledModsCount)")
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onOpenConsole,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Outlined.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.open_console))
         }
     }
 }

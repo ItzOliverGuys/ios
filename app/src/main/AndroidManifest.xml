@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- No storage permissions. Server files live in private app storage and are shared with
          the system file picker through the document provider below, which exposes only the
@@ -21,6 +22,7 @@
 
     <application
         android:allowBackup="true"
+        android:extractNativeLibs="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:label="@string/app_name"
@@ -59,6 +61,16 @@
         <receiver
             android:name=".service.InstallActionReceiver"
             android:exported="false" />
+            <service
+            android:name=".service.ServerHostService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":server" />
+
+        <service
+            android:name=".service.WorkshopBridgeService"
+            android:exported="false"
+            android:process=":workshop" />
     </application>
 
 </manifest>
