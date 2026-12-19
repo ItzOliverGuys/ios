@@ -131,6 +131,7 @@ jobs:
           api-level: 34
           target: default
           arch: x86_64
+          disk-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
