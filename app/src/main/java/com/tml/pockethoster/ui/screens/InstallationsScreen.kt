@@ -68,6 +68,8 @@ import com.tml.pockethoster.install.Compatibility
 import com.tml.pockethoster.install.DependencyLine
 import com.tml.pockethoster.install.DependencyOverview
 import com.tml.pockethoster.install.CompatibilityChecker
+import com.tml.pockethoster.install.ComponentCategory
+import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.DeviceInfo
 import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.InstallLayout
@@ -110,6 +112,7 @@ fun InstallationsScreen(
     var notificationsAllowed by remember { mutableStateOf(InstallNotifications.canPost(context)) }
     var dependencyDetailsKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDependency by remember { mutableStateOf<DependencyLine?>(null) }
+    var selfTestDistro by rememberSaveable { mutableStateOf<ComponentId?>(null) }
     var focusHandled by rememberSaveable(focusJobId) { mutableStateOf(false) }
     val starter = rememberInstallStarter { granted -> notificationsAllowed = granted }
 
@@ -249,6 +252,11 @@ fun InstallationsScreen(
                             onAction = { act(line, it) },
                             onDetails = { detailsKey = line.key },
                             onRemove = { installed -> pendingRemove = line to installed },
+                            onSelfTest = if (line.component.category == ComponentCategory.LINUX_DISTRIBUTION && line.installed.isNotEmpty()) {
+                                { selfTestDistro = line.component }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
@@ -289,6 +297,15 @@ fun InstallationsScreen(
                 },
                 onCancel = { line.job?.let { InstallationsController.cancel(context, it.id) } },
             )
+        }
+    }
+
+    selfTestDistro?.let { distro ->
+        ModalBottomSheet(
+            onDismissRequest = { selfTestDistro = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            LinuxSelfTestSheet(distro)
         }
     }
 
@@ -384,6 +401,8 @@ private fun LineCard(
     onAction: (LineAction) -> Unit,
     onDetails: () -> Unit,
     onRemove: (InstalledComponent) -> Unit,
+    /** Set for an installed Linux distribution: opens its self-test. */
+    onSelfTest: (() -> Unit)? = null,
 ) {
     InfoSurface(modifier = Modifier.clickable(role = Role.Button, onClick = onDetails)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -456,6 +475,9 @@ private fun LineCard(
                     } else {
                         OutlinedButton(onClick = { onAction(action) }) { Text(label) }
                     }
+                }
+                if (onSelfTest != null && line.job?.phase?.active != true) {
+                    OutlinedButton(onClick = onSelfTest) { Text(stringResource(R.string.selftest_action)) }
                 }
                 TextButton(onClick = onDetails) { Text(stringResource(R.string.installations_details)) }
             }

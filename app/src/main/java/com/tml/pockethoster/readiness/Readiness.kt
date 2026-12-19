@@ -163,7 +163,7 @@ object ReadinessEngine {
         // PRoot
         checks += when (val p = input.proot) {
             ProotAvailability.Available -> ReadinessCheck("proot", "PRoot", CheckStatus.PASSED, "Bundled PRoot (arm64) is present.")
-            is ProotAvailability.Unavailable -> ReadinessCheck("proot", "PRoot", if (arm64) CheckStatus.FAILED else CheckStatus.UNSUPPORTED, p.reason)
+            is ProotAvailability.Unavailable -> ReadinessCheck("proot", "PRoot", if (arm64 && !p.unsupportedAbi) CheckStatus.FAILED else CheckStatus.UNSUPPORTED, p.reason)
         }
 
         // Runtime and its packages

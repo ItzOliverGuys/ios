@@ -103,7 +103,7 @@ object DotnetProbe {
         }
         val r = runner.run(listOf(HOST, "$CHECK_GUEST_DIR/$CHECK_DLL"), env, timeoutMillis = 180_000)
         val kv = parseRuntimeCheck(r.stdout)
-        val icu = kv["icu"]?.toBooleanStrictOrNull()
+        val icu = parseBool(kv["icu"])
         val ok = r.ok && kv["result"] == "ok"
         val detail = if (ok) {
             "Ran ${kv["framework"]} (${kv["process_arch"]}) on ${kv["os"]}; ICU in use; GC limit ${env["DOTNET_GCHeapHardLimit"]}"
@@ -124,6 +124,12 @@ object DotnetProbe {
             checkedAtMillis = clock(),
         )
     }
+
+    /**
+     * Program.cs prints C# booleans, which are "True"/"False"; toBooleanStrictOrNull alone only
+     * accepts lowercase and turned both into null (so readiness never saw ICU as loaded).
+     */
+    fun parseBool(value: String?): Boolean? = value?.trim()?.lowercase()?.toBooleanStrictOrNull()
 
     /** `key=value` lines printed by native/runtime-check/Program.cs. */
     fun parseRuntimeCheck(output: String): Map<String, String> =

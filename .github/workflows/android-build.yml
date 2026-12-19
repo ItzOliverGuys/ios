@@ -271,6 +271,14 @@ jobs:
           unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/workshop/workshop.zip'
           test "$(unzip -l app/build/outputs/apk/debug/*.apk | grep -cE 'lib/arm64-v8a/libproot(-loader)?\.so')" = 2
 
+      - name: Check armeabi-v7a APK carries no PRoot (the app reports the ABI instead)
+        if: matrix.abi == 'armeabi-v7a'
+        run: |
+          unzip -l app/build/outputs/apk/debug/*.apk | grep -E 'lib/armeabi-v7a/.*\.so'
+          if unzip -l app/build/outputs/apk/debug/*.apk | grep -q libproot; then
+            echo "PRoot is arm64-v8a only and must not be in the armeabi-v7a APK"; exit 1
+          fi
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
