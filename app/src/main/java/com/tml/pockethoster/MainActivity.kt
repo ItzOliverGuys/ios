@@ -5,9 +5,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.navigation.MainScreen
+import com.tml.pockethoster.ui.theme.AppearancePreferences
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
 
 class MainActivity : ComponentActivity() {
@@ -18,9 +23,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
+        val appearancePrefs = AppearancePreferences(applicationContext)
         setContent {
-            TMLPocketHosterTheme {
-                MainScreen(openInstallationsRequest = openInstallationsRequest.intValue)
+            var appearance by remember { mutableStateOf(appearancePrefs.load()) }
+            TMLPocketHosterTheme(appearance = appearance) {
+                MainScreen(
+                    appearance = appearance,
+                    onAppearanceChange = { updated ->
+                        appearance = updated
+                        appearancePrefs.save(updated)
+                    },
+                    openInstallationsRequest = openInstallationsRequest.intValue,
+                )
             }
         }
     }
@@ -34,7 +48,6 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent?.action != ACTION_OPEN_INSTALLATIONS) return
         intent.getStringExtra(EXTRA_RESUME_JOB_ID)?.let { jobId ->
-            // Resume from a notification: the app is now visible, so the service may start.
             InstallationsController.resume(this, jobId)
             intent.removeExtra(EXTRA_RESUME_JOB_ID)
         }
