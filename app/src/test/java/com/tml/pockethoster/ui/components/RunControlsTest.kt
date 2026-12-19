@@ -43,4 +43,53 @@ class RunControlsTest {
     fun anotherServersStateDoesNotApply() {
         assertTrue(RunControls.of(ServerRunState.RUNNING, isThisServer = false).showStart)
     }
+
+    // Console / Server details row: Start · Restart · Force stop, always shown, enabled by state.
+
+    @Test
+    fun rowStartOnlyWhenStoppedOrErrored() {
+        for (state in ServerRunState.entries) {
+            val expected = state == ServerRunState.STOPPED || state == ServerRunState.ERROR
+            assertEquals(state.name, expected, RunRowControls.of(state, isThisServer = true).startEnabled)
+        }
+    }
+
+    @Test
+    fun rowRestartOnlyWhenRunning() {
+        for (state in ServerRunState.entries) {
+            assertEquals(state.name, state == ServerRunState.RUNNING, RunRowControls.of(state, isThisServer = true).restartEnabled)
+        }
+    }
+
+    @Test
+    fun rowForceStopWhenStartingRunningOrStopping() {
+        val busy = setOf(ServerRunState.STARTING, ServerRunState.RUNNING, ServerRunState.STOPPING)
+        for (state in ServerRunState.entries) {
+            assertEquals(state.name, state in busy, RunRowControls.of(state, isThisServer = true).forceStopEnabled)
+        }
+    }
+
+    @Test
+    fun rowShowsProgressOnlyWhileChangingState() {
+        assertTrue(RunRowControls.of(ServerRunState.STARTING, true).showProgress)
+        assertTrue(RunRowControls.of(ServerRunState.STOPPING, true).showProgress)
+        assertFalse(RunRowControls.of(ServerRunState.RUNNING, true).showProgress)
+        assertFalse(RunRowControls.of(ServerRunState.STOPPED, true).showProgress)
+    }
+
+    @Test
+    fun rowIgnoresAnotherServersState() {
+        for (state in ServerRunState.entries) {
+            assertEquals(RunRowControls(true, false, false, false), RunRowControls.of(state, isThisServer = false))
+        }
+    }
+
+    @Test
+    fun homeCardControlsKeepPr12Behaviour() {
+        // Stopped: Start. Running: Stop + Restart. Starting/stopping: Force stop pill.
+        assertTrue(RunControls.of(ServerRunState.STOPPED, true).showStart)
+        assertTrue(RunControls.of(ServerRunState.RUNNING, true).let { it.showStopRestart && !it.showForceStop })
+        assertTrue(RunControls.of(ServerRunState.STARTING, true).showForceStop)
+        assertTrue(RunControls.of(ServerRunState.STOPPING, true).showForceStop)
+    }
 }

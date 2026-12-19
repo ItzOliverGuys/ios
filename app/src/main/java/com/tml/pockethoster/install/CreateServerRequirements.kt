@@ -58,33 +58,24 @@ data class RequirementState(
     val installable: Boolean get() = !ready && status != RequirementStatus.NOT_AVAILABLE_ARM64
 }
 
-/** The result of the first Create step's install check. */
+/**
+ * The result of the first Create step's install check. Only the server software is checked: the
+ * Linux environment (Debian 13) and .NET 8 are installed by the launch-time "Install required
+ * components" dialog before any server can start, so the wizard no longer asks about them.
+ */
 data class CreateServerGate(
     val software: RequirementState,
-    val linux: RequirementState,
-    val runtime: RequirementState,
 ) {
-    val canContinue: Boolean get() = software.ready && linux.ready && runtime.ready
+    val canContinue: Boolean get() = software.ready
 
     /** One short line saying why Continue is disabled, or null when it is enabled. */
     val blockedReason: String?
-        get() {
-            if (canContinue) return null
-            val missing = listOf(software, linux, runtime)
-                .filter { !it.ready && it.status != RequirementStatus.NOT_AVAILABLE_ARM64 }
-                .map { it.displayName }
-            if (software.status == RequirementStatus.NOT_AVAILABLE_ARM64) {
-                val also = if (missing.isEmpty()) "" else " Also install ${joinNames(missing)}."
-                return "${software.displayName} has no ARM64 build. Choose another server software.$also"
-            }
-            return "Install ${joinNames(missing)} in Profile → Installations to continue."
+        get() = when {
+            canContinue -> null
+            software.status == RequirementStatus.NOT_AVAILABLE_ARM64 ->
+                "${software.displayName} has no ARM64 build. Choose another server software."
+            else -> "Install ${software.displayName} in Profile → Installations to continue."
         }
-
-    private fun joinNames(names: List<String>): String = when (names.size) {
-        0 -> ""
-        1 -> names[0]
-        else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
-    }
 }
 
 object CreateServerRequirements {
@@ -144,25 +135,22 @@ object CreateServerRequirements {
         return RequirementState(component, displayName, status, emptyList())
     }
 
+    /**
+     * The Linux environment every new server is created with: Debian 13, the distribution the
+     * launch dialog installs together with .NET 8 and its dependencies ([LinuxSetup.DISTRO]).
+     * Servers saved earlier with another environment keep it.
+     */
+    val NEW_SERVER_LINUX: LinuxEnvironment = LinuxEnvironment.DEBIAN_13
+
     fun gate(
         software: ServerSoftware,
-        linux: LinuxEnvironment,
         installed: List<InstalledComponent>,
         jobs: List<InstallJob>,
-    ): CreateServerGate = CreateServerGate(
-        software = state(software.component, installed, jobs),
-        linux = state(linux.component, installed, jobs),
-        runtime = runtimeState(installed, jobs),
-    )
+    ): CreateServerGate = CreateServerGate(software = state(software.component, installed, jobs))
 
-    /**
-     * The environment to preselect once the install state is known: Debian 13 (the default)
-     * when it is installed or when neither is, otherwise the one that is installed.
-     */
-    fun defaultLinux(installed: List<InstalledComponent>, jobs: List<InstallJob>): LinuxEnvironment {
-        if (state(LinuxEnvironment.DEFAULT.component, installed, jobs).ready) return LinuxEnvironment.DEFAULT
-        return LinuxEnvironment.entries.firstOrNull { state(it.component, installed, jobs).ready } ?: LinuxEnvironment.DEFAULT
-    }
+    /** The .NET 8 runtime version saved with a new profile, when the launch dialog installed one. */
+    fun newServerDotnet(installed: List<InstalledComponent>, jobs: List<InstallJob>): String? =
+        runtimeState(installed, jobs).installedVersions.firstOrNull()
 
     /** The software to preselect: the current choice unless only the other one is installed. */
     fun defaultSoftware(current: ServerSoftware, installed: List<InstalledComponent>, jobs: List<InstallJob>): ServerSoftware {

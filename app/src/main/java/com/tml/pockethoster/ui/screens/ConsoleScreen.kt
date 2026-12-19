@@ -190,19 +190,17 @@ fun ConsoleScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Controls bar: Start, or Stop + Restart while running, or Force stop while busy.
+            // Controls bar: Start · Restart · Force stop in one compact row, enabled by state.
+            // (Graceful stop: type `exit` in the command line below.)
             if (selectedServer != null && selectedServer.software == ServerSoftware.TMODLOADER) {
                 ServerRunButtons(
                     state = runtimeSnapshot.state,
                     isThisServer = isSelectedActive,
                     startEnabled = !anyOtherRunning,
                     onStart = { onStartServer(selectedServer) },
-                    onStop = onStopServer,
                     onRestart = onRestartServer,
                     onForceStop = onForceKillServer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
             }
