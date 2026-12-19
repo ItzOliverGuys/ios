@@ -81,7 +81,7 @@ import com.tml.pockethoster.service.ServerCopyController
 import com.tml.pockethoster.service.ServerCopyStatus
 import com.tml.pockethoster.ui.components.ServerCopyUi
 import com.tml.pockethoster.install.AfterCreate
-import com.tml.pockethoster.install.CreateAutoStart
+import com.tml.pockethoster.install.CreateLanding
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
 import com.tml.pockethoster.install.LinuxStartGate
@@ -168,6 +168,8 @@ fun MainScreen(
     // Shown when Start is pressed for a tModLoader server with no tModLoader package installed.
     var showTmlMissing by remember { mutableStateOf(false) }
     var consoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The "Server created" message on Home after Create; cleared when dismissed or that server starts.
+    var createdNotice by remember { mutableStateOf<CreatedNotice?>(null) }
 
     var runtimeRefreshTick by remember { mutableIntStateOf(0) }
     var modsRefreshTick by remember { mutableIntStateOf(0) }
@@ -175,7 +177,7 @@ fun MainScreen(
     var pendingLaunchServer by remember { mutableStateOf<ServerConfig?>(null) }
     // The Console line for a start the user chose to run despite missing mod dependencies.
     var pendingLaunchNotice by remember { mutableStateOf<String?>(null) }
-    // Open "Missing mod dependencies" dialog (Start, Restart or the start after Create).
+    // Open "Missing mod dependencies" dialog (Start or Restart).
     var depPrompt by remember { mutableStateOf<DependencyPrompt?>(null) }
     var depBusy by remember { mutableStateOf(false) }
     // A dependency name to search for when Mods opens from that dialog's "Find on Workshop".
@@ -283,6 +285,7 @@ fun MainScreen(
     }
 
     fun requestStartServer(server: ServerConfig) {
+        if (createdNotice?.serverId == server.id) createdNotice = null
         (copyJobs[server.id] as? ServerCopyStatus.Copying)?.let {
             Toast.makeText(context, context.getString(R.string.server_copy_wait, it.percent), Toast.LENGTH_SHORT).show()
             return
@@ -572,7 +575,9 @@ fun MainScreen(
         return
     }
 
-    // Overlay 4: Oliver's CreateServerScreen; a new tModLoader server starts right after Create.
+    // Overlay 4: Oliver's CreateServerScreen. Create saves the profile and copies tModLoader into
+    // the new server's own folder (progress on its Home card) but does not start it: the world is
+    // generated on the first Start, so mods can be added first.
     if (showCreate) {
         stateHolder.SaveableStateProvider(CREATE_STATE_KEY) {
             CreateServerScreen(
@@ -580,45 +585,27 @@ fun MainScreen(
                 onServerCreated = { created ->
                     servers = listOf(created) + (servers ?: emptyList())
                     modsRefreshTick++
-                    val after = CreateAutoStart.decide(
+                    val after = CreateLanding.decide(
                         isTModLoaderServer = created.software == ServerSoftware.TMODLOADER,
-                        startGate = LinuxSetup.startGate(
-                            isTModLoaderServer = created.software == ServerSoftware.TMODLOADER,
-                            allInstalled = linuxSetup.allInstalled,
-                            hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
-                        ),
-                        anotherServerActive = anyServerActive,
+                        hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
                     )
                     when (after) {
-                        // Same path as Start: the server service copies tModLoader into the new
-                        // server's folder (progress in the Console), then launches it.
-                        AfterCreate.START_AND_OPEN_CONSOLE -> {
-                            stateHolder.removeState(CREATE_STATE_KEY)
-                            showCreate = false
-                            consoleServerId = created.id
-                            selectedTab = MainTab.Console
-                            requestStartServer(created)
-                        }
-                        AfterCreate.OTHER_SERVER_RUNNING -> {
-                            ServerCopyController.start(context, created)
-                            stateHolder.removeState(CREATE_STATE_KEY)
-                            showCreate = false
-                            consoleServerId = created.id
-                            selectedTab = MainTab.Console
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.create_autostart_other_running, created.name),
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                        // The required-components dialog shows by itself; the copy still runs now.
-                        AfterCreate.SETUP_INCOMPLETE -> {
-                            ServerCopyController.start(context, created)
-                            InstallationsController.refresh(context)
-                        }
+                        AfterCreate.COPY_TMODLOADER -> ServerCopyController.start(context, created)
                         AfterCreate.TMODLOADER_MISSING -> showTmlMissing = true
                         AfterCreate.NOTHING -> Unit
                     }
+                    // Land on Home, where the new server's card is first and shows the copy.
+                    stateHolder.removeState(CREATE_STATE_KEY)
+                    showCreate = false
+                    selectedServerId = null
+                    selectedTab = MainTab.Home
+                    createdNotice = CreatedNotice(
+                        serverId = created.id,
+                        text = context.getString(
+                            if (created.software.supportsMods) R.string.create_landed_mods else R.string.create_landed_plain,
+                            created.name,
+                        ),
+                    )
                 },
                 onDone = {
                     stateHolder.removeState(CREATE_STATE_KEY)
@@ -782,6 +769,8 @@ fun MainScreen(
                                         onStopServer = { runtimeController.stopServer() },
                                         onRestartServer = { requestRestartServer() },
                                         onForceStopServer = { runtimeController.forceKillServer() },
+                                        notice = createdNotice?.text,
+                                        onDismissNotice = { createdNotice = null },
                                     )
                                     MainTab.Console -> ConsoleScreen(
                                         servers = serverList,
@@ -834,6 +823,9 @@ fun MainScreen(
 }
 
 private const val CREATE_STATE_KEY = "create-server-wizard"
+
+/** The message Home shows after Create landed there for [serverId]. */
+private data class CreatedNotice(val serverId: String, val text: String)
 
 /** The open "Missing mod dependencies" dialog: which server, Start or Restart, and what is missing. */
 private data class DependencyPrompt(

@@ -160,8 +160,10 @@
     <string name="review_dotnet_runtime">.NET runtime</string>
     <string name="review_memory">Memory limit</string>
     <string name="review_random_seed">Random</string>
-    <string name="runtime_create_note">Create saves the profile, copies tModLoader into the server\'s own folder and starts it. Progress shows in the Console. New servers run on Debian 13 with .NET 8, installed by the required-components dialog.</string>
-    <string name="create_autostart_other_running">Another server is running, so %1$s was not started. Stop it first; one server runs at a time.</string>
+    <string name="runtime_create_note">Create saves the profile and copies tModLoader into the server\'s own folder (progress shows on its Home card). It does not start the server: add mods in Files or Mods &amp; Workshop first, then press Start to generate the world. New servers run on Debian 13 with .NET 8, installed by the required-components dialog.</string>
+    <string name="create_landed_mods">%1$s created. Add mods in Files or Mods &amp; Workshop, then press Start to generate the world.</string>
+    <string name="create_landed_plain">%1$s created. Press Start to generate the world.</string>
+    <string name="create_landed_dismiss">Dismiss</string>
 
     <string name="create_failed_title">Could not create server profile</string>
     <string name="create_failed_description">The server data directory could not be created or saved. Check storage and try again.</string>
