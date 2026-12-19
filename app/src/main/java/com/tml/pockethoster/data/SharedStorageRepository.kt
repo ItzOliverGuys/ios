@@ -45,6 +45,19 @@ interface SharedDocumentStore {
     fun moveDocument(documentId: String, sourceParentId: String, targetParentId: String): SharedDocument?
 
     fun deleteDocument(documentId: String): Boolean
+
+    /**
+     * Replaces the contents of [targetId] (a file in [parentId]) with those of the file
+     * [replacementId] in the same folder, and removes [replacementId]. Stores that can rename
+     * over an existing file do this atomically; the default copies the bytes across and then
+     * deletes the replacement, which is the best a generic provider allows.
+     */
+    fun replaceDocument(replacementId: String, targetId: String, parentId: String) {
+        openInputStream(replacementId).use { input ->
+            openOutputStream(targetId).use { output -> input.copyTo(output) }
+        }
+        deleteDocument(replacementId)
+    }
 }
 
 /** Thrown when an operation would overwrite an existing item. */
@@ -174,6 +187,69 @@ class SharedStorageRepository(
         val parent = resolveWritableDirectory(parentPath)
         if (store.findChild(parent.id, name) != null) throw NameConflictException(name)
         return store.createFile(parent.id, name)
+    }
+
+    /**
+     * Reads the file at [path] for the text editor. Files larger than [maxBytes] are refused
+     * without being read, and bytes that are not strict UTF-8 come back as [TextFileRead.NotText].
+     */
+    fun readTextFile(path: List<String>, maxBytes: Long = TextFiles.MAX_EDITABLE_BYTES): TextFileRead {
+        val (parentPath, name) = splitParent(path)
+        val document = resolveDocument(parentPath, name)
+        if (document.isDirectory) throw IOException("Not a file: $name")
+        val size = document.sizeBytes
+        if (size != null && size > maxBytes) return TextFileRead.TooLarge(size, maxBytes)
+        val bytes = store.openInputStream(document.id).use { input ->
+            val buffer = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                total += read
+                // The size was unknown or the file grew: stop as soon as it is too big.
+                if (total > maxBytes) return TextFileRead.TooLarge(total, maxBytes)
+                buffer.write(chunk, 0, read)
+            }
+            buffer.toByteArray()
+        }
+        val decoded = TextFiles.decodeUtf8(bytes) ?: return TextFileRead.NotText
+        return TextFileRead.Loaded(decoded.text, decoded.format, bytes.size.toLong(), document.lastModified)
+    }
+
+    /**
+     * Replaces the contents of the existing file at [path] with [bytes] without ever leaving a
+     * half-written file behind: the bytes go to a hidden temporary file next to it first, which
+     * then replaces the original (atomically where the store supports it). On failure the
+     * temporary file is removed and the original is untouched.
+     */
+    fun replaceFileContents(path: List<String>, bytes: ByteArray): SharedDocument {
+        requireModifiable(path)
+        val (parentPath, name) = splitParent(path)
+        if (!canCreateIn(parentPath)) {
+            throw InvalidDestinationException("Only files inside a server's folder can be edited")
+        }
+        val parent = resolveDirectory(parentPath)
+        val target = findChildOrThrow(parent, name)
+        if (target.isDirectory) throw IOException("Not a file: $name")
+        val tempName = allocateUniqueName(parent.id, TextFiles.tempNameFor(name))
+        val temp = store.createFile(parent.id, tempName)
+        try {
+            store.openOutputStream(temp.id).use { output ->
+                output.write(bytes)
+                output.flush()
+                (output as? java.io.FileOutputStream)?.fd?.sync()
+            }
+            val written = store.findChild(parent.id, tempName)?.sizeBytes
+            if (written != null && written != bytes.size.toLong()) {
+                throw IOException("The file could not be written completely")
+            }
+            store.replaceDocument(temp.id, target.id, parent.id)
+        } catch (error: Throwable) {
+            runCatching { store.deleteDocument(temp.id) }
+            throw error
+        }
+        return store.findChild(parent.id, name) ?: throw IOException("Item not found: $name")
     }
 
     /**
