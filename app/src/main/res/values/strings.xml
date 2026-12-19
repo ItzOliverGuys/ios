@@ -175,6 +175,7 @@
     <string name="files_title">Files</string>
     <string name="files_subtitle">Your servers and their files.</string>
     <string name="files_up">Parent folder</string>
+    <string name="files_install_from_workshop">Install from Workshop</string>
     <string name="files_refresh">Refresh files</string>
     <string name="files_loading">Loading files…</string>
     <string name="files_load_failed_title">Could not open folder</string>
@@ -409,10 +410,6 @@
     <string name="mods_packs">Mod Packs</string>
     <string name="mods_enable_safe">Server-Safe</string>
     <string name="mods_disable_all">Disable All</string>
-    <string name="prelaunch_title">Select Mods to Run</string>
-    <string name="prelaunch_launch_mods">Launch (%1$d mods)</string>
-    <string name="prelaunch_launch_vanilla">Launch Vanilla (0 mods)</string>
-    <string name="prelaunch_cancel">Cancel</string>
     <string name="console_command_placeholder">Send server command (e.g. playing, save, exit)</string>
     <string name="console_send">Send</string>
     <string name="console_clear">Clear</string>

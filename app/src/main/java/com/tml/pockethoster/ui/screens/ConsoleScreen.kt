@@ -226,7 +226,7 @@ fun ConsoleScreen(
                         )
                     }
                 }
-                if (selectedServer != null && selectedServer.software == ServerSoftware.TMODLOADER) {
+                if (selectedServer != null && selectedServer.software.supportsMods) {
                     OutlinedButton(onClick = { onOpenMods(selectedServer) }) {
                         Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
