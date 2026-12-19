@@ -66,7 +66,6 @@ import com.tml.pockethoster.data.PrivateServerStorage
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
-import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.runtime.CoreClrRuntimeManager
 import com.tml.pockethoster.runtime.InstalledTmlVersion
@@ -82,7 +81,6 @@ import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
 import com.tml.pockethoster.ui.screens.InstallationsScreen
 import com.tml.pockethoster.ui.screens.ModsScreen
-import com.tml.pockethoster.ui.screens.PreLaunchModsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
 import com.tml.pockethoster.ui.screens.ServerSettingsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
@@ -124,10 +122,12 @@ fun MainScreen(
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
 
-    // Additive overlays for our Mod System, Pre-Launch Mod Picker, CoreCLR Runtime, and Console selection
+    // Additive overlays for our Mod System, CoreCLR Runtime, and Console selection
     var showModsScreen by rememberSaveable { mutableStateOf(false) }
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
-    var preLaunchServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    // True when the Mods screen was opened from the Files tab's Workshop button: it opens on
+    // the Steam Workshop browser and Back returns to the same Files folder.
+    var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
     var showCoreClrRuntime by rememberSaveable { mutableStateOf(false) }
     var consoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -146,7 +146,6 @@ fun MainScreen(
         pendingLaunchServer = null
         if (pending != null) {
             consoleServerId = pending.id
-            preLaunchServerId = null
             selectedServerId = null
             runtimeController.startServer(pending.id, pending.name)
             selectedTab = MainTab.Console
@@ -163,19 +162,22 @@ fun MainScreen(
             return
         }
         consoleServerId = server.id
-        preLaunchServerId = null
         selectedServerId = null
         runtimeController.startServer(server.id, server.name)
         selectedTab = MainTab.Console
     }
 
+    // Start launches right away with the mods already enabled for that server; mods are
+    // enabled or disabled beforehand from the Mods screen.
     fun requestStartServer(server: ServerConfig) {
-        consoleServerId = server.id
-        if (server.software == ServerSoftware.TMODLOADER) {
-            preLaunchServerId = server.id
-        } else {
-            executeServerLaunch(server)
-        }
+        executeServerLaunch(server)
+    }
+
+    fun openModsFor(server: ServerConfig, workshop: Boolean = false) {
+        if (!server.software.supportsMods) return
+        modsServerId = server.id
+        modsOpenedForWorkshop = workshop
+        showModsScreen = true
     }
 
     DisposableEffect(runtimeController) {
@@ -212,7 +214,7 @@ fun MainScreen(
     LaunchedEffect(servers, modsRefreshTick) {
         val list = servers ?: return@LaunchedEffect
         enabledModCounts = withContext(Dispatchers.IO) {
-            list.associate { srv ->
+            list.filter { it.software.supportsMods }.associate { srv ->
                 srv.id to ModRepository(ServerRuntimePaths.modsDir(context.filesDir, srv.id)).readEnabledIds().size
             }
         }
@@ -245,7 +247,6 @@ fun MainScreen(
             !showInstallations &&
             !showModsScreen &&
             !showCoreClrRuntime &&
-            preLaunchServerId == null &&
             selectedServerId == null &&
             selectedSettingsServerId == null &&
             selectedTab != MainTab.Home,
@@ -283,33 +284,23 @@ fun MainScreen(
         return
     }
 
-    // Overlay 3: Pre-Launch Mod Picker (runs right before launching any tModLoader server)
-    val preLaunchServer = preLaunchServerId?.let { id -> serverList.firstOrNull { it.id == id } }
-    if (preLaunchServer != null) {
-        PreLaunchModsScreen(
-            server = preLaunchServer,
-            abiInfo = runtimeStatus.abiInfo,
-            onModsChanged = { modsRefreshTick++ },
-            onConfirmLaunch = { executeServerLaunch(preLaunchServer) },
-            onCancel = { preLaunchServerId = null },
-            modifier = modifier,
-        )
-        return
-    }
-
-    // Overlay 4: Dedicated Mods & Steam Workshop Screen (Installed | Steam Mods | Steam Plugins)
+    // Overlay 3: Dedicated Mods & Steam Workshop Screen (Installed | Steam Mods | Steam Plugins).
+    // Only servers that can load mods (tModLoader) are offered here.
     if (showModsScreen) {
-        val activeModServer = modsServerId?.let { id -> serverList.firstOrNull { it.id == id } }
-            ?: selectedServerId?.let { id -> serverList.firstOrNull { it.id == id } }
-            ?: serverList.firstOrNull()
+        val moddableServers = serverList.filter { it.software.supportsMods }
+        val activeModServer = modsServerId?.let { id -> moddableServers.firstOrNull { it.id == id } }
+            ?: selectedServerId?.let { id -> moddableServers.firstOrNull { it.id == id } }
+            ?: moddableServers.firstOrNull()
         ModsScreen(
-            servers = serverList,
+            servers = moddableServers,
             selectedServer = activeModServer,
             coreClrReady = runtimeStatus.isCoreClrReady,
+            openOnWorkshop = modsOpenedForWorkshop,
             onSelectServer = { modsServerId = it.id },
             onOpenFiles = { server ->
                 filesServerId = server.id
                 showModsScreen = false
+                modsOpenedForWorkshop = false
                 selectedServerId = null
                 selectedTab = MainTab.Files
             },
@@ -318,13 +309,16 @@ fun MainScreen(
                 showCoreClrRuntime = true
             },
             onModsChanged = { modsRefreshTick++ },
-            onBack = { showModsScreen = false },
+            onBack = {
+                showModsScreen = false
+                modsOpenedForWorkshop = false
+            },
             modifier = modifier,
         )
         return
     }
 
-    // Overlay 5: Oliver's CreateServerScreen (preserved untouched)
+    // Overlay 4: Oliver's CreateServerScreen (preserved untouched)
     if (showCreate) {
         stateHolder.SaveableStateProvider(CREATE_STATE_KEY) {
             CreateServerScreen(
@@ -345,7 +339,7 @@ fun MainScreen(
         return
     }
 
-    // Overlay 6: Oliver's ServerSettingsScreen (preserved untouched)
+    // Overlay 5: Oliver's ServerSettingsScreen (preserved untouched)
     val settingsServerId = selectedSettingsServerId
     if (settingsServerId != null) {
         ServerSettingsScreen(
@@ -362,7 +356,7 @@ fun MainScreen(
         return
     }
 
-    // Overlay 7: Oliver's ServerDetailsScreen (preserved + Start/Stop/Mods/Console actions)
+    // Overlay 6: Oliver's ServerDetailsScreen (preserved + Start/Stop/Mods/Console actions)
     val selectedServer = selectedServerId?.let { id ->
         servers?.firstOrNull { it.id == id }
     }
@@ -379,10 +373,7 @@ fun MainScreen(
             hasTmlInstalled = installedTmlVersions.isNotEmpty(),
             onStartServer = { requestStartServer(selectedServer) },
             onStopServer = { runtimeController.stopServer() },
-            onOpenMods = {
-                modsServerId = selectedServer.id
-                showModsScreen = true
-            },
+            onOpenMods = { openModsFor(selectedServer) },
             onOpenConsole = {
                 consoleServerId = selectedServer.id
                 selectedServerId = null
@@ -485,10 +476,7 @@ fun MainScreen(
                                         runtimeSnapshot = runtimeSnapshot,
                                         coreClrReady = runtimeStatus.isCoreClrReady,
                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
-                                        onOpenMods = { server ->
-                                            modsServerId = server.id
-                                            showModsScreen = true
-                                        },
+                                        onOpenMods = { server -> openModsFor(server) },
                                         onOpenCoreClrSetup = { showCoreClrRuntime = true },
                                         onStartServer = ::requestStartServer,
                                         onStopServer = { runtimeController.stopServer() },
@@ -503,6 +491,8 @@ fun MainScreen(
                                         openServerId = filesServerId,
                                         onOpenServer = { filesServerId = it },
                                         migrationRevision = migrationRevision,
+                                        onOpenWorkshop = { server -> openModsFor(server, workshop = true) },
+                                        externalRefresh = modsRefreshTick,
                                     )
                                     MainTab.Settings -> SettingsScreen(
                                         appearance = appearance,
@@ -510,7 +500,10 @@ fun MainScreen(
                                         runtimeStatus = runtimeStatus,
                                         onOpenInstallations = { showInstallations = true },
                                         onOpenModsWorkshop = {
-                                            modsServerId = modsServerId ?: serverList.firstOrNull()?.id
+                                            val moddable = serverList.filter { it.software.supportsMods }
+                                            modsServerId = modsServerId?.takeIf { id -> moddable.any { it.id == id } }
+                                                ?: moddable.firstOrNull()?.id
+                                            modsOpenedForWorkshop = false
                                             showModsScreen = true
                                         },
                                         onOpenCoreClrRuntime = { showCoreClrRuntime = true },

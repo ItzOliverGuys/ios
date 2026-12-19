@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -171,6 +172,10 @@ fun FilesScreen(
     onOpenServer: (String?) -> Unit,
     migrationRevision: Int,
     modifier: Modifier = Modifier,
+    /** Opens the Steam Workshop browser for a server; offered only for servers that support mods. */
+    onOpenWorkshop: (ServerConfig) -> Unit = {},
+    /** Changes when files were added elsewhere (e.g. a Workshop install), so the open folder reloads. */
+    externalRefresh: Int = 0,
 ) {
     // A server that no longer exists (deleted elsewhere) cannot stay open.
     LaunchedEffect(openServerId, servers) {
@@ -190,6 +195,12 @@ fun FilesScreen(
                     storage = storage,
                     server = openServer,
                     onExit = { onOpenServer(null) },
+                    onOpenWorkshop = if (openServer.software.supportsMods) {
+                        { onOpenWorkshop(openServer) }
+                    } else {
+                        null
+                    },
+                    externalRefresh = externalRefresh,
                 )
             }
             else -> FilesRoot(
@@ -572,6 +583,8 @@ private fun ServerFilesBrowser(
     storage: SharedStorageRepository,
     server: ServerConfig,
     onExit: () -> Unit,
+    onOpenWorkshop: (() -> Unit)?,
+    externalRefresh: Int,
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -787,7 +800,7 @@ private fun ServerFilesBrowser(
         }
     }
 
-    LaunchedEffect(path, refreshKey) {
+    LaunchedEffect(path, refreshKey, externalRefresh) {
         val files = filesOrNull() ?: return@LaunchedEffect
         if (entries.isEmpty()) loading = true
         loadFailed = false
@@ -872,6 +885,15 @@ private fun ServerFilesBrowser(
                         subtitle = server.name,
                         modifier = Modifier.weight(1f),
                     )
+                    if (onOpenWorkshop != null) {
+                        IconButton(onClick = onOpenWorkshop, enabled = !busy) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudDownload,
+                                contentDescription = stringResource(R.string.files_install_from_workshop),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(onClick = { refreshKey += 1 }, enabled = !busy) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,

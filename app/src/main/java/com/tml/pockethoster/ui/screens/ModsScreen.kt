@@ -109,11 +109,15 @@ fun ModsScreen(
     onModsChanged: () -> Unit,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** Opens straight on the Steam Workshop browser (Steam Mods) instead of Installed. */
+    openOnWorkshop: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var subTab by rememberSaveable { mutableStateOf(ModsSubTab.INSTALLED) }
+    var subTab by rememberSaveable {
+        mutableStateOf(if (openOnWorkshop) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
+    }
     var mods by remember { mutableStateOf<List<InstalledModItem>>(emptyList()) }
     var packs by remember { mutableStateOf<List<ModPack>>(emptyList()) }
     var serverMemory by remember { mutableStateOf(ServerModMemoryState()) }

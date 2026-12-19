@@ -275,6 +275,7 @@ private fun ServerDetailsContent(
             ServerIdentityCard(server)
             if (server.software == ServerSoftware.TMODLOADER) {
                 ServerHostingActionsCard(
+                    showMods = server.software.supportsMods,
                     enabledModsCount = enabledModsCount,
                     isActiveServer = isActiveServer,
                     runState = runState,
@@ -878,6 +879,7 @@ private fun EditSection(
 
 @Composable
 private fun ServerHostingActionsCard(
+    showMods: Boolean,
     enabledModsCount: Int,
     isActiveServer: Boolean,
     runState: ServerRunState,
@@ -931,13 +933,15 @@ private fun ServerHostingActionsCard(
                     )
                 }
             }
-            OutlinedButton(
-                onClick = onOpenMods,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("${stringResource(R.string.action_mods)} ($enabledModsCount)")
+            if (showMods) {
+                OutlinedButton(
+                    onClick = onOpenMods,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("${stringResource(R.string.action_mods)} ($enabledModsCount)")
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
