@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.ui.components.RunControlsTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:20.186Z" hostname="(none)" time="0.004">
+  <properties/>
+  <testcase name="rowShowsProgressOnlyWhileChangingState" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.002"/>
+  <testcase name="rowStartOnlyWhenStoppedOrErrored" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="stoppedShowsStartOnly" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.002"/>
+  <testcase name="runningShowsStopAndRestart" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="rowStopOnlyWhileRunning" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="homeCardControlsKeepPr12Behaviour" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="anotherServersStateDoesNotApply" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="rowIgnoresAnotherServersState" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="stoppingShowsOnlyForceStopWithProgress" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="rowRestartOnlyWhenRunning" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="startingShowsStopRestartDisabledAndForceStop" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <testcase name="rowForceStopWhenStartingRunningOrStopping" classname="com.tml.pockethoster.ui.components.RunControlsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

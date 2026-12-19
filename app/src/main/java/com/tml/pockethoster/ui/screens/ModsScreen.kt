@@ -102,18 +102,21 @@ private enum class ModsSubTab(val label: String) {
 fun ModsScreen(
     servers: List<ServerConfig>,
     selectedServer: ServerConfig?,
-    coreClrReady: Boolean,
+    linuxReady: Boolean,
     onSelectServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
-    onOpenRuntimeSetup: () -> Unit,
     onModsChanged: () -> Unit,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** Opens straight on the Steam Workshop browser (Steam Mods) instead of Installed. */
+    openOnWorkshop: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var subTab by rememberSaveable { mutableStateOf(ModsSubTab.INSTALLED) }
+    var subTab by rememberSaveable {
+        mutableStateOf(if (openOnWorkshop) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
+    }
     var mods by remember { mutableStateOf<List<InstalledModItem>>(emptyList()) }
     var packs by remember { mutableStateOf<List<ModPack>>(emptyList()) }
     var serverMemory by remember { mutableStateOf(ServerModMemoryState()) }
@@ -386,8 +389,7 @@ fun ModsScreen(
                         server = selectedServer,
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
-                        coreClrReady = coreClrReady,
-                        onOpenRuntimeSetup = onOpenRuntimeSetup,
+                        linuxReady = linuxReady,
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false
                             refreshTick++
@@ -403,8 +405,7 @@ fun ModsScreen(
                         server = selectedServer,
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
-                        coreClrReady = coreClrReady,
-                        onOpenRuntimeSetup = onOpenRuntimeSetup,
+                        linuxReady = linuxReady,
                         onImportLocalPlugin = { importLocalPluginLauncher.launch(arrayOf("*/*")) },
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false

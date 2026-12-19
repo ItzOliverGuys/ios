@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.LegacyServerMigratorTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.317Z" hostname="(none)" time="0.061">
+  <properties/>
+  <testcase name="foldersWithoutAMatchingServerAreLeftAndReported" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.019"/>
+  <testcase name="noOldDataIsANoOp" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.002"/>
+  <testcase name="interruptedRunLeavesNoPartialFileAndIsFinishedNextTime" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.006"/>
+  <testcase name="aCopyThatDoesNotVerifyIsNotPutInPlace" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.007"/>
+  <testcase name="aFileInTheWayOfAFolderIsAConflictNotAnOverwrite" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.003"/>
+  <testcase name="revokedAccessIsReportedAndChangesNothing" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.003"/>
+  <testcase name="copiesKnownServerFoldersKeepingUuidStructureAndOriginals" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.009"/>
+  <testcase name="existingPrivateFilesAreNeverOverwritten" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.002"/>
+  <testcase name="partialFailureIsReportedAndARetryFinishesOnlyWhatIsMissing" classname="com.tml.pockethoster.data.LegacyServerMigratorTest" time="0.007"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

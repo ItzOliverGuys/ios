@@ -50,6 +50,14 @@
     <string name="edit_server_title">Edit server</string>
     <string name="cancel">Cancel</string>
     <string name="save_changes">Save changes</string>
+    <string name="ram_allocation_title">RAM allocation</string>
+    <string name="ram_phone_line">Your phone: %1$s RAM · %2$s free now</string>
+    <string name="ram_phone_unknown">Your phone\'s RAM could not be read.</string>
+    <string name="ram_automatic_label">Automatic</string>
+    <string name="ram_automatic_hint">Half of the phone\'s RAM, 768 MB to 4 GB: %1$s on this phone</string>
+    <string name="ram_warning_high" formatted="false">More than 70% of the phone\'s RAM. Android may close other apps, or stop the server when memory runs short.</string>
+    <string name="ram_warning_above_device">More than the phone has. The server may fail to start or be killed by Android under load.</string>
+    <string name="ram_allocation_hint">The most memory this server\'s .NET runtime may use (its GC heap limit). Applies the next time the server starts.</string>
     <string name="saving_changes">Saving…</string>
     <string name="edit_failed_title">Could not update server profile</string>
     <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>
@@ -157,7 +165,8 @@
     <string name="review_memory">Memory limit</string>
     <string name="review_not_configured">Not configured</string>
     <string name="review_random_seed">Random</string>
-    <string name="runtime_create_note">This creates a saved server profile and an app-owned data directory. It does not download server files or start a server, and the runtime is not available on Android ARM64 yet.</string>
+    <string name="runtime_create_note">Create saves the profile, copies tModLoader into the server\'s own folder and starts it. Progress shows in the Console. New servers run on Debian 13 with .NET 8, installed by the required-components dialog.</string>
+    <string name="create_autostart_other_running">Another server is running, so %1$s was not started. Stop it first; one server runs at a time.</string>
 
     <string name="create_failed_title">Could not create server profile</string>
     <string name="create_failed_description">The server data directory could not be created or saved. Check storage and try again.</string>
@@ -175,7 +184,10 @@
     <string name="files_title">Files</string>
     <string name="files_subtitle">Your servers and their files.</string>
     <string name="files_up">Parent folder</string>
+    <string name="files_install_from_workshop">Install from Workshop</string>
     <string name="files_refresh">Refresh files</string>
+    <string name="files_view_compact">Compact view</string>
+    <string name="files_view_regular">Regular view</string>
     <string name="files_loading">Loading files…</string>
     <string name="files_load_failed_title">Could not open folder</string>
     <string name="files_load_failed_description">This folder could not be read. It may have been moved or deleted, for example from another app through the system file picker.</string>
@@ -379,11 +391,21 @@
         <item quantity="other">%1$d servers</item>
     </plurals>
 
-    <!-- Merged CoreCLR, Console, Mods & Steam Workshop strings -->
-    <string name="runtime_card_ready">CoreCLR ready · %1$s (.NET %2$s)</string>
-    <string name="runtime_card_missing">Tap to download Android CoreCLR (~33 MB)</string>
-    <string name="runtime_ready_to_start">Ready (CoreCLR)</string>
-    <string name="runtime_setup_action">Setup</string>
+    <!-- Server run controls (Linux engine), Console, Mods & Steam Workshop strings -->
+    <string name="runtime_ready_to_start">Ready (Linux)</string>
+    <string name="runtime_ready_copy_on_start">Ready · tModLoader is copied on first start</string>
+    <string name="runtime_linux_needed">Linux components needed</string>
+    <string name="runtime_tml_needed">Install tModLoader first</string>
+    <string name="server_copying_tml">Copying tModLoader · %1$d%%</string>
+    <string name="server_copy_wait">tModLoader is still being copied into this server (%1$d%%). Start it when the copy finishes.</string>
+    <string name="action_restart">Restart</string>
+    <string name="force_stop">Force stop</string>
+    <string name="force_stop_in">Force stop in %1$ds</string>
+    <string name="force_stop_title">Force stop the server</string>
+    <string name="force_stop_body">Force stopping may cause data loss or server malfunction. It is recommended to stop your server normally — safer for your server and your data.</string>
+    <string name="server_starting_line">Server starting up</string>
+    <string name="server_stopping_line">Stopping…</string>
+    <string name="files_delete_core_warning">%1$s belongs to this server\'s own tModLoader copy. Without it the server cannot start until tModLoader is copied in again.</string>
     <string name="status_starting">Starting…</string>
     <string name="status_running">Running</string>
     <string name="status_stopping">Stopping…</string>
@@ -396,8 +418,19 @@
     <string name="server_controls_section">Server controls</string>
     <string name="mods_workshop_entry_title">Mods &amp; Steam Workshop</string>
     <string name="mods_workshop_entry_description">Manage .tmod files, Mod Packs, Steam Mods, and Steam Plugins per server.</string>
-    <string name="coreclr_runtime_title">Android CoreCLR Runtime</string>
-    <string name="coreclr_runtime_subtitle">On-demand .NET CoreCLR &amp; tModLoader runtime status.</string>
+    <string name="linux_setup_title">Install required components</string>
+    <string name="linux_setup_body">Servers run inside a Linux environment on your phone. Before the app can host anything it needs to download and install:</string>
+    <string name="linux_setup_size_known">Download size: %1$s.</string>
+    <string name="linux_setup_size_known_plus_apt">Download size: %1$s, plus the Debian packages apt downloads (their size is only known once apt runs).</string>
+    <string name="linux_setup_size_unknown">Download size unknown until the download sources have been checked.</string>
+    <string name="linux_setup_checking">Checking download sources…</string>
+    <string name="linux_setup_catalog_failed">Couldn\'t reach the download sources: %1$s</string>
+    <string name="linux_setup_install">Install</string>
+    <string name="linux_setup_retry">Retry</string>
+    <string name="linux_setup_installing">Installing…</string>
+    <string name="tml_missing_title">tModLoader isn\'t installed</string>
+    <string name="tml_missing_body">This server needs a tModLoader server package. Install one from Profile → Installations, then press Start again.</string>
+    <string name="tml_missing_open">Open Installations</string>
     <string name="mods_title">Mods</string>
     <string name="mods_subtitle">Manage .tmod files, dependencies, Steam Workshop, and Mod Packs.</string>
     <string name="mods_empty_server_title">No server selected</string>
@@ -409,10 +442,6 @@
     <string name="mods_packs">Mod Packs</string>
     <string name="mods_enable_safe">Server-Safe</string>
     <string name="mods_disable_all">Disable All</string>
-    <string name="prelaunch_title">Select Mods to Run</string>
-    <string name="prelaunch_launch_mods">Launch (%1$d mods)</string>
-    <string name="prelaunch_launch_vanilla">Launch Vanilla (0 mods)</string>
-    <string name="prelaunch_cancel">Cancel</string>
     <string name="console_command_placeholder">Send server command (e.g. playing, save, exit)</string>
     <string name="console_send">Send</string>
     <string name="console_clear">Clear</string>
@@ -462,4 +491,41 @@
     <string name="oss_entry_description">PRoot and libtalloc licenses and source code</string>
     <string name="oss_view_license">View license</string>
     <string name="oss_close">Close</string>
+    <!-- Files: text editor -->
+    <string name="files_cant_open_type">Can\'t open this file type</string>
+    <string name="files_too_large_to_edit">%1$s is too large to edit (limit %2$s)</string>
+    <string name="editor_close">Back</string>
+    <string name="editor_save">Save</string>
+    <string name="editor_saving">Saving…</string>
+    <string name="editor_saved">Saved</string>
+    <string name="editor_save_failed">Could not save: %1$s</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_find_count">%1$d of %2$d</string>
+    <string name="editor_find_none">No matches</string>
+    <string name="editor_find_next">Next match</string>
+    <string name="editor_find_previous">Previous match</string>
+    <string name="editor_loading">Opening file…</string>
+    <string name="editor_lines">%1$d lines</string>
+    <string name="editor_read_only">Read-only</string>
+    <string name="editor_too_large_title">File too large</string>
+    <string name="editor_too_large_message">This file is %1$s. The editor opens files up to %2$s.</string>
+    <string name="editor_not_text_title">Not a text file</string>
+    <string name="editor_not_text_message">This file isn\'t UTF-8 text, so it can\'t be edited here.</string>
+    <string name="editor_load_failed_title">Could not open file</string>
+    <string name="editor_reload">Reload</string>
+    <string name="editor_running_log_warning">The server is running and still writing to this log, so it can only be viewed. Stop the server to edit it; Reload shows new lines.</string>
+    <string name="editor_unsaved_title">Unsaved changes</string>
+    <string name="editor_unsaved_message">Save your changes to %1$s?</string>
+    <string name="editor_discard">Discard</string>
+    <string name="editor_edit">Edit</string>
+    <string name="editor_editing_subtitle">Editing · %1$s</string>
+    <string name="editor_keep_editing">Keep editing</string>
+    <string name="editor_share">Share</string>
+    <string name="editor_share_title">Share %1$s</string>
+    <string name="editor_share_failed">No app can share this file</string>
+    <string name="editor_search_placeholder">Search in file…</string>
+    <string name="editor_search_clear">Clear search</string>
+    <string name="editor_wrap_on">Wrap long lines</string>
+    <string name="editor_wrap_off">Don\'t wrap long lines</string>
 </resources>

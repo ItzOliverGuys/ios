@@ -1,6 +1,32 @@
 package com.tml.pockethoster.ui.screens
 
+import android.app.ActivityManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Landscape
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.sp
+import com.tml.pockethoster.data.ModRepository
+import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.ui.components.ServerInitialsTile
+import com.tml.pockethoster.ui.model.shortLabelRes
+import com.tml.pockethoster.ui.model.ServerSettingsLayout
+import com.tml.pockethoster.ui.model.SettingsGroup
+import com.tml.pockethoster.ui.model.SettingsRow
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +52,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -37,7 +64,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,9 +94,11 @@ import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,6 +110,8 @@ fun ServerSettingsScreen(
     onServerUpdated: (ServerConfig) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opens the Mods screen for this server (the Mods row's page). */
+    onOpenMods: (ServerConfig) -> Unit = {},
 ) {
     var server by remember(serverId) { mutableStateOf<ServerConfig?>(null) }
     var loading by remember(serverId) { mutableStateOf(true) }
@@ -113,13 +147,11 @@ fun ServerSettingsScreen(
                     .fillMaxSize(),
             )
 
-            loadedServer != null -> ServerSettingsForm(
-                server = loadedServer,
+            loadedServer != null -> ServerSettingsPages(
+                initial = loadedServer,
                 repository = repository,
-                onSaved = { updated ->
-                    onServerUpdated(updated)
-                    onBack()
-                },
+                onServerUpdated = onServerUpdated,
+                onOpenMods = onOpenMods,
                 onBack = onBack,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -238,307 +270,412 @@ private fun SettingsLoadFailed(
     }
 }
 
+/** Which page of Server settings is open: the overview (null) or one row's page. */
+private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK }
+
+private fun SettingsRow.page(): SettingsPage = when (this) {
+    SettingsRow.GAMEPLAY -> SettingsPage.GAMEPLAY
+    SettingsRow.WORLD -> SettingsPage.WORLD
+    SettingsRow.MODS -> SettingsPage.MODS
+    SettingsRow.SOFTWARE -> SettingsPage.SOFTWARE
+    SettingsRow.PERFORMANCE -> SettingsPage.PERFORMANCE
+    SettingsRow.NETWORK -> SettingsPage.NETWORK
+}
+
+private fun SettingsRow.titleRes(): Int = when (this) {
+    SettingsRow.GAMEPLAY -> R.string.ss_row_gameplay
+    SettingsRow.WORLD -> R.string.ss_row_world
+    SettingsRow.MODS -> R.string.ss_row_mods
+    SettingsRow.SOFTWARE -> R.string.ss_row_software
+    SettingsRow.PERFORMANCE -> R.string.ss_row_performance
+    SettingsRow.NETWORK -> R.string.ss_row_network
+}
+
+private fun SettingsRow.icon(): ImageVector = when (this) {
+    SettingsRow.GAMEPLAY -> Icons.Outlined.SportsEsports
+    SettingsRow.WORLD -> Icons.Outlined.Landscape
+    SettingsRow.MODS -> Icons.Outlined.Extension
+    SettingsRow.SOFTWARE -> Icons.Outlined.Dns
+    SettingsRow.PERFORMANCE -> Icons.Outlined.Bolt
+    SettingsRow.NETWORK -> Icons.Outlined.Lan
+}
+
+private fun SettingsGroup.labelRes(): Int = when (this) {
+    SettingsGroup.GAME -> R.string.ss_group_game
+    SettingsGroup.SERVER -> R.string.ss_group_server
+}
+
+/** The draft [ServerRepository.updateServer] takes, from the saved server with some fields changed. */
+private fun ServerConfig.toDraft(
+    name: String = this.name,
+    worldName: String = world.worldName,
+    worldSize: WorldSize = world.worldSize,
+    difficulty: WorldDifficulty = world.difficulty,
+    seed: String = world.seed,
+    maxPlayers: Int = world.maxPlayers,
+    port: Int = world.port,
+) = ServerDraft(
+    name = name,
+    software = software,
+    version = version,
+    worldName = worldName,
+    worldSize = worldSize,
+    difficulty = difficulty,
+    seed = seed,
+    maxPlayers = maxPlayers,
+    port = port,
+)
+
+private fun readPhoneTotalBytes(context: Context): Long? = readPhoneRam(context)?.totalBytes
+
 @Composable
-private fun ServerSettingsForm(
-    server: ServerConfig,
+private fun memoryLabel(server: ServerConfig, phoneTotal: Long?): String {
+    val limit = server.memoryLimitMb
+    return if (limit == null) {
+        stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)))
+    } else {
+        MemoryAllocation.label(limit)
+    }
+}
+
+@Composable
+private fun ServerSettingsPages(
+    initial: ServerConfig,
     repository: ServerRepository,
-    onSaved: (ServerConfig) -> Unit,
+    onServerUpdated: (ServerConfig) -> Unit,
+    onOpenMods: (ServerConfig) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var name by rememberSaveable(server.id) { mutableStateOf(server.name) }
-    var worldName by rememberSaveable(server.id) { mutableStateOf(server.world.worldName) }
-    var worldSize by rememberSaveable(server.id) { mutableStateOf(server.world.worldSize) }
-    var difficulty by rememberSaveable(server.id) { mutableStateOf(server.world.difficulty) }
-    var seed by rememberSaveable(server.id) { mutableStateOf(server.world.seed) }
-    var maxPlayersText by rememberSaveable(server.id) {
-        mutableStateOf(server.world.maxPlayers.toString())
+    val context = LocalContext.current
+    var server by remember(initial.id) { mutableStateOf(initial) }
+    var page by rememberSaveable(initial.id) { mutableStateOf<SettingsPage?>(null) }
+    var phoneTotal by remember { mutableStateOf<Long?>(null) }
+    var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
+    LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
+    LaunchedEffect(initial.id, page) {
+        if (server.software.supportsMods) {
+            modCounts = withContext(Dispatchers.IO) {
+                runCatching {
+                    val mods = ModRepository(ServerRuntimePaths.modsDir(context.filesDir, server.id))
+                    mods.listMods().size to mods.readEnabledIds().size
+                }.getOrDefault(0 to 0)
+            }
+        }
     }
-    var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
-    var showErrors by rememberSaveable { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
-    var saveFailed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = isSaving) {}
+    fun saved(updated: ServerConfig) {
+        server = updated
+        onServerUpdated(updated)
+        page = null
+    }
 
-    val nameIssue = ServerConfigValidator.validateName(name)
-    val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
-    val seedIssue = ServerConfigValidator.validateSeed(seed)
-    val maxPlayers = maxPlayersText.trim().toIntOrNull()
-    val maxPlayersIssue = maxPlayers?.let(ServerConfigValidator::validateMaxPlayers)
-        ?: ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
-    val port = portText.trim().toIntOrNull()
-    val portIssue = port?.let(ServerConfigValidator::validatePort)
-        ?: ValidationIssue.PORT_OUT_OF_RANGE
+    when (page) {
+        null -> SettingsOverview(
+            server = server,
+            phoneTotal = phoneTotal,
+            modCounts = modCounts,
+            onOpen = { page = it },
+            onBack = onBack,
+            modifier = modifier,
+        )
+        SettingsPage.SERVER -> NamePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
+        SettingsPage.GAMEPLAY -> GameplayPage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
+        SettingsPage.WORLD -> WorldPage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
+        SettingsPage.MODS -> ModsPage(
+            installed = modCounts.first,
+            enabled = modCounts.second,
+            onOpenMods = { onOpenMods(server) },
+            onBack = { page = null },
+            modifier = modifier,
+        )
+        SettingsPage.SOFTWARE -> SoftwarePage(server, onBack = { page = null }, modifier = modifier)
+        SettingsPage.PERFORMANCE -> PerformancePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
+        SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
+    }
+}
 
-    fun draftOrNull(): ServerDraft? {
-        val players = maxPlayersText.trim().toIntOrNull() ?: return null
-        val portNumber = portText.trim().toIntOrNull() ?: return null
-        return ServerDraft(
-            name = name,
-            software = server.software,
-            version = server.version,
-            worldName = worldName,
-            worldSize = worldSize,
-            difficulty = difficulty,
-            seed = seed,
-            maxPlayers = players,
-            port = portNumber,
+@Composable
+private fun SettingsOverview(
+    server: ServerConfig,
+    phoneTotal: Long?,
+    modCounts: Pair<Int, Int>,
+    onOpen: (SettingsPage) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        SettingsTopBar(title = stringResource(R.string.ss_title), onBack = onBack)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ServerHeaderCard(
+                server = server,
+                memory = memoryLabel(server, phoneTotal),
+                onClick = { onOpen(SettingsPage.SERVER) },
+            )
+            ServerSettingsLayout.sections(server.software).forEach { section ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(section.group.labelRes()),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column {
+                            section.rows.forEachIndexed { index, row ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 64.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    )
+                                }
+                                SettingsNavRow(
+                                    icon = row.icon(),
+                                    title = stringResource(row.titleRes()),
+                                    summary = rowSummary(row, server, phoneTotal, modCounts),
+                                    onClick = { onOpen(row.page()) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?, modCounts: Pair<Int, Int>): String =
+    when (row) {
+        SettingsRow.GAMEPLAY -> stringResource(server.world.difficulty.labelRes())
+        SettingsRow.WORLD -> stringResource(
+            R.string.ss_world_summary,
+            stringResource(server.world.worldSize.labelRes()),
+            if (server.world.seed.isBlank()) {
+                stringResource(R.string.ss_seed_random)
+            } else {
+                stringResource(R.string.ss_seed_value, server.world.seed)
+            },
+        )
+        SettingsRow.MODS -> stringResource(R.string.ss_mods_summary, modCounts.first, modCounts.second)
+        SettingsRow.SOFTWARE -> stringResource(
+            R.string.ss_software_summary,
+            listOfNotNull(stringResource(server.software.shortLabelRes()), server.version).joinToString(" "),
+            ServerSettingsLayout.dotnetMajor(server.dotnetRuntime),
+            server.linuxEnvironment?.let { stringResource(it.labelRes()) } ?: stringResource(R.string.ss_linux_unknown),
+        )
+        SettingsRow.PERFORMANCE -> server.memoryLimitMb?.let {
+            stringResource(R.string.ss_performance_fixed, MemoryAllocation.label(it))
+        } ?: stringResource(
+            R.string.ss_performance_auto,
+            MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)),
+        )
+        SettingsRow.NETWORK -> stringResource(
+            R.string.ss_network_summary,
+            server.world.port,
+            server.world.maxPlayers,
+            stringResource(if (server.password.isEmpty()) R.string.ss_password_off else R.string.ss_password_on),
         )
     }
 
-    fun save() {
-        val draft = draftOrNull()
-        if (draft == null || ServerConfigValidator.validate(draft).isNotEmpty()) {
-            showErrors = true
-            return
-        }
-        isSaving = true
-        saveFailed = false
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { repository.updateServer(server.id, draft) }
+@Composable
+private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ServerInitialsTile(server.name, size = 48)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = listOfNotNull(stringResource(server.software.shortLabelRes()), server.version).joinToString(" "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = stringResource(R.string.ss_open_page, stringResource(R.string.ss_page_server)),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            isSaving = false
-            result.onSuccess { updated -> onSaved(updated) }.onFailure { saveFailed = true }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                HeaderStat(stringResource(R.string.ss_stat_version), server.version ?: stringResource(R.string.version_not_selected), Modifier.weight(1f))
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                HeaderStat(stringResource(R.string.ss_stat_memory), memory, Modifier.weight(1f))
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                HeaderStat(stringResource(R.string.ss_stat_max_players), server.world.maxPlayers.toString(), Modifier.weight(1f))
+            }
         }
     }
+}
 
+@Composable
+private fun HeaderStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            letterSpacing = 1.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.size(38.dp),
+            shape = RoundedCornerShape(11.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * A row's page: back arrow + title, its settings in one card, and Save at the bottom when the
+ * page edits something ([onSave] null for a read-only page).
+ */
+@Composable
+private fun SettingsSubPage(
+    title: String,
+    onBack: () -> Unit,
+    saving: Boolean,
+    saveFailed: Boolean,
+    onSave: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(enabled = !saving) { onBack() }
     Column(
         modifier = modifier
             .statusBarsPadding()
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        SettingsTopBar(
-            title = stringResource(R.string.server_settings_title),
-            onBack = onBack,
-            backEnabled = !isSaving,
-        )
+        SettingsTopBar(title = title, onBack = onBack, backEnabled = !saving)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SettingsSection(
-                title = stringResource(R.string.settings_section_general),
-                icon = Icons.Outlined.Settings,
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.field_server_name)) },
-                    singleLine = true,
-                    isError = showErrors && nameIssue != null,
-                    supportingText = if (showErrors && nameIssue != null) {
-                        { ValidationMessage(issueMessage(nameIssue)) }
-                    } else {
-                        {
-                            Text(
-                                stringResource(
-                                    R.string.name_length_hint,
-                                    ServerConfigValidator.MAX_NAME_LENGTH,
-                                ),
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                )
-                ReadOnlySettingRow(
-                    icon = server.software.icon(),
-                    label = stringResource(R.string.software_section),
-                    value = stringResource(server.software.labelRes()),
-                    hint = stringResource(R.string.software_read_only_hint),
-                )
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                )
-                ReadOnlySettingRow(
-                    icon = Icons.Outlined.Info,
-                    label = stringResource(R.string.version_setting_label),
-                    value = server.version ?: stringResource(R.string.version_not_selected),
-                    hint = stringResource(R.string.version_read_only_hint),
-                )
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) { content() }
             }
-            SettingsSection(
-                title = stringResource(R.string.settings_section_world),
-                icon = Icons.Outlined.Public,
-            ) {
-                OutlinedTextField(
-                    value = worldName,
-                    onValueChange = {
-                        worldName = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.field_world_name)) },
-                    singleLine = true,
-                    isError = showErrors && worldNameIssue != null,
-                    supportingText = if (showErrors && worldNameIssue != null) {
-                        { ValidationMessage(issueMessage(worldNameIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(R.string.world_size_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                SettingsChoiceGroup(
-                    options = WorldSize.entries,
-                    selected = worldSize,
-                    labelRes = { it.labelRes() },
-                    onSelected = {
-                        if (!isSaving) worldSize = it
-                    },
-                    enabled = !isSaving,
-                )
-                Text(
-                    text = stringResource(R.string.difficulty_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                SettingsChoiceGroup(
-                    options = WorldDifficulty.entries,
-                    selected = difficulty,
-                    labelRes = { it.labelRes() },
-                    onSelected = {
-                        if (!isSaving) difficulty = it
-                    },
-                    enabled = !isSaving,
-                )
-                OutlinedTextField(
-                    value = seed,
-                    onValueChange = {
-                        seed = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.field_seed)) },
-                    singleLine = true,
-                    isError = showErrors && seedIssue != null,
-                    supportingText = if (showErrors && seedIssue != null) {
-                        { ValidationMessage(issueMessage(seedIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            SettingsSection(
-                title = stringResource(R.string.settings_section_network),
-                icon = Icons.Outlined.Dns,
-            ) {
-                OutlinedTextField(
-                    value = maxPlayersText,
-                    onValueChange = {
-                        maxPlayersText = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.max_players_label)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = showErrors && maxPlayersIssue != null,
-                    supportingText = if (showErrors && maxPlayersIssue != null) {
-                        { ValidationMessage(issueMessage(maxPlayersIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = {
-                        portText = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.port_label)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = showErrors && portIssue != null,
-                    supportingText = if (showErrors && portIssue != null) {
-                        { ValidationMessage(issueMessage(portIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (saveFailed) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = stringResource(R.string.edit_failed_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                            Text(
-                                text = stringResource(R.string.edit_failed_description),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            if (saveFailed) SaveFailedNotice()
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(
-                onClick = onBack,
-                enabled = !isSaving,
-                modifier = Modifier.weight(1f),
+        if (onSave != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(stringResource(R.string.cancel))
-            }
-            Button(
-                onClick = { save() },
-                enabled = !isSaving,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.saving_changes))
-                } else {
-                    Text(stringResource(R.string.save_changes))
+                OutlinedButton(onClick = onBack, enabled = !saving, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Button(onClick = onSave, enabled = !saving, modifier = Modifier.weight(1f)) {
+                    if (saving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.saving_changes))
+                    } else {
+                        Text(stringResource(R.string.save_changes))
+                    }
                 }
             }
         }
@@ -546,44 +683,560 @@ private fun ServerSettingsForm(
 }
 
 @Composable
-private fun SettingsSection(
-    title: String,
-    icon: ImageVector,
-    content: @Composable () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                content()
+private fun SaveFailedNotice() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = stringResource(R.string.edit_failed_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = stringResource(R.string.edit_failed_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         }
     }
+}
+
+/** Saving state shared by the editable pages: runs [block] off the main thread. */
+private class PageSaver(private val scope: CoroutineScope, private val onSaved: (ServerConfig) -> Unit) {
+    var saving by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+
+    fun save(block: () -> ServerConfig) {
+        if (saving) return
+        saving = true
+        failed = false
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching(block) }
+            saving = false
+            result.onSuccess(onSaved).onFailure { failed = true }
+        }
+    }
+}
+
+@Composable
+private fun rememberPageSaver(onSaved: (ServerConfig) -> Unit): PageSaver {
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(onSaved)
+    return remember(scope) { PageSaver(scope) { latest(it) } }
+}
+
+@Composable
+private fun NextStartHint() {
+    Text(
+        text = stringResource(R.string.ss_applies_next_start),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun NamePage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    var name by rememberSaveable(server.id) { mutableStateOf(server.name) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    val nameIssue = ServerConfigValidator.validateName(name)
+    SettingsSubPage(
+        title = stringResource(R.string.ss_page_server),
+        onBack = onBack,
+        saving = saver.saving,
+        saveFailed = saver.failed,
+        onSave = {
+            if (nameIssue != null) {
+                showErrors = true
+            } else {
+                saver.save { repository.updateServer(server.id, server.toDraft(name = name)) }
+            }
+        },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = {
+                name = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.field_server_name)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            isError = showErrors && nameIssue != null,
+            supportingText = if (showErrors && nameIssue != null) {
+                { ValidationMessage(issueMessage(nameIssue)) }
+            } else {
+                { Text(stringResource(R.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun GameplayPage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    var difficulty by rememberSaveable(server.id) { mutableStateOf(server.world.difficulty) }
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_gameplay),
+        onBack = onBack,
+        saving = saver.saving,
+        saveFailed = saver.failed,
+        onSave = { saver.save { repository.updateServer(server.id, server.toDraft(difficulty = difficulty)) } },
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.difficulty_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SettingsChoiceGroup(
+            options = WorldDifficulty.entries,
+            selected = difficulty,
+            labelRes = { it.labelRes() },
+            onSelected = { difficulty = it },
+            enabled = !saver.saving,
+        )
+        NextStartHint()
+    }
+}
+
+@Composable
+private fun WorldPage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    var worldName by rememberSaveable(server.id) { mutableStateOf(server.world.worldName) }
+    var worldSize by rememberSaveable(server.id) { mutableStateOf(server.world.worldSize) }
+    var seed by rememberSaveable(server.id) { mutableStateOf(server.world.seed) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
+    val seedIssue = ServerConfigValidator.validateSeed(seed)
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_world),
+        onBack = onBack,
+        saving = saver.saving,
+        saveFailed = saver.failed,
+        onSave = {
+            if (worldNameIssue != null || seedIssue != null) {
+                showErrors = true
+            } else {
+                saver.save {
+                    repository.updateServer(
+                        server.id,
+                        server.toDraft(worldName = worldName, worldSize = worldSize, seed = seed),
+                    )
+                }
+            }
+        },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = worldName,
+            onValueChange = {
+                worldName = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.field_world_name)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            isError = showErrors && worldNameIssue != null,
+            supportingText = if (showErrors && worldNameIssue != null) {
+                { ValidationMessage(issueMessage(worldNameIssue)) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.world_size_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SettingsChoiceGroup(
+            options = WorldSize.entries,
+            selected = worldSize,
+            labelRes = { it.labelRes() },
+            onSelected = { worldSize = it },
+            enabled = !saver.saving,
+        )
+        OutlinedTextField(
+            value = seed,
+            onValueChange = {
+                seed = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.field_seed)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            isError = showErrors && seedIssue != null,
+            supportingText = if (showErrors && seedIssue != null) {
+                { ValidationMessage(issueMessage(seedIssue)) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        NextStartHint()
+    }
+}
+
+@Composable
+private fun ModsPage(
+    installed: Int,
+    enabled: Int,
+    onOpenMods: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_mods),
+        onBack = onBack,
+        saving = false,
+        saveFailed = false,
+        onSave = null,
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.ss_mods_summary, installed, enabled),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = stringResource(R.string.ss_mods_page_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onOpenMods, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.ss_mods_open))
+        }
+    }
+}
+
+@Composable
+private fun SoftwarePage(server: ServerConfig, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_software),
+        onBack = onBack,
+        saving = false,
+        saveFailed = false,
+        onSave = null,
+        modifier = modifier,
+    ) {
+        ReadOnlySettingRow(
+            icon = server.software.icon(),
+            label = stringResource(R.string.software_section),
+            value = stringResource(server.software.labelRes()),
+            hint = stringResource(R.string.software_read_only_hint),
+        )
+        ReadOnlySettingRow(
+            icon = Icons.Outlined.Info,
+            label = stringResource(R.string.version_setting_label),
+            value = server.version ?: stringResource(R.string.version_not_selected),
+            hint = stringResource(R.string.version_read_only_hint),
+        )
+        ReadOnlySettingRow(
+            icon = Icons.Outlined.Memory,
+            label = stringResource(R.string.ss_software_dotnet),
+            value = stringResource(
+                R.string.ss_software_dotnet_value,
+                server.dotnetRuntime ?: ServerSettingsLayout.dotnetMajor(null),
+            ),
+            hint = "",
+        )
+        ReadOnlySettingRow(
+            icon = server.linuxEnvironment?.icon() ?: Icons.Outlined.Terminal,
+            label = stringResource(R.string.ss_software_linux),
+            value = server.linuxEnvironment?.let { stringResource(it.labelRes()) } ?: stringResource(R.string.ss_linux_unknown),
+            hint = "",
+        )
+        Text(
+            text = stringResource(R.string.ss_software_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PerformancePage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    var memoryAutomatic by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb == null) }
+    var memoryChosenMb by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb) }
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_performance),
+        onBack = onBack,
+        saving = saver.saving,
+        saveFailed = saver.failed,
+        onSave = {
+            saver.save { repository.setMemoryLimit(server.id, if (memoryAutomatic) null else memoryChosenMb) }
+        },
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.ram_allocation_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        RamAllocationSetting(
+            automatic = memoryAutomatic,
+            chosenMb = memoryChosenMb,
+            enabled = !saver.saving,
+            onAutomaticChange = { memoryAutomatic = it },
+            onChosenChange = { memoryChosenMb = it },
+        )
+    }
+}
+
+@Composable
+private fun NetworkPage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    var maxPlayersText by rememberSaveable(server.id) { mutableStateOf(server.world.maxPlayers.toString()) }
+    var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
+    var password by rememberSaveable(server.id) { mutableStateOf(server.password) }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    val maxPlayers = maxPlayersText.trim().toIntOrNull()
+    val maxPlayersIssue = maxPlayers?.let(ServerConfigValidator::validateMaxPlayers)
+        ?: ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    val port = portText.trim().toIntOrNull()
+    val portIssue = port?.let(ServerConfigValidator::validatePort) ?: ValidationIssue.PORT_OUT_OF_RANGE
+    val passwordIssue = ServerConfigValidator.validatePassword(password)
+    SettingsSubPage(
+        title = stringResource(R.string.ss_row_network),
+        onBack = onBack,
+        saving = saver.saving,
+        saveFailed = saver.failed,
+        onSave = {
+            if (maxPlayers == null || port == null || maxPlayersIssue != null || portIssue != null || passwordIssue != null) {
+                showErrors = true
+            } else {
+                saver.save {
+                    repository.updateServer(server.id, server.toDraft(maxPlayers = maxPlayers, port = port))
+                    repository.setPassword(server.id, password)
+                }
+            }
+        },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = portText,
+            onValueChange = {
+                portText = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.port_label)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = showErrors && portIssue != null,
+            supportingText = if (showErrors && portIssue != null) {
+                { ValidationMessage(issueMessage(portIssue)) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = maxPlayersText,
+            onValueChange = {
+                maxPlayersText = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.max_players_label)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = showErrors && maxPlayersIssue != null,
+            supportingText = if (showErrors && maxPlayersIssue != null) {
+                { ValidationMessage(issueMessage(maxPlayersIssue)) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = {
+                password = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.ss_password_label)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = stringResource(
+                            if (passwordVisible) R.string.ss_password_hide else R.string.ss_password_show,
+                        ),
+                    )
+                }
+            },
+            isError = showErrors && passwordIssue != null,
+            supportingText = if (showErrors && passwordIssue != null) {
+                { ValidationMessage(issueMessage(passwordIssue)) }
+            } else {
+                { Text(stringResource(R.string.ss_password_hint)) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        NextStartHint()
+    }
+}
+
+/** The phone's RAM as Android reports it now (ActivityManager.MemoryInfo). */
+private data class PhoneRam(val totalBytes: Long, val availableBytes: Long)
+
+private fun readPhoneRam(context: Context): PhoneRam? = runCatching {
+    val info = ActivityManager.MemoryInfo()
+    context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+    PhoneRam(info.totalMem, info.availMem).takeIf { it.totalBytes > 0 }
+}.getOrNull()
+
+/**
+ * RAM allocation for this server's .NET runtime (its GC heap limit): automatic (half the phone's
+ * RAM, 768 MB–4 GB) or a chosen value from 512 MB to 16 GB. The phone's RAM is read when the
+ * screen opens; values above ~70 % of it, and above all of it, are allowed but warned about.
+ */
+@Composable
+private fun RamAllocationSetting(
+    automatic: Boolean,
+    chosenMb: Int?,
+    enabled: Boolean,
+    onAutomaticChange: (Boolean) -> Unit,
+    onChosenChange: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var phone by remember { mutableStateOf<PhoneRam?>(null) }
+    LaunchedEffect(Unit) { phone = withContext(Dispatchers.IO) { readPhoneRam(context) } }
+    val total = phone?.totalBytes
+    val autoMb = MemoryAllocation.automaticMb(total)
+    val shownMb = if (automatic) autoMb else MemoryAllocation.clamp(chosenMb ?: autoMb)
+    val options = MemoryAllocation.options
+
+    Text(
+        text = phone?.let {
+            stringResource(R.string.ram_phone_line, MemoryAllocation.gb(it.totalBytes, 1), MemoryAllocation.gb(it.availableBytes, 1))
+        } ?: stringResource(R.string.ram_phone_unknown),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        text = MemoryAllocation.label(shownMb),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.ram_automatic_label),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.ram_automatic_hint, MemoryAllocation.label(autoMb)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = automatic,
+            enabled = enabled,
+            onCheckedChange = { on ->
+                onAutomaticChange(on)
+                if (!on && chosenMb == null) onChosenChange(autoMb)
+            },
+        )
+    }
+    Slider(
+        value = MemoryAllocation.indexOf(shownMb).toFloat(),
+        onValueChange = { pos ->
+            val i = pos.roundToInt().coerceIn(0, options.lastIndex)
+            onChosenChange(options[i])
+        },
+        valueRange = 0f..options.lastIndex.toFloat(),
+        steps = (options.size - 2).coerceAtLeast(0),
+        enabled = enabled && !automatic,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = MemoryAllocation.label(MemoryAllocation.MIN_MB),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = MemoryAllocation.label(MemoryAllocation.MAX_MB),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    when (MemoryAllocation.warning(shownMb, total)) {
+        MemoryAllocation.Warning.HIGH -> Text(
+            text = stringResource(R.string.ram_warning_high),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+        MemoryAllocation.Warning.ABOVE_DEVICE -> Text(
+            text = stringResource(R.string.ram_warning_above_device),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.error,
+        )
+        MemoryAllocation.Warning.NONE -> Unit
+    }
+    Text(
+        text = stringResource(R.string.ram_allocation_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.linux.ProcessTreeTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.993Z" hostname="(none)" time="0.003">
+  <properties/>
+  <testcase name="parsesParentEvenWhenCommHasSpacesAndParens" classname="com.tml.pockethoster.linux.ProcessTreeTest" time="0.001"/>
+  <testcase name="descendantsAreDeepestFirstAndExcludeOthers" classname="com.tml.pockethoster.linux.ProcessTreeTest" time="0.001"/>
+  <testcase name="snapshotReadsProcLikeTree" classname="com.tml.pockethoster.linux.ProcessTreeTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -67,4 +67,21 @@ class TerrariaServerConfigGeneratorTest {
         assertFalse(output.contains("modpath="))
         assertFalse(output.contains("seed="))
     }
+
+    @Test
+    fun writesThePasswordOrAnEmptyOne() {
+        val worlds = tempFolder.newFolder("WorldsPass")
+        val mods = tempFolder.newFolder("ModsPass")
+        val base = ServerConfig(
+            id = "srv-3",
+            name = "Locked",
+            software = ServerSoftware.TMODLOADER,
+            version = "v2026.10.3.1",
+            world = WorldSettings("Locked World", WorldSize.SMALL, WorldDifficulty.NORMAL, "", 8, 7777),
+            createdAt = 1L,
+        )
+        assertTrue(TerrariaServerConfigGenerator.buildConfigText(base, worlds, mods).lines().contains("password="))
+        val locked = base.copy(password = "s3cret pass")
+        assertTrue(TerrariaServerConfigGenerator.buildConfigText(locked, worlds, mods).lines().contains("password=s3cret pass"))
+    }
 }

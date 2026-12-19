@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -109,12 +108,12 @@ fun CreateServerScreen(
     var step by rememberSaveable { mutableStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var software by rememberSaveable { mutableStateOf(ServerSoftware.TERRARIA) }
-    var linux by rememberSaveable { mutableStateOf(LinuxEnvironment.DEFAULT) }
+    // New servers always use Debian 13: the launch dialog installs it with .NET 8 and its dependencies.
+    val linux = CreateServerRequirements.NEW_SERVER_LINUX
     // A version picked on the Version step; null means the newest installed one.
     var pickedVersion by rememberSaveable { mutableStateOf<String?>(null) }
     // Preselection from the install state happens once, and never overrides a user's pick.
     var softwarePicked by rememberSaveable { mutableStateOf(false) }
-    var linuxPicked by rememberSaveable { mutableStateOf(false) }
     var defaultsApplied by rememberSaveable { mutableStateOf(false) }
     var worldName by rememberSaveable { mutableStateOf("") }
     var worldSize by rememberSaveable { mutableStateOf(WorldSize.SMALL) }
@@ -150,19 +149,18 @@ fun CreateServerScreen(
     }
     LaunchedEffect(installs.loaded) {
         if (!installs.loaded || defaultsApplied) return@LaunchedEffect
-        if (!linuxPicked) linux = CreateServerRequirements.defaultLinux(installs.installed, installs.jobs)
         if (!softwarePicked) software = CreateServerRequirements.defaultSoftware(software, installs.installed, installs.jobs)
         defaultsApplied = true
     }
 
-    val gate = remember(installs, software, linux) {
-        CreateServerRequirements.gate(software, linux, installs.installed, installs.jobs)
+    val gate = remember(installs, software) {
+        CreateServerRequirements.gate(software, installs.installed, installs.jobs)
     }
     val installedVersions = gate.software.installedVersions
     val version = pickedVersion?.takeIf { it in installedVersions } ?: installedVersions.firstOrNull()
     val basicsReady = installs.loaded && gate.canContinue
-    // The newest installed .NET 8.0 runtime is saved with the profile.
-    val dotnetRuntime = gate.runtime.installedVersions.firstOrNull()
+    // The newest installed .NET 8.0 runtime (from the launch dialog) is saved with the profile, when present.
+    val dotnetRuntime = remember(installs) { CreateServerRequirements.newServerDotnet(installs.installed, installs.jobs) }
 
     // Recomputed whenever the software, version, Linux environment, installs or catalog change.
     val recommendation = remember(compat, software, version, linux, installs, catalog.entries, deviceProfile, today) {
@@ -184,21 +182,11 @@ fun CreateServerScreen(
             )
         }
     }
-    // "Use recommended" only changes the selection, and only to things that are installed.
+    // "Use recommended" only changes the version, and only to one that is installed; the Linux
+    // environment is always Debian 13.
     val useRecommended: (() -> Unit)? = recommendation?.let { r ->
         val changeVersion = r.recommendedVersionInstalled && r.recommendedVersion != null && r.recommendedVersion != version
-        val changeLinux = r.distro != linux
-        if (!changeVersion && !changeLinux) {
-            null
-        } else {
-            {
-                if (changeLinux) {
-                    linux = r.distro
-                    linuxPicked = true
-                }
-                if (changeVersion) pickedVersion = r.recommendedVersion
-            }
-        }
+        if (!changeVersion) null else { { pickedVersion = r.recommendedVersion } }
     }
 
     val successServer = createdServer
@@ -306,11 +294,6 @@ fun CreateServerScreen(
                                 softwarePicked = true
                                 pickedVersion = null
                                 showErrors = false
-                            },
-                            linux = linux,
-                            onLinuxChange = {
-                                linux = it
-                                linuxPicked = true
                             },
                             installsLoaded = installs.loaded,
                             gate = gate,
@@ -458,7 +441,7 @@ fun CreateServerScreen(
                 if (step < STEP_COUNT - 1) {
                     Button(
                         onClick = { goNext() },
-                        // The first step needs the chosen software, Linux environment and .NET 8 installed.
+                        // The first step needs the chosen server software installed (Linux and .NET 8 come from the launch dialog).
                         enabled = step != 0 || basicsReady,
                         modifier = Modifier.weight(1f),
                     ) {
@@ -468,7 +451,7 @@ fun CreateServerScreen(
                     Button(
                         onClick = {
                             val draft = draftOrNull()
-                            if (!basicsReady || version == null || dotnetRuntime == null) {
+                            if (!basicsReady || version == null) {
                                 // An installation was removed while the wizard was open.
                                 showErrors = true
                                 step = 0
@@ -701,6 +684,11 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MIN_PORT,
         ServerConfigValidator.MAX_PORT,
     )
+    ValidationIssue.PASSWORD_TOO_LONG -> stringResource(
+        R.string.error_password_too_long,
+        ServerConfigValidator.MAX_PASSWORD_LENGTH,
+    )
+    ValidationIssue.PASSWORD_INVALID -> stringResource(R.string.error_password_invalid)
 }
 
 @Composable
@@ -709,8 +697,6 @@ private fun BasicInfoStep(
     onNameChange: (String) -> Unit,
     software: ServerSoftware,
     onSoftwareChange: (ServerSoftware) -> Unit,
-    linux: LinuxEnvironment,
-    onLinuxChange: (LinuxEnvironment) -> Unit,
     installsLoaded: Boolean,
     gate: CreateServerGate,
     onOpenInstallations: () -> Unit,
@@ -755,37 +741,6 @@ private fun BasicInfoStep(
             onOpenInstallations = onOpenInstallations,
         )
     }
-    SectionTitle(stringResource(R.string.linux_environment_section))
-    LinuxEnvironment.entries.forEach { option ->
-        val selected = option == linux
-        val state = if (selected) {
-            gate.linux
-        } else {
-            CreateServerRequirements.state(option.component, installs.installed, installs.jobs)
-        }
-        RequirementOptionCard(
-            icon = option.icon(),
-            title = stringResource(option.labelRes()),
-            description = stringResource(option.descriptionRes()),
-            selected = selected,
-            state = state,
-            installsLoaded = installsLoaded,
-            onSelect = { onLinuxChange(option) },
-            onOpenInstallations = onOpenInstallations,
-        )
-    }
-    SectionTitle(stringResource(R.string.dotnet_runtime_section))
-    RequirementOptionCard(
-        icon = Icons.Outlined.Memory,
-        title = stringResource(R.string.dotnet_runtime_8),
-        description = stringResource(R.string.dotnet_runtime_8_description),
-        // The only runtime offered, so it is always the chosen one.
-        selected = true,
-        state = gate.runtime,
-        installsLoaded = installsLoaded,
-        onSelect = {},
-        onOpenInstallations = onOpenInstallations,
-    )
 }
 
 @Composable
@@ -799,7 +754,7 @@ private fun SectionTitle(text: String) {
 }
 
 /**
- * A selectable option on the first step (server software or Linux environment) with its real
+ * A selectable server software option on the first step with its real
  * install state and, when it is not installed, a way to Profile → Installations.
  */
 @Composable
@@ -1166,10 +1121,7 @@ private fun ReviewStep(
         ReviewRow(stringResource(R.string.field_server_name), name)
         ReviewRow(stringResource(R.string.review_software), stringResource(software.labelRes()))
         ReviewRow(stringResource(R.string.review_linux_environment), stringResource(linux.labelRes()))
-        ReviewRow(
-            stringResource(R.string.review_dotnet_runtime),
-            dotnetRuntime ?: stringResource(R.string.version_not_selected),
-        )
+        dotnetRuntime?.let { ReviewRow(stringResource(R.string.review_dotnet_runtime), it) }
     }
     ReviewSection(
         title = stringResource(R.string.step_version_title),

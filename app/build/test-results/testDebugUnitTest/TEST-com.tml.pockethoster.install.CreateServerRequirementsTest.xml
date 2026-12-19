@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.install.CreateServerRequirementsTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:19.210Z" hostname="(none)" time="0.019">
+  <properties/>
+  <testcase name="runtimeStateStillCountsOnlyDotnet8" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.012"/>
+  <testcase name="installedVersionsAreNewestFirst" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.001"/>
+  <testcase name="linuxAndDotnetNoLongerGateCreate" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <testcase name="installedSoftwareLetsTheUserContinue" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.001"/>
+  <testcase name="terrariaIsNotAvailableOnArm64" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <testcase name="inProgressPausedAndFailedDoNotCountAsInstalled" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.003"/>
+  <testcase name="versionedInstallStaysUsableWhileAnotherVersionDownloads" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.001"/>
+  <testcase name="newServersAlwaysUseDebian13FromTheLaunchDialog" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <testcase name="defaults" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <testcase name="softwareNotInstalledBlocks" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <testcase name="newServerDotnetIsTheNewestInstalledDotnet8OrNull" classname="com.tml.pockethoster.install.CreateServerRequirementsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

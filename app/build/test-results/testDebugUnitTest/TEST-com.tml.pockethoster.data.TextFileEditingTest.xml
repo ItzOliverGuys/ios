@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.TextFileEditingTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.713Z" hostname="(none)" time="0.04">
+  <properties/>
+  <testcase name="savedBytesRoundTrip" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.007"/>
+  <testcase name="refusesNonUtf8" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.002"/>
+  <testcase name="saveCanShrinkAFile" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.001"/>
+  <testcase name="existingTempNameIsNotOverwritten" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.002"/>
+  <testcase name="savingIsConfinedToTheServerFolder" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.003"/>
+  <testcase name="readsUtf8TextFile" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.001"/>
+  <testcase name="failedSaveKeepsTheOriginalAndRemovesTheTempFile" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.004"/>
+  <testcase name="refusesFilesOverTheLimitWithoutDecoding" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.015"/>
+  <testcase name="saveWorksOnStoresWithoutAtomicReplace" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.003"/>
+  <testcase name="saveReplacesContentsAndLeavesNoTempFile" classname="com.tml.pockethoster.data.TextFileEditingTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

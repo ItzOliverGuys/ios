@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.SharedStorageFileOperationsTest" tests="30" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.570Z" hostname="(none)" time="0.096">
+  <properties/>
+  <testcase name="searchFindsNestedItemsCaseInsensitively" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="copiesFilesAndFoldersPreservingContents" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.005"/>
+  <testcase name="copyResolvesNameConflictsWithoutOverwriting" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="exportsFilesAndFoldersWithoutOverwritingDestination" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="protectedPathsAndCreationRules" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="importRejectsUnsafeNamesAndCleansUpFailedImport" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="duplicateNamesAreRejectedWithoutOverwriting" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="deletesSelectedItemsAndProtectsStructure" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="failedCopyRemovesPartialDestinationAndKeepsSource" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.027"/>
+  <testcase name="copyIntoItselfOrDescendantIsRejected" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="movesFilesAndFolders" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="deleteOfMissingItemFailsAndProtectedPathAbortsWholeBatch" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="rejectsTraversalOutsideManagedDirectory" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="importsFilesAndFoldersPreservingStructure" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.004"/>
+  <testcase name="zipRejectsInvalidDestinationAndCleansUpOnFailure" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="formerLayoutFoldersCanBeRenamedMovedAndDeleted" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="createsRealFolderAndEmptyTextFile" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="renameRejectsDuplicatesInvalidNamesAndProtectedItems" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="itemsCannotBeCreatedDirectlyInServersFolder" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="moveKeepsOriginalWhenSourceCannotBeRemoved" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.004"/>
+  <testcase name="invalidFileNamesAreRejected" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="moveFallsBackToCopyThenDeleteWhenNativeMoveUnsupported" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <testcase name="directStoreRejectsIdsOutsideRoot" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="moveRejectsInvalidDestinations" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.004"/>
+  <testcase name="zipOfSeveralItemsAndDuplicateArchiveNames" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="moveResolvesConflictsWithoutOverwriting" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="zipPreservesDirectoryStructureAndContents" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.003"/>
+  <testcase name="permissionFailuresPropagateAndLeaveNoPartialFiles" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.004"/>
+  <testcase name="renamesFilesAndFolders" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.001"/>
+  <testcase name="failedFallbackMoveKeepsOriginal" classname="com.tml.pockethoster.data.SharedStorageFileOperationsTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

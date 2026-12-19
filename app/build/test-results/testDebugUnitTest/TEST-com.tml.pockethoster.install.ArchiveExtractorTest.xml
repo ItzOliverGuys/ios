@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.install.ArchiveExtractorTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.921Z" hostname="(none)" time="0.208">
+  <properties/>
+  <testcase name="normalizesHarmlessPrefixes" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.002"/>
+  <testcase name="corruptArchiveFails" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.086"/>
+  <testcase name="rejectsParentTraversalInTar" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.01"/>
+  <testcase name="rejectsWritingThroughSymlink" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.003"/>
+  <testcase name="refusedHardLinkBecomesIdenticalCopy" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.011"/>
+  <testcase name="extractsZipKeepingModes" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.073"/>
+  <testcase name="rejectsHardlinkToOutsideFile" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.002"/>
+  <testcase name="absolutePathsInTarNeverLeaveTheDestination" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.003"/>
+  <testcase name="rejectsZipSlip" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.005"/>
+  <testcase name="skipsDeviceNodes" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.005"/>
+  <testcase name="extractsRootfsWithLinksAndExecBits" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.004"/>
+  <testcase name="absoluteSymlinkTargetsAreKeptButNeverFollowed" classname="com.tml.pockethoster.install.ArchiveExtractorTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

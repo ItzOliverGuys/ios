@@ -533,4 +533,48 @@ class ServerRepositoryTest {
         assertEquals("8.0.34", updated.dotnetRuntime)
         assertEquals(updated, ServerRepository(filesDir).loadServer(created.id))
     }
+
+    @Test
+    fun ramAllocationIsSavedClampedKeptByEditsAndCanReturnToAutomatic() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val server = repository.createServer(draft())
+        assertNull(server.memoryLimitMb)
+
+        assertEquals(3072, repository.setMemoryLimit(server.id, 3072).memoryLimitMb)
+        assertEquals(3072, ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+
+        // Editing other settings keeps it.
+        repository.updateServer(server.id, draft(name = "Renamed"))
+        assertEquals(3072, ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+
+        // Out-of-range values are clamped to 512 MB .. 16 GB.
+        assertEquals(16384, repository.setMemoryLimit(server.id, 50_000).memoryLimitMb)
+        assertEquals(512, repository.setMemoryLimit(server.id, 1).memoryLimitMb)
+
+        assertNull(repository.setMemoryLimit(server.id, null).memoryLimitMb)
+        assertNull(ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
+    }
+
+    @Test
+    fun passwordIsSavedKeptOnEditAndClearable() {
+        val filesDir = tempFolder.newFolder("files")
+        val repository = ServerRepository(filesDir)
+        val server = repository.createServer(draft())
+        assertEquals("", server.password)
+
+        assertEquals("let me in", repository.setPassword(server.id, "let me in").password)
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        // Editing other settings keeps it.
+        repository.updateServer(server.id, draft(name = "Renamed"))
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        // Invalid passwords are refused and change nothing.
+        assertThrows(IllegalArgumentException::class.java) { repository.setPassword(server.id, "two\nlines") }
+        assertEquals("let me in", ServerRepository(filesDir).loadServer(server.id)?.password)
+
+        assertEquals("", repository.setPassword(server.id, "").password)
+        assertEquals("", ServerRepository(filesDir).loadServer(server.id)?.password)
+    }
 }

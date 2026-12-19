@@ -41,6 +41,17 @@ object LinuxTools {
 
     fun abis(): List<String> = Build.SUPPORTED_ABIS.toList()
 
+    /**
+     * The ABI this app build runs as, e.g. armeabi-v7a for the 32-bit APK on a 64-bit phone.
+     * Read from nativeLibraryDir; falls back to whether the process is 64-bit.
+     */
+    fun appAbi(context: Context): String? {
+        val dir = context.applicationContext.applicationInfo.nativeLibraryDir
+        dir?.let { ProotRunner.abiOfNativeLibraryDir(it) }?.let { return it }
+        val list = if (android.os.Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+        return list.firstOrNull()
+    }
+
     fun totalRam(context: Context): Long? = runCatching {
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
@@ -63,12 +74,15 @@ object LinuxTools {
         )
     }
 
+    /** A runner whose availability also accounts for this build's ABI. */
+    fun runner(context: Context, env: ProotEnvironment): ProotRunner = ProotRunner(env, abis(), appAbi = appAbi(context))
+
     fun availability(context: Context, distro: ComponentId): ProotAvailability =
-        ProotRunner.availability(environment(context, distro), abis())
+        ProotRunner.availability(environment(context, distro), abis(), appAbi = appAbi(context))
 
     /** Whether apt can run in some distribution on this device and build (ignores the rootfs). */
     fun packageInstallAvailability(context: Context): ProotAvailability {
-        return ProotRunner.availability(environment(context, ComponentId.DEBIAN_13), abis(), checkRootfs = false)
+        return ProotRunner.availability(environment(context, ComponentId.DEBIAN_13), abis(), checkRootfs = false, appAbi = appAbi(context))
     }
 
     /** The newest installed .NET 8.0 runtime, the only channel the app uses. */
@@ -103,7 +117,7 @@ object LinuxTools {
         val dotnetDir = File(app.filesDir, dotnet.relativePath)
         val checkDir = runtimeCheckDir(app)
         val binds = listOfNotNull(DotnetProbe.bind(dotnetDir), checkDir?.let { Bind(it.absolutePath, DotnetProbe.CHECK_GUEST_DIR) })
-        val runner = ProotRunner(environment(app, distro, binds), abis())
+        val runner = runner(app, environment(app, distro, binds))
         if (runner.availability() is ProotAvailability.Unavailable) return null
         val record = DistroLocks.withLock(distro.id) {
             DotnetProbe.runtimeCheck(runner, totalRam(app), distro.id, dotnet.version, checkDir != null)
@@ -128,7 +142,7 @@ class ProotDependencyExecutor(private val context: Context) : DependencyExecutor
         val app = context.applicationContext
         val setId = DependencySetId.fromId(job.dependencySet) ?: throw DependencyInstallException("Unknown dependency set ${job.dependencySet}")
         val set = DependencySets.get(job.component, setId) ?: throw DependencyInstallException("${setId.title} are not defined for ${job.component.displayName}")
-        val runner = ProotRunner(LinuxTools.environment(app, job.component), LinuxTools.abis())
+        val runner = LinuxTools.runner(app, LinuxTools.environment(app, job.component))
         (runner.availability() as? ProotAvailability.Unavailable)?.let { throw DependencyInstallException(it.reason) }
         val logging = object : GuestRunner by runner {
             override fun run(

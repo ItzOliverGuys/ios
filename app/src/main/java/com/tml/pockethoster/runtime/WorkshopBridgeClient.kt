@@ -5,6 +5,12 @@ import android.content.Intent
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.SystemClock
+import com.tml.pockethoster.install.InstallLayout
+import com.tml.pockethoster.install.LinuxSetup
+import com.tml.pockethoster.install.ManifestStore
+import com.tml.pockethoster.linux.ProotAvailability
+import com.tml.pockethoster.linux.ProotRunner
+import com.tml.pockethoster.service.LinuxTools
 import com.tml.pockethoster.service.WorkshopBridgeService
 import java.io.BufferedReader
 import java.io.File
@@ -61,6 +67,21 @@ object WorkshopBridgeClient {
     @Volatile
     private var endpointAddress: LocalSocketAddress? = null
 
+    /**
+     * Why the bridge cannot run yet (it needs Debian 13 and the .NET 8 linux-arm64 runtime), or
+     * null when it can.
+     */
+    fun linuxUnavailableReason(context: Context): String? {
+        val app = context.applicationContext
+        val env = LinuxTools.environment(app, LinuxSetup.DISTRO)
+        (ProotRunner.availability(env, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+            return "Steam Workshop runs in the Linux environment: ${it.reason}"
+        }
+        val installed = ManifestStore(InstallLayout(app.filesDir)).loadAll().filter { File(app.filesDir, it.relativePath).isDirectory }
+        if (LinuxTools.dotnet8(installed) == null) return "Steam Workshop needs .NET 8 (linux-arm64). Install the Linux components first."
+        return null
+    }
+
     fun isBridgeBundled(context: Context): Boolean = runCatching {
         context.assets.open("workshop/workshop.zip").close()
         true
@@ -69,9 +90,11 @@ object WorkshopBridgeClient {
     @Synchronized
     private fun ensureBridgeReady(context: Context): LocalSocketAddress {
         val appCtx = context.applicationContext
-        val socketFile = File(appCtx.filesDir, "workshop.sock")
-        val readyFile = File(appCtx.filesDir, "workshop.sock.ready")
-        val errorFile = File(appCtx.filesDir, "workshop.sock.error")
+        // The bridge runs under PRoot; this folder is bound into the guest at the same path.
+        val ipcDir = File(appCtx.filesDir, "workshop-ipc").apply { mkdirs() }
+        val socketFile = File(ipcDir, "workshop.sock")
+        val readyFile = File(ipcDir, "workshop.sock.ready")
+        val errorFile = File(ipcDir, "workshop.sock.error")
 
         endpointAddress?.let { existing ->
             if (socketFile.exists() && pingQuietly(existing)) {
@@ -84,13 +107,7 @@ object WorkshopBridgeClient {
             throw IOException("Steam Workshop bridge is not bundled in this debug build.")
         }
 
-        val coreClrStatus = RuntimeEnvironment.inspectCoreClrStatus(appCtx)
-        if (!coreClrStatus.isCoreClrReady) {
-            throw IOException(
-                coreClrStatus.probeError
-                    ?: "Download Android CoreCLR in the Runtime tab first to browse & download from Steam Workshop.",
-            )
-        }
+        linuxUnavailableReason(appCtx)?.let { throw IOException(it) }
 
         readyFile.delete()
         errorFile.delete()
@@ -104,7 +121,8 @@ object WorkshopBridgeClient {
         }
         appCtx.startService(intent)
 
-        val deadline = SystemClock.elapsedRealtime() + 25_000L
+        // PRoot and .NET start more slowly than an in-process runtime did.
+        val deadline = SystemClock.elapsedRealtime() + 60_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             if (errorFile.isFile) {
                 val msg = errorFile.readText().trim().ifBlank { "Workshop bridge failed to start" }

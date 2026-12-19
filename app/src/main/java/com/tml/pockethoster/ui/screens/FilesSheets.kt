@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.SharedDocument
 import com.tml.pockethoster.data.SharedStorageRepository
@@ -722,11 +723,25 @@ fun DeleteConfirmDialog(
     count: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** Server-relative paths being deleted; tModLoader core items get an extra warning. */
+    paths: List<List<String>> = emptyList(),
 ) {
+    val coreItems = paths.filter { TmlServerCopier.isCoreItem(it) }.map { it.last() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.files_delete_title, count)) },
-        text = { Text(stringResource(R.string.files_delete_message)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.files_delete_message))
+                if (coreItems.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.files_delete_core_warning, coreItems.joinToString(", ")),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(

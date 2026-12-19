@@ -117,6 +117,12 @@ class ReadinessEngineTest {
     }
 
     @Test
+    fun armeabiV7aBuildOnArm64PhoneIsUnsupportedNotFailed() {
+        val r = ReadinessEngine.evaluate(input(proot = ProotAvailability.Unavailable("PRoot not available on this ABI", unsupportedAbi = true)))
+        assertEquals(CheckStatus.UNSUPPORTED, r.check("proot").status)
+    }
+
+    @Test
     fun missingProotOnArm64IsAFailure() {
         val r = ReadinessEngine.evaluate(input(proot = ProotAvailability.Unavailable("PRoot not in this build")))
         assertEquals(CheckStatus.FAILED, r.check("proot").status)

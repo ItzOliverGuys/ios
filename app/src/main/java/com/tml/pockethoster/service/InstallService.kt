@@ -1,11 +1,11 @@
 package com.tml.pockethoster.service
 
+import androidx.core.app.ServiceCompat
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -53,7 +53,16 @@ class InstallService : Service() {
             return START_NOT_STICKY
         }
         val current = manager.runningJobId?.let { manager.job(it) } ?: first!!
-        goForeground(current.notificationId, notificationFor(current))
+        val refusal = goForeground(current.notificationId, notificationFor(current))
+        if (refusal != null) {
+            // E.g. Android 15+'s daily dataSync limit is used up: queued installs wait as paused
+            // (with the reason) instead of the app crashing; Resume starts them again later.
+            manager.runningJobId?.let { manager.timeout(it) }
+            manager.pauseQueued("Android refused to run installs in the background: ${refusal.message ?: refusal.javaClass.simpleName}")
+            InstallationsController.refresh(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (looping.compareAndSet(false, true)) worker.execute { runQueue() }
         return START_NOT_STICKY
     }
@@ -63,11 +72,19 @@ class InstallService : Service() {
         try {
             while (true) {
                 val job = manager.nextQueued() ?: break
-                goForeground(job.notificationId, notificationFor(job))
+                if (goForeground(job.notificationId, notificationFor(job)) != null) {
+                    manager.pauseQueued("Android refused to run installs in the background")
+                    break
+                }
                 val finished = manager.run(job.id)
                 val next = manager.nextQueued()
                 if (next != null) {
-                    goForeground(next.notificationId, notificationFor(next))
+                    if (goForeground(next.notificationId, notificationFor(next)) != null) {
+                        manager.pauseQueued("Android refused to run installs in the background")
+                        InstallNotifications.show(this, finished)
+                        InstallationsController.refresh(this)
+                        break
+                    }
                 } else {
                     stopForegroundCompat()
                 }
@@ -106,14 +123,22 @@ class InstallService : Service() {
         ),
     )
 
-    private fun goForeground(id: Int, notification: Notification) {
+    /** Returns the error when Android refuses the foreground service, null when it worked. */
+    private fun goForeground(id: Int, notification: Notification): Throwable? {
         synchronized(this) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(id, notification)
+            try {
+                val type = ForegroundServiceTypes.forInstall(Build.VERSION.SDK_INT)
+                if (type != null) {
+                    ServiceCompat.startForeground(this, id, notification, type)
+                } else {
+                    startForeground(id, notification)
+                }
+            } catch (error: RuntimeException) {
+                if (ForegroundServiceTypes.isRefusal(error)) return error
+                throw error
             }
             foregroundId = id
+            return null
         }
     }
 

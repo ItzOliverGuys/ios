@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -58,7 +59,6 @@ import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -113,6 +113,9 @@ import com.tml.pockethoster.data.LegacyMigrationStatus
 import com.tml.pockethoster.data.LegacyStorageMigration
 import com.tml.pockethoster.data.MigrationReport
 import com.tml.pockethoster.data.SharedStorageRepository
+import com.tml.pockethoster.data.TextFileKind
+import com.tml.pockethoster.data.TextFileRead
+import com.tml.pockethoster.data.TextFiles
 import com.tml.pockethoster.data.TreeExportFolder
 import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.data.UriImportSource
@@ -171,6 +174,12 @@ fun FilesScreen(
     onOpenServer: (String?) -> Unit,
     migrationRevision: Int,
     modifier: Modifier = Modifier,
+    /** Opens the Steam Workshop browser for a server; offered only for servers that support mods. */
+    onOpenWorkshop: (ServerConfig) -> Unit = {},
+    /** Changes when files were added elsewhere (e.g. a Workshop install), so the open folder reloads. */
+    externalRefresh: Int = 0,
+    /** The server that is currently starting, running or stopping, if any; its logs open read-only. */
+    runningServerId: String? = null,
 ) {
     // A server that no longer exists (deleted elsewhere) cannot stay open.
     LaunchedEffect(openServerId, servers) {
@@ -190,6 +199,13 @@ fun FilesScreen(
                     storage = storage,
                     server = openServer,
                     onExit = { onOpenServer(null) },
+                    onOpenWorkshop = if (openServer.software.supportsMods) {
+                        { onOpenWorkshop(openServer) }
+                    } else {
+                        null
+                    },
+                    externalRefresh = externalRefresh,
+                    serverRunning = runningServerId == openServer.id,
                 )
             }
             else -> FilesRoot(
@@ -572,6 +588,9 @@ private fun ServerFilesBrowser(
     storage: SharedStorageRepository,
     server: ServerConfig,
     onExit: () -> Unit,
+    onOpenWorkshop: (() -> Unit)?,
+    externalRefresh: Int,
+    serverRunning: Boolean = false,
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -585,6 +604,8 @@ private fun ServerFilesBrowser(
     var loadFailed by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
     var sortMode by rememberSaveable { mutableStateOf(FileSortMode.Name) }
+    // Compact list view (FilesCompactView.kt), kept across launches.
+    var compactView by remember { mutableStateOf(FilesViewPreference.isCompact(context)) }
 
     var query by rememberSaveable { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
@@ -599,6 +620,10 @@ private fun ServerFilesBrowser(
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var busyProgress by remember { mutableStateOf<Float?>(null) }
     var pendingExport by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    // The file open in the text editor, as its server-relative path joined with '/' ("" = none).
+    // Segments never contain '/', so the join is reversible.
+    var editorPathKey by rememberSaveable { mutableStateOf("") }
+    val editorPath = editorPathKey.takeIf { it.isNotEmpty() }?.split('/')
 
     val serverFiles = remember(storage, server.id) { ServerFiles(storage, server.id) }
 
@@ -700,6 +725,49 @@ private fun ServerFilesBrowser(
         }
     }
 
+    /**
+     * Opens a tapped file: known text formats (and small extensionless UTF-8 files) open in the
+     * text editor; anything else gets a short message. The actions sheet only opens from ⋮.
+     */
+    fun openFile(filePath: List<String>, document: SharedDocument) {
+        if (document.isDirectory || filePath.isEmpty()) return
+        val files = filesOrNull() ?: return
+        fun cantOpen() {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_cant_open_type)) }
+        }
+        fun open() {
+            overlay = null
+            clearSelection()
+            editorPathKey = filePath.joinToString("/")
+        }
+        when (TextFiles.kindOf(document.name)) {
+            TextFileKind.Binary -> cantOpen()
+            TextFileKind.Text -> if (TextFiles.fitsEditor(document.sizeBytes)) {
+                open()
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(
+                            R.string.files_too_large_to_edit,
+                            document.name,
+                            formatFileSize(TextFiles.MAX_EDITABLE_BYTES),
+                        ),
+                    )
+                }
+            }
+            TextFileKind.Sniff -> if (!TextFiles.canSniff(document.sizeBytes)) {
+                cantOpen()
+            } else {
+                scope.launch {
+                    val read = withContext(Dispatchers.IO) {
+                        runCatching { files.readText(filePath, TextFiles.MAX_SNIFF_BYTES) }.getOrNull()
+                    }
+                    if (read is TextFileRead.Loaded) open() else cantOpen()
+                }
+            }
+        }
+    }
+
     val importFilesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -787,7 +855,7 @@ private fun ServerFilesBrowser(
         }
     }
 
-    LaunchedEffect(path, refreshKey) {
+    LaunchedEffect(path, refreshKey, externalRefresh) {
         val files = filesOrNull() ?: return@LaunchedEffect
         if (entries.isEmpty()) loading = true
         loadFailed = false
@@ -831,9 +899,10 @@ private fun ServerFilesBrowser(
     val inSelection = selectionMode || selection.isNotEmpty()
 
     // Back: leave selection first, then search, then go up; at the server root, back to the server list.
-    BackHandler(enabled = !inSelection && query.isEmpty()) { goUp() }
-    BackHandler(enabled = query.isNotEmpty() && !inSelection) { query = "" }
-    BackHandler(enabled = inSelection) { clearSelection() }
+    val editing = editorPath != null
+    BackHandler(enabled = !editing && !inSelection && query.isEmpty()) { goUp() }
+    BackHandler(enabled = !editing && query.isNotEmpty() && !inSelection) { query = "" }
+    BackHandler(enabled = !editing && inSelection) { clearSelection() }
 
     val sortedEntries = remember(entries, sortMode) { ServerFiles.sort(entries, sortMode) }
     val selectedPaths = selection.map { path + it }
@@ -841,7 +910,28 @@ private fun ServerFilesBrowser(
     val anyProtected = selectedPaths.any { ServerFiles.isProtected(it) }
     val canRemove = selectedDocuments.isNotEmpty() && !anyProtected && selectedDocuments.all { it.canDelete }
     val busy = busyMessage != null
-    val hasSelection = selection.isNotEmpty()
+    val singleRenamable = selectedDocuments.singleOrNull()?.let { it.canRename && !anyProtected } == true
+    fun chipEnabled(chip: SelectionChip) = FilesSelectionChips.enabled(
+        chip = chip,
+        count = selection.size,
+        canRemove = canRemove,
+        singleRenamable = singleRenamable,
+        busy = busy,
+    )
+
+    if (editorPath != null) {
+        key(editorPathKey) {
+            TextEditorScreen(
+                files = serverFiles,
+                path = editorPath,
+                serverName = server.name,
+                serverRunning = serverRunning,
+                onClose = { editorPathKey = "" },
+                onSaved = { changed() },
+            )
+        }
+        return
+    }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -858,6 +948,38 @@ private fun ServerFilesBrowser(
                     onSelectAll = { selection = entries.map { it.document.name } },
                     onClearAll = { selection = emptyList() },
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                SelectionChipsRow(
+                    chips = FilesSelectionChips.shown.map { chip ->
+                        ToolbarAction(
+                            icon = chip.icon(),
+                            label = chip.labelRes(),
+                            destructive = chip == SelectionChip.DELETE,
+                            enabled = chipEnabled(chip),
+                        ) {
+                            when (chip) {
+                                SelectionChip.COPY -> {
+                                    clipboard = FilesClipboard(ClipboardMode.Copy, selectedPaths)
+                                    clearSelection()
+                                }
+                                SelectionChip.CUT -> {
+                                    clipboard = FilesClipboard(ClipboardMode.Cut, selectedPaths)
+                                    clearSelection()
+                                }
+                                SelectionChip.MOVE -> openOverlay(FilesOverlay.MoveTo(selectedPaths))
+                                SelectionChip.ZIP -> {
+                                    zip(selectedPaths)
+                                    clearSelection()
+                                }
+                                SelectionChip.EXPORT -> export(selectedPaths, selectedDocuments)
+                                SelectionChip.RENAME -> selectedDocuments.singleOrNull()?.let { single ->
+                                    openOverlay(FilesOverlay.NameInput(NameSheetMode.Rename, single.name))
+                                }
+                                SelectionChip.DELETE -> openOverlay(FilesOverlay.ConfirmDelete(selectedPaths))
+                            }
+                        }
+                    },
+                )
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { goUp() }) {
@@ -872,6 +994,19 @@ private fun ServerFilesBrowser(
                         subtitle = server.name,
                         modifier = Modifier.weight(1f),
                     )
+                    if (onOpenWorkshop != null) {
+                        IconButton(onClick = onOpenWorkshop, enabled = !busy) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudDownload,
+                                contentDescription = stringResource(R.string.files_install_from_workshop),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    CompactViewToggle(compact = compactView, enabled = true) {
+                        compactView = !compactView
+                        FilesViewPreference.setCompact(context, compactView)
+                    }
                     IconButton(onClick = { refreshKey += 1 }, enabled = !busy) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
@@ -881,8 +1016,8 @@ private fun ServerFilesBrowser(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!inSelection) Spacer(modifier = Modifier.height(8.dp))
+            if (!inSelection) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
                     FilesSearchBar(
                         query = query,
@@ -910,7 +1045,7 @@ private fun ServerFilesBrowser(
                     onClick = { openOverlay(FilesOverlay.Add) },
                 )
             }
-            if (query.isBlank()) {
+            if (query.isBlank() && !inSelection) {
                 Spacer(modifier = Modifier.height(10.dp))
                 SortChips(selected = sortMode, onSelect = { sortMode = it })
             }
@@ -939,7 +1074,7 @@ private fun ServerFilesBrowser(
                                 navigateTo(result.path)
                             } else {
                                 navigateTo(result.path.dropLast(1))
-                                openOverlay(FilesOverlay.ItemActions(result.path, DirectoryEntry(result.document, null)))
+                                openFile(result.path, result.document)
                             }
                         },
                     )
@@ -957,12 +1092,13 @@ private fun ServerFilesBrowser(
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compactView) 4.dp else 8.dp),
                     ) {
                         items(sortedEntries, key = { it.document.id }) { entry ->
                             val name = entry.document.name
                             val selected = name in selection
                             FileRow(
+                                compact = compactView,
                                 entry = entry,
                                 selected = selected,
                                 selectionMode = inSelection,
@@ -971,7 +1107,7 @@ private fun ServerFilesBrowser(
                                         busy -> Unit
                                         inSelection -> selection = if (selected) selection - name else selection + name
                                         entry.document.isDirectory -> navigateTo(path + name)
-                                        else -> openOverlay(FilesOverlay.ItemActions(path + name, entry))
+                                        else -> openFile(path + name, entry.document)
                                     }
                                 },
                                 onLongClick = {
@@ -987,45 +1123,7 @@ private fun ServerFilesBrowser(
                 }
             }
             val currentClipboard = clipboard
-            if (inSelection) {
-                Spacer(modifier = Modifier.height(8.dp))
-                SelectionToolbar(
-                    enabled = !busy && hasSelection,
-                    actions = buildList {
-                        add(ToolbarAction(Icons.Outlined.ContentCopy, R.string.files_action_copy) {
-                            clipboard = FilesClipboard(ClipboardMode.Copy, selectedPaths)
-                            clearSelection()
-                        })
-                        if (!hasSelection || canRemove) {
-                            add(ToolbarAction(Icons.Outlined.ContentCut, R.string.files_action_cut) {
-                                clipboard = FilesClipboard(ClipboardMode.Cut, selectedPaths)
-                                clearSelection()
-                            })
-                            add(ToolbarAction(Icons.AutoMirrored.Outlined.DriveFileMove, R.string.files_action_move) {
-                                openOverlay(FilesOverlay.MoveTo(selectedPaths))
-                            })
-                        }
-                        add(ToolbarAction(Icons.Outlined.FolderZip, R.string.files_action_zip) {
-                            zip(selectedPaths)
-                            clearSelection()
-                        })
-                        add(ToolbarAction(Icons.Outlined.FileUpload, R.string.files_action_export) {
-                            export(selectedPaths, selectedDocuments)
-                        })
-                        val single = selectedDocuments.singleOrNull()
-                        if (single != null && single.canRename && !anyProtected) {
-                            add(ToolbarAction(Icons.Outlined.DriveFileRenameOutline, R.string.files_action_rename) {
-                                openOverlay(FilesOverlay.NameInput(NameSheetMode.Rename, single.name))
-                            })
-                        }
-                        if (!hasSelection || canRemove) {
-                            add(ToolbarAction(Icons.Outlined.Delete, R.string.files_action_delete, destructive = true) {
-                                openOverlay(FilesOverlay.ConfirmDelete(selectedPaths))
-                            })
-                        }
-                    },
-                )
-            } else if (currentClipboard != null) {
+            if (currentClipboard != null && !inSelection) {
                 Spacer(modifier = Modifier.height(8.dp))
                 ClipboardBar(
                     clipboard = currentClipboard,
@@ -1148,6 +1246,7 @@ private fun ServerFilesBrowser(
         )
         is FilesOverlay.ConfirmDelete -> DeleteConfirmDialog(
             count = current.paths.size,
+            paths = current.paths,
             onConfirm = {
                 overlay = null
                 clearSelection()
@@ -1217,8 +1316,29 @@ private class ToolbarAction(
     val icon: ImageVector,
     val label: Int,
     val destructive: Boolean = false,
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
+
+private fun SelectionChip.icon(): ImageVector = when (this) {
+    SelectionChip.COPY -> Icons.Outlined.ContentCopy
+    SelectionChip.CUT -> Icons.Outlined.ContentCut
+    SelectionChip.MOVE -> Icons.AutoMirrored.Outlined.DriveFileMove
+    SelectionChip.ZIP -> Icons.Outlined.FolderZip
+    SelectionChip.EXPORT -> Icons.Outlined.FileUpload
+    SelectionChip.RENAME -> Icons.Outlined.DriveFileRenameOutline
+    SelectionChip.DELETE -> Icons.Outlined.Delete
+}
+
+private fun SelectionChip.labelRes(): Int = when (this) {
+    SelectionChip.COPY -> R.string.files_action_copy
+    SelectionChip.CUT -> R.string.files_action_cut
+    SelectionChip.MOVE -> R.string.files_action_move
+    SelectionChip.ZIP -> R.string.files_action_zip
+    SelectionChip.EXPORT -> R.string.files_action_export
+    SelectionChip.RENAME -> R.string.files_action_rename
+    SelectionChip.DELETE -> R.string.files_action_delete
+}
 
 @Composable
 private fun ToolbarIconButton(
@@ -1426,7 +1546,11 @@ private fun Breadcrumbs(
                         } else {
                             Modifier
                                 .clickable {
-                                    if (index == 0) onHome() else onNavigate(index - 1)
+                                    when (val target = Breadcrumb.target(index, all.size)) {
+                                        BreadcrumbTarget.ServerList -> onHome()
+                                        is BreadcrumbTarget.Folder -> onNavigate(target.depth)
+                                        BreadcrumbTarget.Current -> Unit
+                                    }
                                 }
                                 .padding(vertical = 6.dp, horizontal = 2.dp)
                         },
@@ -1461,56 +1585,60 @@ private fun OperationProgress(message: String, progress: Float?) {
     }
 }
 
+/**
+ * Horizontally scrolling row of outlined action chips under the selection header. Every chip is
+ * always shown; a chip that cannot act on the selection (nothing selected, a protected item) is
+ * greyed out and disabled. Delete is red once it can be pressed.
+ */
 @Composable
-private fun SelectionToolbar(
-    enabled: Boolean,
-    actions: List<ToolbarAction>,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+private fun SelectionChipsRow(chips: List<ToolbarAction>) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            actions.forEach { action ->
-                val tint = when {
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    action.destructive -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-                Surface(
-                    onClick = action.onClick,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        chips.forEach { chip ->
+            val danger = MaterialTheme.colorScheme.error
+            val content = when {
+                !chip.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                chip.destructive -> danger
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            val border = when {
+                !chip.enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                chip.destructive -> danger.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
+            Surface(
+                onClick = chip.onClick,
+                enabled = chip.enabled,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (chip.enabled) 1f else 0.5f),
+                border = BorderStroke(1.dp, border),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(min = 64.dp)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            imageVector = action.icon,
-                            contentDescription = null,
-                            tint = if (action.destructive || !enabled) tint else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(action.label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tint,
-                            maxLines = 1,
-                        )
-                    }
+                    Icon(
+                        imageVector = chip.icon,
+                        contentDescription = null,
+                        tint = when {
+                            !chip.enabled || chip.destructive -> content
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(chip.label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = content,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -1624,7 +1752,12 @@ private fun FileRow(
     onLongClick: (() -> Unit)?,
     onMore: (() -> Unit)?,
     detailOverride: String? = null,
+    compact: Boolean = false,
 ) {
+    if (compact) {
+        CompactFileRow(entry, selected, selectionMode, onClick, onLongClick, onMore, detailOverride)
+        return
+    }
     val context = LocalContext.current
     val document = entry.document
     val primary = MaterialTheme.colorScheme.primary
@@ -1644,7 +1777,12 @@ private fun FileRow(
             modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconTile(icon = fileIcon(document), highlighted = document.isDirectory || selected, size = 42)
+            IconTile(
+                icon = if (selected) Icons.Filled.CheckCircle else fileIcon(document),
+                highlighted = document.isDirectory || selected,
+                size = 42,
+                contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
@@ -1667,13 +1805,7 @@ private fun FileRow(
                 )
             }
             when {
-                selectionMode -> Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                        contentDescription = if (selected) stringResource(R.string.files_selected_item) else null,
-                        tint = if (selected) primary else MaterialTheme.colorScheme.outline,
-                    )
-                }
+                selectionMode -> Spacer(modifier = Modifier.size(12.dp))
                 onMore != null -> IconButton(onClick = onMore) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
@@ -1694,7 +1826,7 @@ private fun FileRow(
 }
 
 @Composable
-private fun IconTile(icon: ImageVector, highlighted: Boolean, size: Int) {
+private fun IconTile(icon: ImageVector, highlighted: Boolean, size: Int, contentDescription: String? = null) {
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         modifier = Modifier.size(size.dp),
@@ -1705,7 +1837,7 @@ private fun IconTile(icon: ImageVector, highlighted: Boolean, size: Int) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = contentDescription,
                 modifier = Modifier.size((size / 2).dp),
                 tint = if (highlighted) primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )

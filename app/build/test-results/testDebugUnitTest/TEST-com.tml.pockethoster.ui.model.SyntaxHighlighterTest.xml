@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:20.205Z" hostname="(none)" time="0.012">
+  <properties/>
+  <testcase name="jsonHandlesEscapesCommentsAndUnterminatedStrings" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.004"/>
+  <testcase name="keyValuePrefersEqualsOverColonAndKeepsHashInValues" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.0"/>
+  <testcase name="keyValueLinesSplitIntoKeySeparatorAndValue" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.001"/>
+  <testcase name="picksLanguageByName" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.0"/>
+  <testcase name="jsonDistinguishesKeysStringsNumbersAndLiterals" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.0"/>
+  <testcase name="tokensInRangeClipsAndShiftsToTheLine" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.002"/>
+  <testcase name="plainAndHugeFilesAreNotColoured" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.004"/>
+  <testcase name="tokensAreSortedAndDisjoint" classname="com.tml.pockethoster.ui.model.SyntaxHighlighterTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.tml.pockethoster"
+    android:versionCode="5"
+    android:versionName="0.5.0" >
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="36" />
+
+    <!--
+         Installations download Linux distributions, runtimes and server software over HTTPS.
+         Without INTERNET every socket and DNS lookup fails with "Permission denied (missing
+         INTERNET permission?)". ManifestPermissionsTest and the instrumented
+         RequestedPermissionsTest keep these from being dropped again.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+         InstallService runs downloads as a foreground service of type dataSync (Android 9+
+         needs FOREGROUND_SERVICE, Android 14+ also the type-specific permission) and posts
+         progress notifications (runtime permission on Android 13+).
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!--
+         ServerHostService hosts a user-started dedicated game server: specialUse (Android 14+).
+         dataSync is capped at 6 h a day on Android 15+ and then refused, which crashed the
+         :server process.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!--
+         Lets the app ask (with an explainer first) to be exempt from battery optimization, so a
+         server keeps running with the screen off.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <permission
+        android:name="com.tml.pockethoster.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.tml.pockethoster.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+    <!--
+ No storage permissions. Server files live in private app storage and are shared with
+         the system file picker through the document provider below, which exposes only the
+         private "servers" folder. The Storage Access Framework pickers used for import, export
+         and moving files from the old shared folder grant access per pick.
+    -->
+    <application
+        android:allowBackup="true"
+        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:debuggable="true"
+        android:extractNativeLibs="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.TMLPocketHoster" >
+        <activity
+            android:name="com.tml.pockethoster.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.TMLPocketHoster" >
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+             One provider with one root ("tML Pocket Hoster — Servers"). Only the system
+             (holding MANAGE_DOCUMENTS) can query it directly; other apps reach it through the
+             system picker and get per-document grants.
+        -->
+        <provider
+            android:name="com.tml.pockethoster.provider.ServerDocumentsProvider"
+            android:authorities="com.tml.pockethoster.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS" >
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <service
+            android:name="com.tml.pockethoster.service.InstallService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name="com.tml.pockethoster.service.InstallActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name="com.tml.pockethoster.service.ServerHostService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":server" >
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hosts a user-started dedicated game server process that players connect to" />
+        </service>
+        <service
+            android:name="com.tml.pockethoster.service.WorkshopBridgeService"
+            android:exported="false"
+            android:process=":workshop" />
+
+        <activity
+            android:name="androidx.compose.ui.tooling.PreviewActivity"
+            android:exported="true" />
+
+        <uses-library
+            android:name="androidx.window.extensions"
+            android:required="false" />
+        <uses-library
+            android:name="androidx.window.sidecar"
+            android:required="false" />
+
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="com.tml.pockethoster.androidx-startup"
+            android:exported="false" >
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+                android:value="androidx.startup" />
+        </provider>
+
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            android:directBootAware="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" >
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

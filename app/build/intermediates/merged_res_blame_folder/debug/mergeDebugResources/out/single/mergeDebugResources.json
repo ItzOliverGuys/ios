@@ -1,0 +1,14 @@
+[
+    {
+        "merged": "com.tml.pockethoster.app-debug-42:/drawable_ic_provider_root.xml.flat",
+        "source": "com.tml.pockethoster.app-main-44:/drawable/ic_provider_root.xml"
+    },
+    {
+        "merged": "com.tml.pockethoster.app-debug-42:/xml_data_extraction_rules.xml.flat",
+        "source": "com.tml.pockethoster.app-main-44:/xml/data_extraction_rules.xml"
+    },
+    {
+        "merged": "com.tml.pockethoster.app-debug-42:/xml_backup_rules.xml.flat",
+        "source": "com.tml.pockethoster.app-main-44:/xml/backup_rules.xml"
+    }
+]

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tml.pockethoster.data.ServerFilesTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-19T14:19:18.458Z" hostname="(none)" time="0.043">
+  <properties/>
+  <testcase name="serverSummaryCountsItemsWithoutCreatingAnything" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.003"/>
+  <testcase name="moveAndCopyDestinationsOutsideTheServerAreRejected" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <testcase name="searchIsScopedToTheServerAndReturnsServerRelativePaths" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.004"/>
+  <testcase name="serverRootListsTheServersOwnFolder" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <testcase name="navigationNeverLeavesTheServerRoot" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.0"/>
+  <testcase name="importLandsInsideTheServer" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.005"/>
+  <testcase name="sortModesKeepFoldersFirst" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.008"/>
+  <testcase name="newServerFolderIsCreatedEmpty" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.001"/>
+  <testcase name="onlyTheServerRootIsProtected" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <testcase name="pathsAreConfinedToTheServerFolder" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <testcase name="listingCountsFolderChildrenAndReportsDates" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.001"/>
+  <testcase name="repositoryRefusesCrossServerCopiesMovesAndArchives" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <testcase name="operationsInsideTheServerWork" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.003"/>
+  <testcase name="anotherServersFolderIsNotReachableByName" classname="com.tml.pockethoster.data.ServerFilesTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

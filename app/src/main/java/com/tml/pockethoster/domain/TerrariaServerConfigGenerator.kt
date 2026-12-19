@@ -37,7 +37,7 @@ object TerrariaServerConfigGenerator {
             }
             appendLine("maxplayers=${server.world.maxPlayers}")
             appendLine("port=${server.world.port}")
-            appendLine("password=")
+            appendLine("password=${server.password}")
             if (server.software == ServerSoftware.TMODLOADER) {
                 appendLine("modpath=${modsDir.absolutePath}")
             }

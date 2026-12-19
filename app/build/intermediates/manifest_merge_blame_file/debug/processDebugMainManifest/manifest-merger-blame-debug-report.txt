@@ -1,0 +1,266 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.tml.pockethoster"
+4    android:versionCode="5"
+5    android:versionName="0.5.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="36" />
+10
+11    <!--
+12         Installations download Linux distributions, runtimes and server software over HTTPS.
+13         Without INTERNET every socket and DNS lookup fails with "Permission denied (missing
+14         INTERNET permission?)". ManifestPermissionsTest and the instrumented
+15         RequestedPermissionsTest keep these from being dropped again.
+16    -->
+17    <uses-permission android:name="android.permission.INTERNET" />
+17-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:8:5-67
+17-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:8:22-64
+18    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+18-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:9:5-79
+18-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:9:22-76
+19    <!--
+20         InstallService runs downloads as a foreground service of type dataSync (Android 9+
+21         needs FOREGROUND_SERVICE, Android 14+ also the type-specific permission) and posts
+22         progress notifications (runtime permission on Android 13+).
+23    -->
+24    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+24-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:13:5-77
+24-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:13:22-74
+25    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+25-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:14:5-87
+25-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:14:22-84
+26    <!--
+27         ServerHostService hosts a user-started dedicated game server: specialUse (Android 14+).
+28         dataSync is capped at 6 h a day on Android 15+ and then refused, which crashed the
+29         :server process.
+30    -->
+31    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+31-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:18:5-89
+31-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:18:22-86
+32    <!--
+33         Lets the app ask (with an explainer first) to be exempt from battery optimization, so a
+34         server keeps running with the screen off.
+35    -->
+36    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+36-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:21:5-95
+36-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:21:22-92
+37    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+37-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:22:5-77
+37-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:22:22-74
+38    <uses-permission android:name="android.permission.WAKE_LOCK" />
+38-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:23:5-68
+38-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:23:22-65
+39
+40    <permission
+40-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:22:5-24:47
+41        android:name="com.tml.pockethoster.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+41-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:23:9-81
+42        android:protectionLevel="signature" />
+42-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:24:9-44
+43
+44    <uses-permission android:name="com.tml.pockethoster.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+44-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:26:5-97
+44-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:26:22-94
+45    <!--
+46 No storage permissions. Server files live in private app storage and are shared with
+47         the system file picker through the document provider below, which exposes only the
+48         private "servers" folder. The Storage Access Framework pickers used for import, export
+49         and moving files from the old shared folder grant access per pick.
+50    -->
+51    <application
+51-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:30:5-85:19
+52        android:allowBackup="true"
+52-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:31:9-35
+53        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+53-->[androidx.core:core:1.16.0] /workspace/work/gradle-home/caches/8.14.9/transforms/91fdada0846f115a04c908fc67f83ce2/transformed/core-1.16.0/AndroidManifest.xml:28:18-86
+54        android:dataExtractionRules="@xml/data_extraction_rules"
+54-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:33:9-65
+55        android:debuggable="true"
+56        android:extractNativeLibs="true"
+56-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:32:9-41
+57        android:fullBackupContent="@xml/backup_rules"
+57-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:34:9-54
+58        android:label="@string/app_name"
+58-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:35:9-41
+59        android:supportsRtl="true"
+59-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:36:9-35
+60        android:theme="@style/Theme.TMLPocketHoster" >
+60-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:37:9-53
+61        <activity
+61-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:38:9-47:20
+62            android:name="com.tml.pockethoster.MainActivity"
+62-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:39:13-41
+63            android:exported="true"
+63-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:40:13-36
+64            android:launchMode="singleTop"
+64-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:41:13-43
+65            android:theme="@style/Theme.TMLPocketHoster" >
+65-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:42:13-57
+66            <intent-filter>
+66-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:43:13-46:29
+67                <action android:name="android.intent.action.MAIN" />
+67-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:44:17-69
+67-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:44:25-66
+68
+69                <category android:name="android.intent.category.LAUNCHER" />
+69-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:45:17-77
+69-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:45:27-74
+70            </intent-filter>
+71        </activity>
+72
+73        <!--
+74             One provider with one root ("tML Pocket Hoster — Servers"). Only the system
+75             (holding MANAGE_DOCUMENTS) can query it directly; other apps reach it through the
+76             system picker and get per-document grants.
+77        -->
+78        <provider
+79            android:name="com.tml.pockethoster.provider.ServerDocumentsProvider"
+79-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:53:13-61
+80            android:authorities="com.tml.pockethoster.documents"
+80-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:54:13-61
+81            android:exported="true"
+81-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:55:13-36
+82            android:grantUriPermissions="true"
+82-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:56:13-47
+83            android:permission="android.permission.MANAGE_DOCUMENTS" >
+83-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:57:13-69
+84            <intent-filter>
+84-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:58:13-60:29
+85                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+85-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:59:17-84
+85-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:59:25-81
+86            </intent-filter>
+87        </provider>
+88
+89        <service
+89-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:63:9-66:56
+90            android:name="com.tml.pockethoster.service.InstallService"
+90-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:64:13-51
+91            android:exported="false"
+91-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:65:13-37
+92            android:foregroundServiceType="dataSync" />
+92-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:66:13-53
+93
+94        <receiver
+94-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:68:9-70:40
+95            android:name="com.tml.pockethoster.service.InstallActionReceiver"
+95-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:69:13-58
+96            android:exported="false" />
+96-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:70:13-37
+97
+98        <service
+98-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:71:9-79:19
+99            android:name="com.tml.pockethoster.service.ServerHostService"
+99-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:72:13-54
+100            android:exported="false"
+100-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:73:13-37
+101            android:foregroundServiceType="specialUse"
+101-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:74:13-55
+102            android:process=":server" >
+102-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:75:13-38
+103            <property
+103-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:76:13-78:110
+104                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+104-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:77:17-76
+105                android:value="Hosts a user-started dedicated game server process that players connect to" />
+105-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:78:17-107
+106        </service>
+107        <service
+107-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:81:9-84:43
+108            android:name="com.tml.pockethoster.service.WorkshopBridgeService"
+108-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:82:13-58
+109            android:exported="false"
+109-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:83:13-37
+110            android:process=":workshop" />
+110-->/workspace/work/tph-integrate/app/src/main/AndroidManifest.xml:84:13-40
+111
+112        <activity
+112-->[androidx.compose.ui:ui-tooling-android:1.10.0] /workspace/work/gradle-home/caches/8.14.9/transforms/975b5037d57e9ca7913be96b92572abc/transformed/ui-tooling/AndroidManifest.xml:23:9-25:39
+113            android:name="androidx.compose.ui.tooling.PreviewActivity"
+113-->[androidx.compose.ui:ui-tooling-android:1.10.0] /workspace/work/gradle-home/caches/8.14.9/transforms/975b5037d57e9ca7913be96b92572abc/transformed/ui-tooling/AndroidManifest.xml:24:13-71
+114            android:exported="true" />
+114-->[androidx.compose.ui:ui-tooling-android:1.10.0] /workspace/work/gradle-home/caches/8.14.9/transforms/975b5037d57e9ca7913be96b92572abc/transformed/ui-tooling/AndroidManifest.xml:25:13-36
+115
+116        <uses-library
+116-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:23:9-25:40
+117            android:name="androidx.window.extensions"
+117-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:24:13-54
+118            android:required="false" />
+118-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:25:13-37
+119        <uses-library
+119-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:26:9-28:40
+120            android:name="androidx.window.sidecar"
+120-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:27:13-51
+121            android:required="false" />
+121-->[androidx.window:window:1.5.0] /workspace/work/gradle-home/caches/8.14.9/transforms/8db564a26d5cc887b9336489420bbb39/transformed/window-1.5.0/AndroidManifest.xml:28:13-37
+122
+123        <provider
+123-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:24:9-32:20
+124            android:name="androidx.startup.InitializationProvider"
+124-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:25:13-67
+125            android:authorities="com.tml.pockethoster.androidx-startup"
+125-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:26:13-68
+126            android:exported="false" >
+126-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:27:13-37
+127            <meta-data
+127-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:29:13-31:52
+128                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+128-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:30:17-75
+129                android:value="androidx.startup" />
+129-->[androidx.emoji2:emoji2:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/13fce3249ce7c02332580eea649996a4/transformed/emoji2-1.4.0/AndroidManifest.xml:31:17-49
+130            <meta-data
+130-->[androidx.lifecycle:lifecycle-process:2.9.4] /workspace/work/gradle-home/caches/8.14.9/transforms/3405f5ccfd7bdbbc5e463868e197c31e/transformed/lifecycle-process-2.9.4/AndroidManifest.xml:29:13-31:52
+131                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+131-->[androidx.lifecycle:lifecycle-process:2.9.4] /workspace/work/gradle-home/caches/8.14.9/transforms/3405f5ccfd7bdbbc5e463868e197c31e/transformed/lifecycle-process-2.9.4/AndroidManifest.xml:30:17-78
+132                android:value="androidx.startup" />
+132-->[androidx.lifecycle:lifecycle-process:2.9.4] /workspace/work/gradle-home/caches/8.14.9/transforms/3405f5ccfd7bdbbc5e463868e197c31e/transformed/lifecycle-process-2.9.4/AndroidManifest.xml:31:17-49
+133            <meta-data
+133-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:29:13-31:52
+134                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+134-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:30:17-85
+135                android:value="androidx.startup" />
+135-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:31:17-49
+136        </provider>
+137
+138        <receiver
+138-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:34:9-52:20
+139            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+139-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:35:13-76
+140            android:directBootAware="false"
+140-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:36:13-44
+141            android:enabled="true"
+141-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:37:13-35
+142            android:exported="true"
+142-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:38:13-36
+143            android:permission="android.permission.DUMP" >
+143-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:39:13-57
+144            <intent-filter>
+144-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:40:13-42:29
+145                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+145-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:41:17-91
+145-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:41:25-88
+146            </intent-filter>
+147            <intent-filter>
+147-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:43:13-45:29
+148                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+148-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:44:17-85
+148-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:44:25-82
+149            </intent-filter>
+150            <intent-filter>
+150-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:46:13-48:29
+151                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+151-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:47:17-88
+151-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:47:25-85
+152            </intent-filter>
+153            <intent-filter>
+153-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:49:13-51:29
+154                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+154-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:50:17-95
+154-->[androidx.profileinstaller:profileinstaller:1.4.0] /workspace/work/gradle-home/caches/8.14.9/transforms/a2a7775d52699cbef7f41ba391b4b96a/transformed/profileinstaller-1.4.0/AndroidManifest.xml:50:25-92
+155            </intent-filter>
+156        </receiver>
+157    </application>
+158
+159</manifest>

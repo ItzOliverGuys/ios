@@ -92,6 +92,25 @@ class ServerFiles(
         repository.exportItems(paths.map { resolve(it) }, destination)
     }
 
+    /** Reads a file for the text editor; see [SharedStorageRepository.readTextFile]. */
+    fun readText(path: List<String>, maxBytes: Long = TextFiles.MAX_EDITABLE_BYTES): TextFileRead {
+        requireItem(path)
+        return repository.readTextFile(resolve(path), maxBytes)
+    }
+
+    /**
+     * Saves editor [text] to the existing file at [path] in [format], replacing it atomically;
+     * see [SharedStorageRepository.replaceFileContents].
+     */
+    fun writeText(path: List<String>, text: String, format: TextFormat): SharedDocument {
+        requireModifiable(path)
+        val bytes = TextFiles.encode(text, format)
+        if (bytes.size > TextFiles.MAX_EDITABLE_BYTES) {
+            throw java.io.IOException("The file is larger than the editor allows")
+        }
+        return repository.replaceFileContents(resolve(path), bytes)
+    }
+
     /** Searches below [path] inside this server only. Result paths are server-relative. */
     fun search(path: List<String>, query: String, limit: Int = 200): List<SearchResult> =
         repository.search(resolve(path), query, limit)

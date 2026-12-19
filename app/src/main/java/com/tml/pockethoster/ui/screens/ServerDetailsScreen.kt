@@ -73,6 +73,8 @@ import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.RunProgressLine
+import com.tml.pockethoster.ui.components.ServerRunButtons
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 import kotlinx.coroutines.Dispatchers
@@ -87,13 +89,14 @@ fun ServerDetailsScreen(
     isActiveServer: Boolean = false,
     runState: ServerRunState = ServerRunState.STOPPED,
     anotherServerRunning: Boolean = false,
-    coreClrReady: Boolean = false,
+    linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
     onStartServer: () -> Unit = {},
     onStopServer: () -> Unit = {},
+    onRestartServer: () -> Unit = {},
+    onForceStopServer: () -> Unit = {},
     onOpenMods: () -> Unit = {},
     onOpenConsole: () -> Unit = {},
-    onOpenCoreClrSetup: () -> Unit = {},
     onServerUpdated: (ServerConfig) -> Unit,
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
@@ -136,13 +139,14 @@ fun ServerDetailsScreen(
                 isActiveServer = isActiveServer,
                 runState = runState,
                 anotherServerRunning = anotherServerRunning,
-                coreClrReady = coreClrReady,
+                linuxReady = linuxReady,
                 hasTmlInstalled = hasTmlInstalled,
                 onStartServer = onStartServer,
                 onStopServer = onStopServer,
+                onRestartServer = onRestartServer,
+                onForceStopServer = onForceStopServer,
                 onOpenMods = onOpenMods,
                 onOpenConsole = onOpenConsole,
-                onOpenCoreClrSetup = onOpenCoreClrSetup,
                 onOpenInstallations = onOpenInstallations,
                 onBack = onBack,
                 onEdit = { editing = true },
@@ -242,13 +246,14 @@ private fun ServerDetailsContent(
     isActiveServer: Boolean,
     runState: ServerRunState,
     anotherServerRunning: Boolean,
-    coreClrReady: Boolean,
+    linuxReady: Boolean,
     hasTmlInstalled: Boolean,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
+    onRestartServer: () -> Unit,
+    onForceStopServer: () -> Unit,
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
-    onOpenCoreClrSetup: () -> Unit,
     onOpenInstallations: (() -> Unit)?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -275,17 +280,17 @@ private fun ServerDetailsContent(
             ServerIdentityCard(server)
             if (server.software == ServerSoftware.TMODLOADER) {
                 ServerHostingActionsCard(
+                    showMods = server.software.supportsMods,
                     enabledModsCount = enabledModsCount,
                     isActiveServer = isActiveServer,
                     runState = runState,
                     anotherServerRunning = anotherServerRunning,
-                    coreClrReady = coreClrReady,
-                    hasTmlInstalled = hasTmlInstalled,
                     onStart = onStartServer,
                     onStop = onStopServer,
+                    onRestart = onRestartServer,
+                    onForceStop = onForceStopServer,
                     onOpenMods = onOpenMods,
                     onOpenConsole = onOpenConsole,
-                    onOpenSetup = onOpenCoreClrSetup,
                 )
             }
             ReadinessSection(server = server, onOpenInstallations = onOpenInstallations)
@@ -878,76 +883,56 @@ private fun EditSection(
 
 @Composable
 private fun ServerHostingActionsCard(
+    showMods: Boolean,
     enabledModsCount: Int,
     isActiveServer: Boolean,
     runState: ServerRunState,
     anotherServerRunning: Boolean,
-    coreClrReady: Boolean,
-    hasTmlInstalled: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onRestart: () -> Unit,
+    onForceStop: () -> Unit,
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
-    onOpenSetup: () -> Unit,
 ) {
     val effectiveState = if (isActiveServer) runState else ServerRunState.STOPPED
-    val isBusy = effectiveState == ServerRunState.RUNNING ||
-        effectiveState == ServerRunState.STARTING ||
-        effectiveState == ServerRunState.STOPPING
-    val needsSetup = !coreClrReady || !hasTmlInstalled
-    val canStart = !needsSetup && !anotherServerRunning &&
-        (effectiveState == ServerRunState.STOPPED || effectiveState == ServerRunState.ERROR)
 
     DetailSection(title = stringResource(R.string.server_controls_section)) {
+        // Start · Stop · Restart · Force stop in one compact row, enabled by state. Start checks the
+        // Linux components and the tModLoader package itself (MainScreen).
+        ServerRunButtons(
+            state = effectiveState,
+            isThisServer = true,
+            startEnabled = !anotherServerRunning,
+            onStart = onStart,
+            onStop = onStop,
+            onRestart = onRestart,
+            onForceStop = onForceStop,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (isBusy) {
-                Button(
-                    onClick = onStop,
-                    enabled = effectiveState != ServerRunState.STOPPING,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
+            if (showMods) {
+                OutlinedButton(
+                    onClick = onOpenMods,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_stop))
-                }
-            } else {
-                Button(
-                    onClick = { if (needsSetup) onOpenSetup() else onStart() },
-                    enabled = canStart || needsSetup,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        if (needsSetup) stringResource(R.string.runtime_setup_action)
-                        else stringResource(R.string.action_start),
-                    )
+                    Text("${stringResource(R.string.action_mods)} ($enabledModsCount)")
                 }
             }
             OutlinedButton(
-                onClick = onOpenMods,
+                onClick = onOpenConsole,
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("${stringResource(R.string.action_mods)} ($enabledModsCount)")
+                Icon(Icons.Outlined.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.open_console))
             }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onOpenConsole,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(Icons.Outlined.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.open_console))
         }
     }
 }
