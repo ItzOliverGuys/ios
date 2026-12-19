@@ -3,15 +3,21 @@ package com.tml.pockethoster.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,8 +34,8 @@ import com.tml.pockethoster.domain.MissingReason
 
 /**
  * Shown when Start or Restart finds enabled mods whose required dependencies will not be loaded.
- * Each row offers the fix that fits it: Enable for an installed but disabled dependency, Find on
- * Workshop for one that is missing or too old. Nothing is downloaded without the user's tap.
+ * Supports one-tap downloading of missing/outdated dependencies directly from Steam Workshop,
+ * one-tap enabling of already-installed dependencies, or jumping to Workshop search.
  */
 @Composable
 fun MissingDependenciesDialog(
@@ -37,12 +43,21 @@ fun MissingDependenciesDialog(
     report: DependencyReport,
     isRestart: Boolean,
     busy: Boolean,
+    linuxReady: Boolean,
+    progressMessage: String?,
     message: String?,
     onEnable: (String) -> Unit,
+    onDownloadDependency: (String) -> Unit,
+    onDownloadAllMissing: (List<String>) -> Unit,
     onFindOnWorkshop: (String) -> Unit,
     onStartAnyway: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val downloadableNames = report.missing
+        .filter { it.reason == MissingReason.NOT_INSTALLED || it.reason == MissingReason.TOO_OLD }
+        .map { it.dependency }
+        .distinct()
+
     AlertDialog(
         onDismissRequest = { if (!busy) onCancel() },
         icon = { Icon(Icons.Outlined.WarningAmber, contentDescription = null) },
@@ -50,7 +65,7 @@ fun MissingDependenciesDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -58,12 +73,44 @@ fun MissingDependenciesDialog(
                     text = stringResource(R.string.moddeps_body, serverName),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+
+                if (linuxReady && downloadableNames.isNotEmpty()) {
+                    Button(
+                        onClick = { onDownloadAllMissing(downloadableNames) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (downloadableNames.size == 1) {
+                                "Download ${downloadableNames.first()}"
+                            } else {
+                                "Download All Missing (${downloadableNames.size})"
+                            },
+                        )
+                    }
+                }
+
+                if (busy && progressMessage != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = progressMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
                 report.missing.forEachIndexed { index, item ->
                     if (index > 0) HorizontalDivider()
                     MissingDependencyRow(
                         item = item,
                         busy = busy,
+                        canDirectDownload = linuxReady,
                         onEnable = { onEnable(item.installedName ?: item.dependency) },
+                        onDownload = { onDownloadDependency(item.dependency) },
                         onFindOnWorkshop = { onFindOnWorkshop(item.dependency) },
                     )
                 }
@@ -101,7 +148,9 @@ fun MissingDependenciesDialog(
 private fun MissingDependencyRow(
     item: MissingDependency,
     busy: Boolean,
+    canDirectDownload: Boolean,
     onEnable: () -> Unit,
+    onDownload: () -> Unit,
     onFindOnWorkshop: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -120,8 +169,13 @@ private fun MissingDependencyRow(
             if (item.reason == MissingReason.DISABLED) {
                 TextButton(onClick = onEnable, enabled = !busy) { Text(stringResource(R.string.moddeps_enable)) }
             } else {
+                if (canDirectDownload) {
+                    TextButton(onClick = onDownload, enabled = !busy) {
+                        Text("Download", fontWeight = FontWeight.Bold)
+                    }
+                }
                 TextButton(onClick = onFindOnWorkshop, enabled = !busy) {
-                    Text(stringResource(R.string.moddeps_find_workshop))
+                    Text("Search")
                 }
             }
         }

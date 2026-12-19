@@ -72,7 +72,9 @@ import com.tml.pockethoster.data.ServerModMemoryState
 import com.tml.pockethoster.data.ServerModMemoryStore
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
+import androidx.compose.material3.LinearProgressIndicator
 import com.tml.pockethoster.provider.ServerDocumentsProvider
+import com.tml.pockethoster.runtime.WorkshopDependencyInstaller
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ModDetailBottomSheet
 import com.tml.pockethoster.ui.components.ModFilter
@@ -130,6 +132,10 @@ fun ModsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var activeFilter by rememberSaveable { mutableStateOf(ModFilter.ALL) }
     var feedbackBanner by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var missingDepsForBanner by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingEnableModIdAfterDeps by remember { mutableStateOf<String?>(null) }
+    var isDownloadingDeps by remember { mutableStateOf(false) }
+    var depDownloadProgress by remember { mutableStateOf<String?>(null) }
     var inspectingModId by remember { mutableStateOf<String?>(null) }
     var showPacksDialog by remember { mutableStateOf(false) }
     var showCopySelectionDialog by remember { mutableStateOf(false) }
@@ -251,7 +257,45 @@ fun ModsScreen(
                 }
             } else {
                 feedbackBanner = (outcome.errorMessage ?: "Unable to toggle ${mod.displayName}") to true
+                if (enable && outcome.missingDependencies.isNotEmpty()) {
+                    missingDepsForBanner = outcome.missingDependencies.keys.toList()
+                    pendingEnableModIdAfterDeps = mod.id
+                }
             }
+            runCatching { ServerDocumentsProvider.notifyAll(context) }
+            refreshTick++
+            onModsChanged()
+        }
+    }
+
+    fun downloadMissingDeps(depIds: List<String>, autoEnableTargetModId: String? = null) {
+        if (isDownloadingDeps || depIds.isEmpty()) return
+        if (!linuxReady) {
+            feedbackBanner = "Install the required Linux components first to download dependencies from Steam Workshop." to true
+            return
+        }
+        scope.launch {
+            isDownloadingDeps = true
+            depDownloadProgress = "Resolving ${depIds.size} dependency(s)…"
+            val summary = withContext(Dispatchers.IO) {
+                WorkshopDependencyInstaller.downloadDependencies(
+                    context = context,
+                    dependencyNames = depIds,
+                    serverId = selectedServer?.id,
+                    enableForServer = selectedServer != null,
+                    onProgress = { msg -> depDownloadProgress = msg },
+                )
+            }
+            if (summary.allSucceeded && autoEnableTargetModId != null && selectedServer != null) {
+                withContext(Dispatchers.IO) {
+                    modRepo.setModEnabled(autoEnableTargetModId, enable = true)
+                }
+            }
+            isDownloadingDeps = false
+            depDownloadProgress = null
+            missingDepsForBanner = emptyList()
+            pendingEnableModIdAfterDeps = null
+            feedbackBanner = summary.summaryMessage() to !summary.allSucceeded
             runCatching { ServerDocumentsProvider.notifyAll(context) }
             refreshTick++
             onModsChanged()
@@ -583,19 +627,56 @@ fun ModsScreen(
                         }
                     }
 
-                    feedbackBanner?.let { (message, isErr) ->
+                    if (isDownloadingDeps && depDownloadProgress != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = depDownloadProgress.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    } else feedbackBanner?.let { (message, isErr) ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                             color = if (isErr) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
                         ) {
-                            Text(
-                                text = message,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                if (isErr && linuxReady && missingDepsForBanner.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            downloadMissingDeps(missingDepsForBanner, pendingEnableModIdAfterDeps)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (missingDepsForBanner.size == 1) {
+                                                "Download ${missingDepsForBanner.first()}"
+                                            } else {
+                                                "Download All Missing (${missingDepsForBanner.size})"
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -697,6 +778,12 @@ fun ModsScreen(
             mod = inspectingMod,
             onDismiss = { inspectingModId = null },
             onToggle = { enabled -> handleToggle(inspectingMod, enabled) },
+            canDownloadDependencies = linuxReady,
+            isDownloadingDependencies = isDownloadingDeps,
+            onDownloadDependencies = { depIds ->
+                inspectingModId = null
+                downloadMissingDeps(depIds, autoEnableTargetModId = inspectingMod.id)
+            },
             onDelete = {
                 scope.launch {
                     withContext(Dispatchers.IO) { modRepo.deleteMod(inspectingMod) }

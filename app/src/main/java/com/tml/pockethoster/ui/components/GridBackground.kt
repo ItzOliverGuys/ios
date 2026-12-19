@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -20,8 +21,22 @@ import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.LocalAppAppearance
 
+/**
+ * True when [MainScreen] has already mounted the single persistent root [GridBackground].
+ * Any child screen or overlay calling [GridBackground] becomes a zero-cost no-op so
+ * Android never tears down or allocates a duplicate SurfaceView / EGL context during navigation.
+ */
+val LocalHasRootBackdrop = staticCompositionLocalOf { false }
+
 @Composable
-fun GridBackground(modifier: Modifier = Modifier) {
+fun GridBackground(
+    modifier: Modifier = Modifier,
+    isRoot: Boolean = false,
+) {
+    if (!isRoot && LocalHasRootBackdrop.current) {
+        return
+    }
+
     val appearance = LocalAppAppearance.current
     val dark = when (appearance.mode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()

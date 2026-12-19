@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Runs all EGL/GLES rendering on a background `HandlerThread` so Liquid Glass, Frosted Glass,
  * and Pocket Grid render on the GPU with zero Compose recompositions and zero main-thread lag.
+ * Identical configuration updates are deduplicated on the UI thread to avoid redundant GL passes.
  */
 @SuppressLint("ViewConstructor")
 class RustBackdropSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
@@ -28,6 +29,16 @@ class RustBackdropSurfaceView(context: Context) : SurfaceView(context), SurfaceH
     private var choreographer: Choreographer? = null
     private var isAnimated = false
 
+    // UI-thread deduplication cache so unrelated recompositions do zero JNI/handler work
+    private var hasConfiguredUi = false
+    private var lastUiStyle = 0
+    private var lastUiDark = true
+    private var lastUiFlowSpeed = 100
+    private var lastUiBgArgb = 0
+    private var lastUiAccentArgb = 0
+    private var lastUiOutlineArgb = 0
+
+    // Render-thread state
     private var pendingStyle = 0
     private var pendingDark = true
     private var pendingFlowSpeed = 100
@@ -66,6 +77,24 @@ class RustBackdropSurfaceView(context: Context) : SurfaceView(context), SurfaceH
         accentArgb: Int,
         outlineArgb: Int,
     ) {
+        if (hasConfiguredUi &&
+            lastUiStyle == style &&
+            lastUiDark == dark &&
+            lastUiFlowSpeed == flowSpeed &&
+            lastUiBgArgb == bgArgb &&
+            lastUiAccentArgb == accentArgb &&
+            lastUiOutlineArgb == outlineArgb
+        ) {
+            return
+        }
+        hasConfiguredUi = true
+        lastUiStyle = style
+        lastUiDark = dark
+        lastUiFlowSpeed = flowSpeed
+        lastUiBgArgb = bgArgb
+        lastUiAccentArgb = accentArgb
+        lastUiOutlineArgb = outlineArgb
+
         renderHandler.post {
             pendingStyle = style
             pendingDark = dark

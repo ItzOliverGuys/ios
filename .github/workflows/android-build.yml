@@ -323,25 +323,37 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build ${{ matrix.abi }} APK & compile androidTest
+      - name: Build ${{ matrix.abi }} Debug APK & compile androidTest
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fast_arm64_only) }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }}
 
-      - name: Prepare APK artifact
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk"
-
-      - name: Check PRoot is packaged in the APK
+      - name: Build smooth ${{ matrix.abi }} Release APK (non-debuggable, fast Compose)
         if: matrix.abi == 'arm64-v8a'
         run: |
-          unzip -l app/build/outputs/apk/debug/*.apk | grep -E 'lib/arm64-v8a/libproot(-loader)?\.so'
-          unzip -l app/build/outputs/apk/debug/*.apk | grep 'lib/arm64-v8a/libhoster_ui.so'
-          unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/runtime-check/RuntimeCheck.dll'
-          unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/linux/hide_android.so'
-          unzip -l app/build/outputs/apk/debug/*.apk | grep 'assets/workshop/workshop.zip'
-          test "$(unzip -l app/build/outputs/apk/debug/*.apk | grep -cE 'lib/arm64-v8a/libproot(-loader)?\.so')" = 2
+          chmod +x gradlew
+          ./gradlew assembleRelease -PtargetAbi=${{ matrix.abi }}
+
+      - name: Prepare APK artifact(s)
+        run: |
+          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk "tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk"
+          fi
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "tML-Pocket-Hoster-${{ matrix.abi }}-release.apk"
+          fi
+
+      - name: Check PRoot & Rust UI are packaged in the arm64-v8a APK
+        if: matrix.abi == 'arm64-v8a'
+        run: |
+          APK=$(ls tML-Pocket-Hoster-arm64-v8a-release.apk tML-Pocket-Hoster-arm64-v8a-debug.apk 2>/dev/null | head -n 1)
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libproot(-loader)?\.so'
+          unzip -l "$APK" | grep 'lib/arm64-v8a/libhoster_ui.so'
+          unzip -l "$APK" | grep 'assets/runtime-check/RuntimeCheck.dll'
+          unzip -l "$APK" | grep 'assets/linux/hide_android.so'
+          unzip -l "$APK" | grep 'assets/workshop/workshop.zip'
+          test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/libproot(-loader)?\.so')" = 2
 
       - name: Check armeabi-v7a APK carries no PRoot (the app reports the ABI instead)
         if: matrix.abi == 'armeabi-v7a'
@@ -351,11 +363,21 @@ jobs:
             echo "PRoot is arm64-v8a only and must not be in the armeabi-v7a APK"; exit 1
           fi
 
-      - name: Upload APK
+      - name: Upload Debug APK
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fast_arm64_only) }}
         uses: actions/upload-artifact@v7
         with:
           name: tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk
           path: tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Release APK (recommended smooth UI)
+        if: matrix.abi == 'arm64-v8a'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tML-Pocket-Hoster-${{ matrix.abi }}-release.apk
+          path: tML-Pocket-Hoster-${{ matrix.abi }}-release.apk
           archive: false
           if-no-files-found: error
 
