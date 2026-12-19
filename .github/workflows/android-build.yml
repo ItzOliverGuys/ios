@@ -131,7 +131,10 @@ jobs:
           api-level: 34
           target: default
           arch: x86_64
-          disk-size: 4096M
+          disk-size: 2048M
+          pre-emulator-launch-script: |
+            sed -i '/^disk\.dataPartition\.size=/d' "$HOME/.android/avd/test.avd/config.ini"
+            echo 'disk.dataPartition.size=2048M' >> "$HOME/.android/avd/test.avd/config.ini"
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: ./gradlew connectedDebugAndroidTest -PtargetAbi=x86_64 -PbundleCoreClr=false
