@@ -94,7 +94,9 @@ git -C "$PROOT_SRC" checkout -q FETCH_HEAD
 # in PROOT_LOADER, so the compiled-in fallback path is deliberately one that does not exist.
 # HAS_LOADER_32BIT is cleared: no 32-bit loader is built or shipped (arm64 guests only).
 export CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"${PROOT_VERSION}-tmlph\\\" -I$TALLOC_INC"
-export CFLAGS="-O2 -fPIE"
+# extension/ashmem_memfd/ashmem_memfd.c calls strcmp/memset without <string.h>; NDK clang
+# treats implicit declarations as errors, so the header is force-included (no source patch).
+export CFLAGS="-O2 -fPIE -include string.h"
 export LDFLAGS="-pie -L$TALLOC_LIB $PAGE_FLAGS"
 export LOADER_LDFLAGS="$PAGE_FLAGS"
 if [ "$TOOLCHAIN" = "host" ]; then
