@@ -93,7 +93,6 @@ fun ServerDetailsScreen(
     onStopServer: () -> Unit = {},
     onOpenMods: () -> Unit = {},
     onOpenConsole: () -> Unit = {},
-    onOpenCoreClrSetup: () -> Unit = {},
     onServerUpdated: (ServerConfig) -> Unit,
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
@@ -142,7 +141,6 @@ fun ServerDetailsScreen(
                 onStopServer = onStopServer,
                 onOpenMods = onOpenMods,
                 onOpenConsole = onOpenConsole,
-                onOpenCoreClrSetup = onOpenCoreClrSetup,
                 onOpenInstallations = onOpenInstallations,
                 onBack = onBack,
                 onEdit = { editing = true },
@@ -248,7 +246,6 @@ private fun ServerDetailsContent(
     onStopServer: () -> Unit,
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
-    onOpenCoreClrSetup: () -> Unit,
     onOpenInstallations: (() -> Unit)?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -280,13 +277,10 @@ private fun ServerDetailsContent(
                     isActiveServer = isActiveServer,
                     runState = runState,
                     anotherServerRunning = anotherServerRunning,
-                    coreClrReady = coreClrReady,
-                    hasTmlInstalled = hasTmlInstalled,
                     onStart = onStartServer,
                     onStop = onStopServer,
                     onOpenMods = onOpenMods,
                     onOpenConsole = onOpenConsole,
-                    onOpenSetup = onOpenCoreClrSetup,
                 )
             }
             ReadinessSection(server = server, onOpenInstallations = onOpenInstallations)
@@ -884,20 +878,18 @@ private fun ServerHostingActionsCard(
     isActiveServer: Boolean,
     runState: ServerRunState,
     anotherServerRunning: Boolean,
-    coreClrReady: Boolean,
-    hasTmlInstalled: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
-    onOpenSetup: () -> Unit,
 ) {
     val effectiveState = if (isActiveServer) runState else ServerRunState.STOPPED
     val isBusy = effectiveState == ServerRunState.RUNNING ||
         effectiveState == ServerRunState.STARTING ||
         effectiveState == ServerRunState.STOPPING
-    val needsSetup = !coreClrReady || !hasTmlInstalled
-    val canStart = !needsSetup && !anotherServerRunning &&
+    // Start checks the runtime and tModLoader package itself (MainScreen): a missing runtime
+    // re-opens the install dialog and a missing tModLoader package points to Installations.
+    val canStart = !anotherServerRunning &&
         (effectiveState == ServerRunState.STOPPED || effectiveState == ServerRunState.ERROR)
 
     DetailSection(title = stringResource(R.string.server_controls_section)) {
@@ -921,16 +913,13 @@ private fun ServerHostingActionsCard(
                 }
             } else {
                 Button(
-                    onClick = { if (needsSetup) onOpenSetup() else onStart() },
-                    enabled = canStart || needsSetup,
+                    onClick = onStart,
+                    enabled = canStart,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        if (needsSetup) stringResource(R.string.runtime_setup_action)
-                        else stringResource(R.string.action_start),
-                    )
+                    Text(stringResource(R.string.action_start))
                 }
             }
             if (showMods) {

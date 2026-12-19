@@ -381,10 +381,7 @@
     </plurals>
 
     <!-- Merged CoreCLR, Console, Mods & Steam Workshop strings -->
-    <string name="runtime_card_ready">CoreCLR ready · %1$s (.NET %2$s)</string>
-    <string name="runtime_card_missing">Tap to download Android CoreCLR (~33 MB)</string>
     <string name="runtime_ready_to_start">Ready (CoreCLR)</string>
-    <string name="runtime_setup_action">Setup</string>
     <string name="status_starting">Starting…</string>
     <string name="status_running">Running</string>
     <string name="status_stopping">Stopping…</string>
@@ -397,8 +394,19 @@
     <string name="server_controls_section">Server controls</string>
     <string name="mods_workshop_entry_title">Mods &amp; Steam Workshop</string>
     <string name="mods_workshop_entry_description">Manage .tmod files, Mod Packs, Steam Mods, and Steam Plugins per server.</string>
-    <string name="coreclr_runtime_title">Android CoreCLR Runtime</string>
-    <string name="coreclr_runtime_subtitle">On-demand .NET CoreCLR &amp; tModLoader runtime status.</string>
+    <string name="linux_setup_title">Install required components</string>
+    <string name="linux_setup_body">Servers run inside a Linux environment on your phone. Before the app can host anything it needs to download and install:</string>
+    <string name="linux_setup_size_known">Download size: %1$s.</string>
+    <string name="linux_setup_size_known_plus_apt">Download size: %1$s, plus the Debian packages apt downloads (their size is only known once apt runs).</string>
+    <string name="linux_setup_size_unknown">Download size unknown until the download sources have been checked.</string>
+    <string name="linux_setup_checking">Checking download sources…</string>
+    <string name="linux_setup_catalog_failed">Couldn\'t reach the download sources: %1$s</string>
+    <string name="linux_setup_install">Install</string>
+    <string name="linux_setup_retry">Retry</string>
+    <string name="linux_setup_installing">Installing…</string>
+    <string name="tml_missing_title">tModLoader isn\'t installed</string>
+    <string name="tml_missing_body">This server needs a tModLoader server package. Install one from Profile → Installations, then press Start again.</string>
+    <string name="tml_missing_open">Open Installations</string>
     <string name="mods_title">Mods</string>
     <string name="mods_subtitle">Manage .tmod files, dependencies, Steam Workshop, and Mod Packs.</string>
     <string name="mods_empty_server_title">No server selected</string>

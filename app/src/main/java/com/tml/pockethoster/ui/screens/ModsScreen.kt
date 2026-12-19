@@ -105,7 +105,6 @@ fun ModsScreen(
     coreClrReady: Boolean,
     onSelectServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
-    onOpenRuntimeSetup: () -> Unit,
     onModsChanged: () -> Unit,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -391,7 +390,6 @@ fun ModsScreen(
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
                         coreClrReady = coreClrReady,
-                        onOpenRuntimeSetup = onOpenRuntimeSetup,
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false
                             refreshTick++
@@ -408,7 +406,6 @@ fun ModsScreen(
                         serverMemory = serverMemory,
                         installedModIdsLower = installedIdsLower,
                         coreClrReady = coreClrReady,
-                        onOpenRuntimeSetup = onOpenRuntimeSetup,
                         onImportLocalPlugin = { importLocalPluginLauncher.launch(arrayOf("*/*")) },
                         onItemInstalled = { msg ->
                             feedbackBanner = msg to false

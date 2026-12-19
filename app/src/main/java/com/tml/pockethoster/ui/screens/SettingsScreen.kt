@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,7 +46,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
-import com.tml.pockethoster.runtime.CoreClrRuntimeStatus
 import com.tml.pockethoster.ui.components.ScreenHeader
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
@@ -58,10 +56,8 @@ import com.tml.pockethoster.ui.theme.GlassAccentPreset
 fun SettingsScreen(
     appearance: AppAppearanceConfig,
     onAppearanceChange: (AppAppearanceConfig) -> Unit,
-    runtimeStatus: CoreClrRuntimeStatus,
     onOpenInstallations: () -> Unit,
     onOpenModsWorkshop: () -> Unit,
-    onOpenCoreClrRuntime: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showNotices by remember { mutableStateOf(false) }
@@ -100,26 +96,6 @@ fun SettingsScreen(
                     title = stringResource(R.string.mods_workshop_entry_title),
                     subtitle = stringResource(R.string.mods_workshop_entry_description),
                     onClick = onOpenModsWorkshop,
-                )
-            }
-
-            // Additive entry card: Android CoreCLR Runtime (for slim on-demand CoreCLR + Workshop)
-            item {
-                val abi = runtimeStatus.abiInfo
-                val subtitle = if (runtimeStatus.isCoreClrReady) {
-                    stringResource(
-                        R.string.runtime_card_ready,
-                        abi.activeRuntimeAbi,
-                        runtimeStatus.installedVersion ?: abi.expectedDotNetVersion,
-                    )
-                } else {
-                    stringResource(R.string.runtime_card_missing)
-                }
-                ProfileNavigationCard(
-                    icon = Icons.Outlined.Memory,
-                    title = stringResource(R.string.coreclr_runtime_title),
-                    subtitle = subtitle,
-                    onClick = onOpenCoreClrRuntime,
                 )
             }
 

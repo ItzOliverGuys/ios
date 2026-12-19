@@ -83,7 +83,6 @@ fun ConsoleScreen(
     coreClrReady: Boolean,
     hasTmlInstalled: Boolean,
     onOpenMods: (ServerConfig) -> Unit,
-    onOpenCoreClrSetup: () -> Unit,
     onStartServer: (ServerConfig) -> Unit,
     onStopServer: () -> Unit,
     onForceKillServer: () -> Unit,
@@ -209,21 +208,15 @@ fun ConsoleScreen(
                         }
                     }
                 } else if (selectedServer != null) {
-                    val canLaunch = selectedServer.software == ServerSoftware.TMODLOADER &&
-                        coreClrReady && hasTmlInstalled && !anyOtherRunning
-                    val needsSetup = selectedServer.software == ServerSoftware.TMODLOADER && (!coreClrReady || !hasTmlInstalled)
+                    // Start checks the runtime and tModLoader package itself (MainScreen).
+                    val canLaunch = selectedServer.software == ServerSoftware.TMODLOADER && !anyOtherRunning
                     Button(
-                        onClick = {
-                            if (needsSetup) onOpenCoreClrSetup() else onStartServer(selectedServer)
-                        },
-                        enabled = canLaunch || needsSetup,
+                        onClick = { onStartServer(selectedServer) },
+                        enabled = canLaunch,
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (needsSetup) stringResource(R.string.runtime_setup_action)
-                            else stringResource(R.string.action_start),
-                        )
+                        Text(stringResource(R.string.action_start))
                     }
                 }
                 if (selectedServer != null && selectedServer.software.supportsMods) {
