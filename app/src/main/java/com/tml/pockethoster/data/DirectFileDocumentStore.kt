@@ -6,7 +6,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Document store backed by plain files under one directory. It is the backend of the in-app
@@ -112,6 +114,28 @@ internal class DirectFileDocumentStore(
         // A failed rename (e.g. across mount points) lets the caller fall back to copy+delete.
         if (!source.renameTo(canonical)) return null
         return canonical.toDocument()
+    }
+
+    /** Renames the replacement over the target in one step, so readers see old or new, never half. */
+    override fun replaceDocument(replacementId: String, targetId: String, parentId: String) {
+        val parent = resolveDirectory(parentId)
+        val replacement = resolveExisting(replacementId)
+        val target = resolveExisting(targetId)
+        if (!replacement.isFile || !target.isFile) throw IOException("Not a file")
+        if (replacement.parentFile != parent || target.parentFile != parent) {
+            throw IOException("Replacement must be in the same folder")
+        }
+        if (target == root) throw IOException("Cannot replace the managed directory")
+        try {
+            Files.move(
+                replacement.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(replacement.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     override fun deleteDocument(documentId: String): Boolean {

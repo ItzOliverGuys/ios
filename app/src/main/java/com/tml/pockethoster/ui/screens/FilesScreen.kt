@@ -114,6 +114,9 @@ import com.tml.pockethoster.data.LegacyMigrationStatus
 import com.tml.pockethoster.data.LegacyStorageMigration
 import com.tml.pockethoster.data.MigrationReport
 import com.tml.pockethoster.data.SharedStorageRepository
+import com.tml.pockethoster.data.TextFileKind
+import com.tml.pockethoster.data.TextFileRead
+import com.tml.pockethoster.data.TextFiles
 import com.tml.pockethoster.data.TreeExportFolder
 import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.data.UriImportSource
@@ -176,6 +179,8 @@ fun FilesScreen(
     onOpenWorkshop: (ServerConfig) -> Unit = {},
     /** Changes when files were added elsewhere (e.g. a Workshop install), so the open folder reloads. */
     externalRefresh: Int = 0,
+    /** The server that is currently starting, running or stopping, if any; its logs open read-only. */
+    runningServerId: String? = null,
 ) {
     // A server that no longer exists (deleted elsewhere) cannot stay open.
     LaunchedEffect(openServerId, servers) {
@@ -201,6 +206,7 @@ fun FilesScreen(
                         null
                     },
                     externalRefresh = externalRefresh,
+                    serverRunning = runningServerId == openServer.id,
                 )
             }
             else -> FilesRoot(
@@ -585,6 +591,7 @@ private fun ServerFilesBrowser(
     onExit: () -> Unit,
     onOpenWorkshop: (() -> Unit)?,
     externalRefresh: Int,
+    serverRunning: Boolean = false,
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -612,6 +619,10 @@ private fun ServerFilesBrowser(
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var busyProgress by remember { mutableStateOf<Float?>(null) }
     var pendingExport by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    // The file open in the text editor, as its server-relative path joined with '/' ("" = none).
+    // Segments never contain '/', so the join is reversible.
+    var editorPathKey by rememberSaveable { mutableStateOf("") }
+    val editorPath = editorPathKey.takeIf { it.isNotEmpty() }?.split('/')
 
     val serverFiles = remember(storage, server.id) { ServerFiles(storage, server.id) }
 
@@ -710,6 +721,49 @@ private fun ServerFilesBrowser(
             launch()
         } catch (_: ActivityNotFoundException) {
             scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_picker_unavailable)) }
+        }
+    }
+
+    /**
+     * Opens a tapped file: known text formats (and small extensionless UTF-8 files) open in the
+     * text editor; anything else gets a short message. The actions sheet only opens from ⋮.
+     */
+    fun openFile(filePath: List<String>, document: SharedDocument) {
+        if (document.isDirectory || filePath.isEmpty()) return
+        val files = filesOrNull() ?: return
+        fun cantOpen() {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.files_cant_open_type)) }
+        }
+        fun open() {
+            overlay = null
+            clearSelection()
+            editorPathKey = filePath.joinToString("/")
+        }
+        when (TextFiles.kindOf(document.name)) {
+            TextFileKind.Binary -> cantOpen()
+            TextFileKind.Text -> if (TextFiles.fitsEditor(document.sizeBytes)) {
+                open()
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(
+                            R.string.files_too_large_to_edit,
+                            document.name,
+                            formatFileSize(TextFiles.MAX_EDITABLE_BYTES),
+                        ),
+                    )
+                }
+            }
+            TextFileKind.Sniff -> if (!TextFiles.canSniff(document.sizeBytes)) {
+                cantOpen()
+            } else {
+                scope.launch {
+                    val read = withContext(Dispatchers.IO) {
+                        runCatching { files.readText(filePath, TextFiles.MAX_SNIFF_BYTES) }.getOrNull()
+                    }
+                    if (read is TextFileRead.Loaded) open() else cantOpen()
+                }
+            }
         }
     }
 
@@ -844,9 +898,10 @@ private fun ServerFilesBrowser(
     val inSelection = selectionMode || selection.isNotEmpty()
 
     // Back: leave selection first, then search, then go up; at the server root, back to the server list.
-    BackHandler(enabled = !inSelection && query.isEmpty()) { goUp() }
-    BackHandler(enabled = query.isNotEmpty() && !inSelection) { query = "" }
-    BackHandler(enabled = inSelection) { clearSelection() }
+    val editing = editorPath != null
+    BackHandler(enabled = !editing && !inSelection && query.isEmpty()) { goUp() }
+    BackHandler(enabled = !editing && query.isNotEmpty() && !inSelection) { query = "" }
+    BackHandler(enabled = !editing && inSelection) { clearSelection() }
 
     val sortedEntries = remember(entries, sortMode) { ServerFiles.sort(entries, sortMode) }
     val selectedPaths = selection.map { path + it }
@@ -855,6 +910,20 @@ private fun ServerFilesBrowser(
     val canRemove = selectedDocuments.isNotEmpty() && !anyProtected && selectedDocuments.all { it.canDelete }
     val busy = busyMessage != null
     val hasSelection = selection.isNotEmpty()
+
+    if (editorPath != null) {
+        key(editorPathKey) {
+            TextEditorScreen(
+                files = serverFiles,
+                path = editorPath,
+                serverName = server.name,
+                serverRunning = serverRunning,
+                onClose = { editorPathKey = "" },
+                onSaved = { changed() },
+            )
+        }
+        return
+    }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -961,7 +1030,7 @@ private fun ServerFilesBrowser(
                                 navigateTo(result.path)
                             } else {
                                 navigateTo(result.path.dropLast(1))
-                                openOverlay(FilesOverlay.ItemActions(result.path, DirectoryEntry(result.document, null)))
+                                openFile(result.path, result.document)
                             }
                         },
                     )
@@ -993,7 +1062,7 @@ private fun ServerFilesBrowser(
                                         busy -> Unit
                                         inSelection -> selection = if (selected) selection - name else selection + name
                                         entry.document.isDirectory -> navigateTo(path + name)
-                                        else -> openOverlay(FilesOverlay.ItemActions(path + name, entry))
+                                        else -> openFile(path + name, entry.document)
                                     }
                                 },
                                 onLongClick = {

@@ -493,6 +493,7 @@ fun MainScreen(
                                         migrationRevision = migrationRevision,
                                         onOpenWorkshop = { server -> openModsFor(server, workshop = true) },
                                         externalRefresh = modsRefreshTick,
+                                        runningServerId = runtimeSnapshot.activeServerId.takeIf { anyServerActive },
                                     )
                                     MainTab.Settings -> SettingsScreen(
                                         appearance = appearance,
