@@ -2,6 +2,7 @@ package com.tml.pockethoster.runtime
 
 import android.content.Context
 import com.tml.pockethoster.data.ModRepository
+import com.tml.pockethoster.data.ServerModMemoryStore
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.TmodMetadata
 import com.tml.pockethoster.domain.TmodReader
@@ -18,20 +19,20 @@ data class WorkshopInstallOutcome(
 )
 
 /**
- * Installs downloaded Steam Workshop payloads into a specific server's isolated folder inside
- * Oliver's PrivateServerStorage (`<filesDir>/servers/<serverId>/SaveData/...`) and notifies
- * [ServerDocumentsProvider] so the Files tab and Android file picker see the new files immediately.
+ * Installs downloaded Steam Workshop payloads:
+ * - App 1281930 (tModLoader Mods & Server Plugins) -> Shared Mod Library (`<filesDir>/mods-library/`)
+ *   so every server sees the mod and can independently toggle it ON/OFF (never auto-activated).
+ * - App 105600 (Terraria Worlds & Resource Packs) -> Target server's `SaveData/Worlds/` or `ResourcePacks/`.
  */
 object WorkshopContentInstaller {
     fun installForServer(
         context: Context,
         filesDir: File,
-        serverId: String,
+        serverId: String?,
         download: WorkshopDownloadResult,
         isPlugin: Boolean,
         autoEnable: Boolean = false,
     ): WorkshopInstallOutcome {
-        ServerRuntimePaths.ensureSubdirectories(filesDir, serverId)
         val payload = download.payloadFile
         if (!payload.isFile || payload.length() == 0L) {
             throw IOException("Downloaded Workshop file is empty or missing")
@@ -46,11 +47,16 @@ object WorkshopContentInstaller {
                     isPlugin = isPlugin,
                     autoEnable = autoEnable,
                 )
-                WorkshopBridgeClient.APP_TERRARIA -> installTerrariaPayload(
-                    filesDir = filesDir,
-                    serverId = serverId,
-                    download = download,
-                )
+                WorkshopBridgeClient.APP_TERRARIA -> {
+                    val targetId = serverId
+                        ?: throw IOException("Create a server first (+) to install Workshop worlds or resource packs")
+                    ServerRuntimePaths.ensureSubdirectories(filesDir, targetId)
+                    installTerrariaPayload(
+                        filesDir = filesDir,
+                        serverId = targetId,
+                        download = download,
+                    )
+                }
                 else -> throw IOException("Unsupported Workshop AppId: ${download.appId}")
             }
             runCatching { ServerDocumentsProvider.notifyAll(context) }
@@ -62,14 +68,18 @@ object WorkshopContentInstaller {
 
     private fun installTmodPayload(
         filesDir: File,
-        serverId: String,
+        serverId: String?,
         download: WorkshopDownloadResult,
         isPlugin: Boolean,
         autoEnable: Boolean,
     ): WorkshopInstallOutcome {
-        val modsDir = ServerRuntimePaths.modsDir(filesDir, serverId)
-        val modRepo = ModRepository(modsDir)
-        val staging = File(modsDir, ".workshop-stage-${UUID.randomUUID()}").apply { mkdirs() }
+        val libraryDir = ServerRuntimePaths.sharedModsLibraryDir(filesDir).apply { mkdirs() }
+        val serverModsDir = serverId?.let {
+            ServerRuntimePaths.ensureSubdirectories(filesDir, it)
+            ServerRuntimePaths.modsDir(filesDir, it)
+        }
+        val modRepo = ModRepository(modsDir = serverModsDir ?: libraryDir, libraryDir = libraryDir)
+        val staging = File(libraryDir, ".workshop-stage-${UUID.randomUUID()}").apply { mkdirs() }
 
         try {
             val chosenTmod: File = if (isZipHeader(download.payloadFile)) {
@@ -84,7 +94,7 @@ object WorkshopContentInstaller {
                 modRepo.importModStream(stream, chosenTmod.name)
             }
 
-            modRepo.memoryStore.recordWorkshopModInstalled(
+            ServerModMemoryStore(libraryDir).recordWorkshopModInstalled(
                 modId = meta.name,
                 workshopId = download.id,
                 title = meta.cleanTitle,
@@ -92,13 +102,17 @@ object WorkshopContentInstaller {
                 isPlugin = isPlugin,
             )
 
-            if (autoEnable && meta.side.isServerRelevant) {
+            if (autoEnable && serverId != null && meta.side.isServerRelevant) {
                 modRepo.setModEnabled(meta.name, enable = true)
             }
 
             val kindLabel = if (isPlugin) "plugin" else "mod"
             return WorkshopInstallOutcome(
-                summaryMessage = if (autoEnable && meta.side.isServerRelevant) "Installed & enabled $kindLabel ${meta.cleanTitle} v${meta.version}" else "Installed $kindLabel ${meta.cleanTitle} v${meta.version} (toggle ON in Installed to activate)",
+                summaryMessage = if (autoEnable && serverId != null && meta.side.isServerRelevant) {
+                    "Installed & enabled $kindLabel ${meta.cleanTitle} v${meta.version}"
+                } else {
+                    "Added $kindLabel ${meta.cleanTitle} v${meta.version} to Shared Library"
+                },
                 installedModId = meta.name,
             )
         } finally {

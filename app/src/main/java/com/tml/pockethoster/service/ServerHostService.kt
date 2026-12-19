@@ -280,9 +280,14 @@ class ServerHostService : Service() {
             runCatching { assets.open(HideAndroidShim.ASSET_PATH) }.getOrNull()
         }
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
-        val modRepo = ModRepository(ServerRuntimePaths.modsDir(filesDir, server.id))
+        ServerRuntimePaths.migrateExistingServerModsToLibrary(filesDir)
+        val modRepo = ModRepository(
+            modsDir = ServerRuntimePaths.modsDir(filesDir, server.id),
+            libraryDir = ServerRuntimePaths.sharedModsLibraryDir(filesDir),
+        )
         modRepo.ensureEnabledFileExists()
         val enabledMods = modRepo.readEnabledIds()
+        modRepo.syncEnabledModsToServerDir(enabledMods)
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)

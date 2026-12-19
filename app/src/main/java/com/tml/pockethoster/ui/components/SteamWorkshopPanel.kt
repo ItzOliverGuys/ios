@@ -95,7 +95,9 @@ enum class PluginSubCategory(
     val appId: Int,
     val categoryTag: String,
 ) {
-    SERVER_PLUGINS("Server Plugins", WorkshopBridgeClient.APP_TMODLOADER, "@server-plugins"),
+    SERVER_PLUGINS("Server Plugins", WorkshopBridgeClient.APP_TMODLOADER, "Utilities"),
+    SERVER_SIDE("Server-Side", WorkshopBridgeClient.APP_TMODLOADER, "Server"),
+    LIBRARIES("Libraries", WorkshopBridgeClient.APP_TMODLOADER, "Library"),
     WORLDS("Workshop Worlds", WorkshopBridgeClient.APP_TERRARIA, "@terraria-worlds"),
     RESOURCE_PACKS("Resource Packs", WorkshopBridgeClient.APP_TERRARIA, "@terraria-packs"),
 }
@@ -114,8 +116,9 @@ private val SortOptions = listOf(
 @Composable
 fun SteamWorkshopPanel(
     mode: WorkshopBrowseMode,
-    server: ServerConfig,
+    server: ServerConfig?,
     serverMemory: ServerModMemoryState,
+    libraryMemory: ServerModMemoryState = ServerModMemoryState(),
     installedModIdsLower: Set<String>,
     linuxReady: Boolean,
     onImportLocalPlugin: (() -> Unit)? = null,
@@ -152,7 +155,7 @@ fun SteamWorkshopPanel(
         pluginCategory.appId
     }
     val activeCategory = if (mode == WorkshopBrowseMode.MODS) null else pluginCategory.categoryTag
-    val isPluginInstall = mode == WorkshopBrowseMode.PLUGINS && pluginCategory == PluginSubCategory.SERVER_PLUGINS
+    val isPluginInstall = mode == WorkshopBrowseMode.PLUGINS && activeAppId == WorkshopBridgeClient.APP_TMODLOADER
 
     val bridgeBundled = remember(context) { WorkshopBridgeClient.isBridgeBundled(context) }
 
@@ -191,6 +194,11 @@ fun SteamWorkshopPanel(
     }
 
     fun startDownload(item: WorkshopItemSummary, includeDependencies: Boolean) {
+        val requiresServer = item.appId == WorkshopBridgeClient.APP_TERRARIA
+        if (requiresServer && server == null) {
+            downloadStatus = "Create a server first (+) to install Workshop worlds or resource packs."
+            return
+        }
         if (downloadingId != null) return
         scope.launch {
             downloadingId = item.id
@@ -203,7 +211,7 @@ fun SteamWorkshopPanel(
                     if (includeDependencies && item.appId == WorkshopBridgeClient.APP_TMODLOADER) {
                         val depIds = item.dependencyIds.distinct()
                         for ((idx, depId) in depIds.withIndex()) {
-                            if (serverMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId)) {
+                            if (libraryMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId) || serverMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId)) {
                                 continue
                             }
                             downloadStatus = "Downloading dependency ${idx + 1}/${depIds.size} (#$depId)..."
@@ -214,7 +222,7 @@ fun SteamWorkshopPanel(
                             val depRes = WorkshopContentInstaller.installForServer(
                                 context = context,
                                 filesDir = context.filesDir,
-                                serverId = server.id,
+                                serverId = server?.id,
                                 download = depDl,
                                 isPlugin = false,
                                 autoEnable = false,
@@ -230,7 +238,7 @@ fun SteamWorkshopPanel(
                     val mainRes = WorkshopContentInstaller.installForServer(
                         context = context,
                         filesDir = context.filesDir,
-                        serverId = server.id,
+                        serverId = server?.id,
                         download = mainDl,
                         isPlugin = isPluginInstall,
                         autoEnable = false,
@@ -242,7 +250,7 @@ fun SteamWorkshopPanel(
             downloadingId = null
             downloadProgress = 0f
             outcome.onSuccess { summary ->
-                downloadStatus = "$summary → ${server.name}"
+                downloadStatus = if (item.appId == WorkshopBridgeClient.APP_TMODLOADER) summary else "$summary → ${server?.name.orEmpty()}"
                 onItemInstalled(summary)
             }.onFailure { err ->
                 downloadStatus = "Download failed: ${err.message}"
@@ -284,7 +292,11 @@ fun SteamWorkshopPanel(
                         color = Color(0xFFEAF4FF),
                     )
                     Text(
-                        text = "Installs directly into '${server.name}' (anonymous Steam session)",
+                        text = when {
+                            activeAppId == WorkshopBridgeClient.APP_TMODLOADER -> "Saves to Shared Mod Library · toggle ON per server"
+                            server != null -> "Installs directly into '${server.name}' (anonymous Steam session)"
+                            else -> "Browse only · create a server (+) to install worlds or packs"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = SteamBlueAccent,
                         maxLines = 1,
@@ -523,12 +535,15 @@ fun SteamWorkshopPanel(
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     items(items, key = { "${it.appId}:${it.id}" }) { item ->
-                        val isInstalledOnThisServer = serverMemory.isWorkshopItemInstalled(item.appId, item.id) ||
+                        val isInstalledInLibrary = libraryMemory.isWorkshopItemInstalled(item.appId, item.id) ||
+                            serverMemory.isWorkshopItemInstalled(item.appId, item.id) ||
                             (item.internalName.isNotBlank() &&
                                 item.internalName.lowercase(Locale.US) in installedModIdsLower)
+                        val itemCanInstall = item.appId == WorkshopBridgeClient.APP_TMODLOADER || server != null
                         WorkshopItemCard(
                             item = item,
-                            isInstalledOnServer = isInstalledOnThisServer,
+                            isInstalledOnServer = isInstalledInLibrary,
+                            canInstall = itemCanInstall,
                             isDownloading = downloadingId == item.id,
                             anyDownloading = downloadingId != null,
                             onDownload = { startDownload(item, includeDependencies = true) },
@@ -583,12 +598,18 @@ fun SteamWorkshopPanel(
 
     val activeDetail = inspectingItem
     if (activeDetail != null) {
-        val installed = serverMemory.isWorkshopItemInstalled(activeDetail.appId, activeDetail.id) ||
+        val installed = libraryMemory.isWorkshopItemInstalled(activeDetail.appId, activeDetail.id) ||
+            serverMemory.isWorkshopItemInstalled(activeDetail.appId, activeDetail.id) ||
             (activeDetail.internalName.isNotBlank() &&
                 activeDetail.internalName.lowercase(Locale.US) in installedModIdsLower)
+        val detailTargetLabel = if (activeDetail.appId == WorkshopBridgeClient.APP_TMODLOADER) {
+            "Shared Library"
+        } else {
+            server?.name
+        }
         WorkshopDetailSheet(
             item = activeDetail,
-            serverName = server.name,
+            targetLabel = detailTargetLabel,
             isInstalled = installed,
             isLoadingDetails = inspectingDetailsLoading,
             isDownloading = downloadingId == activeDetail.id,
@@ -607,6 +628,7 @@ fun SteamWorkshopPanel(
 private fun WorkshopItemCard(
     item: WorkshopItemSummary,
     isInstalledOnServer: Boolean,
+    canInstall: Boolean,
     isDownloading: Boolean,
     anyDownloading: Boolean,
     onDownload: () -> Unit,
@@ -731,12 +753,12 @@ private fun WorkshopItemCard(
                 } else {
                     Button(
                         onClick = onDownload,
-                        enabled = !anyDownloading,
+                        enabled = canInstall && !anyDownloading,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("Install")
+                        Text(if (canInstall) "Install" else "Need Server")
                     }
                 }
             }
@@ -748,7 +770,7 @@ private fun WorkshopItemCard(
 @Composable
 private fun WorkshopDetailSheet(
     item: WorkshopItemSummary,
-    serverName: String,
+    targetLabel: String?,
     isInstalled: Boolean,
     isLoadingDetails: Boolean,
     isDownloading: Boolean,
@@ -862,16 +884,16 @@ private fun WorkshopDetailSheet(
             if (item.dependencyIds.isNotEmpty()) {
                 Button(
                     onClick = { onDownload(true) },
-                    enabled = !anyDownloading && !isDownloading,
+                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Install with ${item.dependencyIds.size} Dependency(s) → $serverName")
+                    Text(if (targetLabel != null) "Install with ${item.dependencyIds.size} Dependency(s) → $targetLabel" else "Create a server (+) to install")
                 }
                 OutlinedButton(
                     onClick = { onDownload(false) },
-                    enabled = !anyDownloading && !isDownloading,
+                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (isInstalled) "Reinstall Mod Only" else "Install Mod Only")
@@ -879,12 +901,12 @@ private fun WorkshopDetailSheet(
             } else {
                 Button(
                     onClick = { onDownload(false) },
-                    enabled = !anyDownloading && !isDownloading,
+                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isInstalled) "Reinstall to $serverName" else "Install to $serverName")
+                    Text(when { targetLabel == null -> "Create a server (+) to install"; isInstalled -> "Reinstall to $targetLabel"; else -> "Install to $targetLabel" })
                 }
             }
         }

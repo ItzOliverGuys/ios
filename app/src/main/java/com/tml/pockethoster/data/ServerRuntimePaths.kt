@@ -3,15 +3,20 @@ package com.tml.pockethoster.data
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Resolves runtime, world, mod, plugin, and log paths inside Oliver's [PrivateServerStorage]
- * layout (`<filesDir>/servers/<serverId>/`).
+ * layout (`<filesDir>/servers/<serverId>/`), plus the app-wide shared mod library
+ * (`<filesDir>/mods-library/`).
  *
- * Subdirectories are created lazily on demand (when managing mods or starting a server) so
- * newly created server folders stay empty until used, preserving all storage & provider invariants.
+ * Subdirectories under `servers/<serverId>/` are created lazily on demand so newly created server
+ * folders stay empty until used, preserving all storage & provider invariants.
  */
 object ServerRuntimePaths {
+    fun sharedModsLibraryDir(filesDir: File): File =
+        File(filesDir, "mods-library")
+
     fun serverDir(filesDir: File, serverId: String): File =
         File(PrivateServerStorage.serversDir(filesDir), serverId)
 
@@ -42,6 +47,69 @@ object ServerRuntimePaths {
         pluginsDir(filesDir, serverId).mkdirs()
         resourcePacksDir(filesDir, serverId).mkdirs()
         logsDir(filesDir, serverId).mkdirs()
+    }
+
+    /**
+     * Promotes any `.tmod` files (and their Steam Workshop / plugin metadata) previously stored
+     * inside individual `servers/<id>/SaveData/Mods/` folders into [sharedModsLibraryDir], so
+     * every server can see and toggle previously downloaded mods without re-downloading them.
+     *
+     * Never modifies any server's `enabled.json` or removes existing server files.
+     */
+    fun migrateExistingServerModsToLibrary(filesDir: File) {
+        val serversRoot = PrivateServerStorage.serversDir(filesDir)
+        if (!serversRoot.isDirectory) return
+        val libraryDir = sharedModsLibraryDir(filesDir)
+        val libraryMemory = ServerModMemoryStore(libraryDir)
+        val currentLibMem = libraryMemory.load()
+        val mergedRecords = currentLibMem.workshopRecords.toMutableMap()
+        val mergedPlugins = currentLibMem.pluginModIds.toMutableSet()
+        var memChanged = false
+
+        serversRoot.listFiles()
+            ?.filter { it.isDirectory && !FileTrees.isSymlink(it) }
+            ?.forEach { srvDir ->
+                val srvModsDir = File(File(srvDir, "SaveData"), "Mods")
+                if (!srvModsDir.isDirectory) return@forEach
+
+                srvModsDir.listFiles()
+                    ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                    ?.forEach { tmod ->
+                        libraryDir.mkdirs()
+                        val target = File(libraryDir, tmod.name)
+                        if (!target.isFile || target.length() != tmod.length()) {
+                            runCatching {
+                                if (target.exists()) target.delete()
+                                Files.createLink(target.toPath(), tmod.toPath())
+                            }.onFailure {
+                                runCatching { tmod.copyTo(target, overwrite = true) }
+                            }
+                        }
+                    }
+
+                val srvMem = ServerModMemoryStore(srvModsDir).load()
+                srvMem.workshopRecords.forEach { (k, rec) ->
+                    if (!mergedRecords.containsKey(k)) {
+                        mergedRecords[k] = rec
+                        memChanged = true
+                    }
+                }
+                srvMem.pluginModIds.forEach { pid ->
+                    if (mergedPlugins.add(pid)) {
+                        memChanged = true
+                    }
+                }
+            }
+
+        if (memChanged) {
+            libraryDir.mkdirs()
+            libraryMemory.save(
+                currentLibMem.copy(
+                    workshopRecords = mergedRecords,
+                    pluginModIds = mergedPlugins,
+                ),
+            )
+        }
     }
 
     /**

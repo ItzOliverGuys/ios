@@ -62,9 +62,10 @@ internal static class WorkshopService
             search_text = query.Search?.Trim() ?? "",
         };
 
-        string[]? categoryGroup = (query.AppId, query.Category) switch
+        // Terraria (App 105600) uses union-of-tags groups; tModLoader (App 1281930) intersects
+        // the version tag ("1.4.4") with the selected category tag ("Utilities", "Server", "Library").
+        string[]? terrariaGroup = (query.AppId, query.Category) switch
         {
-            (1281930, "@server-plugins") => ["Utilities", "Quality of Life", "Server", "NoSync", "Library"],
             (105600, "@terraria-packs") => [
                 "From Terraria Mods", "Popular Culture", "Fun/Silly", "Music",
                 "Language/Translations", "High Resolution", "Overhaul", "Tweaks", "Other Packs",
@@ -78,25 +79,26 @@ internal static class WorkshopService
             _ => null,
         };
 
-        if (categoryGroup is not null)
+        if (terrariaGroup is not null)
         {
             request.match_all_tags = false;
-            request.requiredtags.AddRange(categoryGroup);
+            request.requiredtags.AddRange(terrariaGroup);
         }
-        else if (!string.IsNullOrWhiteSpace(query.Category))
+        else
         {
-            request.requiredtags.Add(query.Category.Trim());
-        }
-
-        if (query.AppId == 1281930 && !string.IsNullOrWhiteSpace(query.Version))
-        {
-            if (categoryGroup is null)
+            request.match_all_tags = true;
+            var normalizedCategory = (query.AppId, query.Category?.Trim()) switch
+            {
+                (1281930, "@server-plugins") => "Utilities",
+                (_, var cat) => cat,
+            };
+            if (!string.IsNullOrWhiteSpace(normalizedCategory))
+            {
+                request.requiredtags.Add(normalizedCategory);
+            }
+            if (query.AppId == 1281930 && !string.IsNullOrWhiteSpace(query.Version))
             {
                 request.requiredtags.Add(query.Version.Trim());
-            }
-            else
-            {
-                request.required_kv_tags.Add(new() { key = "version", value = query.Version.Trim() });
             }
         }
 

@@ -252,7 +252,7 @@ fun MainScreen(
         }
         scope.launch {
             val report = withContext(Dispatchers.IO) {
-                runCatching { ModRepository(ServerRuntimePaths.modsDir(context.filesDir, server.id)).dependencyReport() }
+                runCatching { ModRepository(ServerRuntimePaths.modsDir(context.filesDir, server.id), ServerRuntimePaths.sharedModsLibraryDir(context.filesDir)).dependencyReport() }
                     .getOrDefault(DependencyReport.EMPTY)
             }
             if (report.hasMissing) {
@@ -344,7 +344,7 @@ fun MainScreen(
         val list = servers ?: return@LaunchedEffect
         enabledModCounts = withContext(Dispatchers.IO) {
             list.filter { it.software.supportsMods }.associate { srv ->
-                srv.id to ModRepository(ServerRuntimePaths.modsDir(context.filesDir, srv.id)).readEnabledIds().size
+                srv.id to ModRepository(ServerRuntimePaths.modsDir(context.filesDir, srv.id), ServerRuntimePaths.sharedModsLibraryDir(context.filesDir)).readEnabledIds().size
             }
         }
     }
@@ -490,7 +490,7 @@ fun MainScreen(
             onEnable = { dependency ->
                 depBusy = true
                 scope.launch {
-                    val repo = ModRepository(ServerRuntimePaths.modsDir(context.filesDir, prompt.server.id))
+                    val repo = ModRepository(ServerRuntimePaths.modsDir(context.filesDir, prompt.server.id), ServerRuntimePaths.sharedModsLibraryDir(context.filesDir))
                     val (outcome, report) = withContext(Dispatchers.IO) {
                         val outcome = runCatching { repo.setModEnabled(dependency, enable = true) }.getOrNull()
                         outcome to runCatching { repo.dependencyReport() }.getOrDefault(DependencyReport.EMPTY)

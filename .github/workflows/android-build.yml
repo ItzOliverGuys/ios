@@ -6,6 +6,12 @@ on:
   # Every pull request, including ones stacked on another phase branch.
   pull_request:
   workflow_dispatch:
+    inputs:
+      fast_arm64_only:
+        description: "Fast fork test build: ARM64 APK only (skip ARMv7 & emulator)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -239,9 +245,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - abi: arm64-v8a
-          - abi: armeabi-v7a
+        abi: ${{ fromJson(github.event_name == 'workflow_dispatch' && inputs.fast_arm64_only && '["arm64-v8a"]' || '["arm64-v8a","armeabi-v7a"]') }}
 
     steps:
       - name: Checkout repository
@@ -358,6 +362,7 @@ jobs:
   instrumented-tests:
     name: Instrumented tests (emulator)
     needs: [unit-tests, proot, runtime-check, hide-android, rust-ui]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fast_arm64_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

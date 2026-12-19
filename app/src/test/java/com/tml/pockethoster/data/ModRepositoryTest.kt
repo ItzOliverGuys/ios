@@ -159,6 +159,49 @@ class ModRepositoryTest {
         assertEquals(listOf("CalamityMod", "HEROsMod"), repoA.readEnabledIds())
     }
 
+
+    @Test
+    fun sharedModLibraryIsVisibleAcrossServersWithIndependentActiveSelection() {
+        val sharedLibrary = tempFolder.newFolder("SharedModsLibrary")
+        val serverAMods = tempFolder.newFolder("SharedServerA_Mods")
+        val serverBMods = tempFolder.newFolder("SharedServerB_Mods")
+
+        writeSyntheticTmod(sharedLibrary, name = "PerformanceFixes", version = "1.8.1", displayName = "Performance Fixes", side = ModSide.BOTH)
+        writeSyntheticTmod(sharedLibrary, name = "CalamityMod", version = "2.0.4", displayName = "Calamity Mod", side = ModSide.BOTH)
+
+        val repoA = ModRepository(serverAMods, sharedLibrary)
+        val repoB = ModRepository(serverBMods, sharedLibrary)
+
+        // Both servers see all library mods without re-downloading, and start with 0 enabled
+        assertEquals(listOf("CalamityMod", "PerformanceFixes"), repoA.listMods().map { it.id }.sorted())
+        assertEquals(listOf("CalamityMod", "PerformanceFixes"), repoB.listMods().map { it.id }.sorted())
+        assertTrue(repoA.readEnabledIds().isEmpty())
+        assertTrue(repoB.readEnabledIds().isEmpty())
+
+        // Enabling PerformanceFixes on Server A activates & materializes it ONLY in Server A
+        assertTrue(repoA.setModEnabled("PerformanceFixes", true).succeeded)
+        assertEquals(listOf("PerformanceFixes"), repoA.readEnabledIds())
+        assertTrue(File(serverAMods, "PerformanceFixes.tmod").isFile)
+        assertFalse(File(serverAMods, "CalamityMod.tmod").isFile)
+
+        // Server B still sees both mods in its list, with BOTH disabled and neither materialized
+        assertTrue(repoB.readEnabledIds().isEmpty())
+        assertTrue(repoB.listMods().none { it.enabled })
+        assertFalse(File(serverBMods, "PerformanceFixes.tmod").isFile)
+
+        // Enabling CalamityMod on Server B does NOT affect Server A
+        assertTrue(repoB.setModEnabled("CalamityMod", true).succeeded)
+        assertEquals(listOf("CalamityMod"), repoB.readEnabledIds())
+        assertTrue(File(serverBMods, "CalamityMod.tmod").isFile)
+        assertEquals(listOf("PerformanceFixes"), repoA.readEnabledIds())
+
+        // Disabling on Server A removes Server A's local copy while keeping the mod in the shared library
+        assertTrue(repoA.setModEnabled("PerformanceFixes", false).succeeded)
+        assertFalse(File(serverAMods, "PerformanceFixes.tmod").isFile)
+        assertTrue(File(sharedLibrary, "PerformanceFixes.tmod").isFile)
+        assertEquals(2, repoA.listMods().size)
+    }
+
     private fun writeSyntheticTmod(
         dir: File,
         name: String,

@@ -355,7 +355,7 @@ private fun ServerSettingsPages(
         if (server.software.supportsMods) {
             modCounts = withContext(Dispatchers.IO) {
                 runCatching {
-                    val mods = ModRepository(ServerRuntimePaths.modsDir(context.filesDir, server.id))
+                    val mods = ModRepository(ServerRuntimePaths.modsDir(context.filesDir, server.id), ServerRuntimePaths.sharedModsLibraryDir(context.filesDir))
                     mods.listMods().size to mods.readEnabledIds().size
                 }.getOrDefault(0 to 0)
             }
