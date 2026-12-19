@@ -121,7 +121,6 @@ import com.tml.pockethoster.data.describeFailures
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.ui.components.EmptyState
-import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
@@ -185,7 +184,6 @@ fun FilesScreen(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        GridBackground(modifier = Modifier.matchParentSize())
         when {
             openServer != null -> key(openServer.id) {
                 ServerFilesBrowser(

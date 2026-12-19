@@ -31,14 +31,12 @@ app/src/main/java/com/tml/pockethoster/
 
 ## Navigation performance note
 
-The first visit to each bottom-navigation tab can feel slightly slower than later visits. This is expected one-time warm-up in the debug build, not expensive app initialization:
+All four bottom-navigation destinations are composed together at startup and kept alive in place:
 
-- No screens perform I/O, networking, heavy calculations, bitmap decoding or background work during composition.
-- Each destination is composed for the first time when selected, loading its Compose classes, Material icons and Canvas drawing path on demand.
-- The bottom bar and theme recompose with trivial work (four tabs, the Create action and preallocated color schemes); there are no recomposition loops or animations.
-- Later switches are faster because ART JIT compilation and Compose/Material caches are warm. Release builds with R8 are faster still.
-
-Tab state is preserved with `rememberSaveable` and `SaveableStateHolder`; composition is intentionally not kept alive for every tab to avoid holding every screen in memory.
+- Switching tabs only changes which composed destination is drawn, receives input and is exposed to accessibility. First clicks no longer load screen classes, build icons or run debug-build JIT on demand.
+- `GridBackground` is mounted once in `MainScreen`, so switching tabs does not recreate its canvases or restart the Liquid Glass animation loop.
+- Hidden tabs skip drawing and semantics, block no touches because the selected tab's full-size layer is on top, and have focus cleared when leaving a tab.
+- Tab scroll/text state still survives configuration changes through `rememberSaveable` and `SaveableStateHolder`.
 
 ## Building
 
@@ -46,7 +44,7 @@ The project is built in CI with GitHub Actions (`.github/workflows/android-build
 
 - Every push to `main` and pull request targeting `main`
 - Manual runs via `workflow_dispatch`
-- Output artifact: `tML-Pocket-Hoster-debug` (contains `app-debug.apk`)
+- Output artifacts (raw `.apk` files, not zipped): `tML-Pocket-Hoster-arm64-v8a-debug.apk` and `tML-Pocket-Hoster-armeabi-v7a-debug.apk`
 
 Local build requires JDK 17 and the Android SDK (API 36):
 

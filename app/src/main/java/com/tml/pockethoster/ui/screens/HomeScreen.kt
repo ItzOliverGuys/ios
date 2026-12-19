@@ -40,7 +40,6 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeSnapshot
-import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ServerCard
 
 @Composable
@@ -59,7 +58,6 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        GridBackground(modifier = Modifier.matchParentSize())
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 680.dp)

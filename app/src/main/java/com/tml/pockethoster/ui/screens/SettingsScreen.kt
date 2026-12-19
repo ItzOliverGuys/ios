@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.runtime.CoreClrRuntimeStatus
-import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
@@ -65,7 +64,6 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        GridBackground(modifier = Modifier.matchParentSize())
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 680.dp)

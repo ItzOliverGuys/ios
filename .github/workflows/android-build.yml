@@ -48,9 +48,7 @@ jobs:
       matrix:
         include:
           - abi: arm64-v8a
-            artifact: tML-Pocket-Hoster-arm64-v8a-debug
           - abi: armeabi-v7a
-            artifact: tML-Pocket-Hoster-armeabi-v7a-debug
 
     steps:
       - name: Checkout repository
@@ -88,11 +86,17 @@ jobs:
           BUNDLE="${{ inputs.bundle_coreclr || 'false' }}"
           ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }} -PbundleCoreClr="${BUNDLE}"
 
+      - name: Prepare APK artifact
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            "tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: app/build/outputs/apk/debug/*.apk
+          name: tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk
+          path: tML-Pocket-Hoster-${{ matrix.abi }}-debug.apk
+          archive: false
           if-no-files-found: error
 
   instrumented-tests:

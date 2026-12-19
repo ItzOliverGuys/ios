@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,9 +46,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +74,7 @@ import com.tml.pockethoster.runtime.RuntimeEnvironment
 import com.tml.pockethoster.runtime.TmlPackageManager
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeController
+import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CoreClrRuntimeScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
@@ -401,75 +409,113 @@ fun MainScreen(
             ?: serverList.firstOrNull()
     }
 
+    val focusManager = LocalFocusManager.current
+
     // Oliver's EXACT 4-tab Scaffold + FloatingBottomNav (Home, Console, (+), Files, Profile)
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            FloatingBottomNav(
-                selectedTab = selectedTab,
-                onSelect = { selectedTab = it },
-                onCreate = { showCreate = true },
-            )
-        },
-    ) { innerPadding ->
-        stateHolder.SaveableStateProvider(selectedTab.name) {
-            val screenModifier = Modifier.padding(innerPadding)
-            when (selectedTab) {
-                MainTab.Home -> HomeScreen(
-                    servers = servers,
-                    loadFailed = loadFailed,
-                    onOpenServer = { selectedServerId = it.id },
-                    onOpenFiles = { server ->
-                        filesServerId = server.id
-                        selectedTab = MainTab.Files
+    Box(modifier = modifier.fillMaxSize()) {
+        // One shared backdrop: switching tabs must not tear down and restart the Liquid Glass loop.
+        GridBackground(modifier = Modifier.matchParentSize())
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            bottomBar = {
+                FloatingBottomNav(
+                    selectedTab = selectedTab,
+                    onSelect = { tab ->
+                        if (tab != selectedTab) focusManager.clearFocus()
+                        selectedTab = tab
                     },
-                    onOpenServerSettings = { selectedSettingsServerId = it.id },
-                    runtimeSnapshot = runtimeSnapshot,
-                    coreClrReady = runtimeStatus.isCoreClrReady,
-                    hasTmlInstalled = installedTmlVersions.isNotEmpty(),
-                    modifier = screenModifier,
+                    onCreate = { showCreate = true },
                 )
-                MainTab.Console -> ConsoleScreen(
-                    servers = serverList,
-                    selectedServer = activeConsoleServer,
-                    onSelectServer = { consoleServerId = it.id },
-                    runtimeSnapshot = runtimeSnapshot,
-                    coreClrReady = runtimeStatus.isCoreClrReady,
-                    hasTmlInstalled = installedTmlVersions.isNotEmpty(),
-                    onOpenMods = { server ->
-                        modsServerId = server.id
-                        showModsScreen = true
-                    },
-                    onOpenCoreClrSetup = { showCoreClrRuntime = true },
-                    onStartServer = ::requestStartServer,
-                    onStopServer = { runtimeController.stopServer() },
-                    onForceKillServer = { runtimeController.forceKillServer() },
-                    onSendCommand = { runtimeController.sendCommand(it) },
-                    onClearConsole = { runtimeController.clearLocalConsole() },
-                    modifier = screenModifier,
-                )
-                MainTab.Files -> FilesScreen(
-                    storage = storage,
-                    migration = migration,
-                    servers = servers,
-                    openServerId = filesServerId,
-                    onOpenServer = { filesServerId = it },
-                    migrationRevision = migrationRevision,
-                    modifier = screenModifier,
-                )
-                MainTab.Settings -> SettingsScreen(
-                    appearance = appearance,
-                    onAppearanceChange = onAppearanceChange,
-                    runtimeStatus = runtimeStatus,
-                    onOpenInstallations = { showInstallations = true },
-                    onOpenModsWorkshop = {
-                        modsServerId = modsServerId ?: serverList.firstOrNull()?.id
-                        showModsScreen = true
-                    },
-                    onOpenCoreClrRuntime = { showCoreClrRuntime = true },
-                    modifier = screenModifier,
-                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                // Keep every tab composition alive after startup so the first click does not pay
+                // debug-build class loading/JIT. Only the selected tab is drawn, hit-tested and
+                // exposed to accessibility; the rest stay composed off-screen in the same box.
+                MainTab.entries.forEach { tab ->
+                    val active = tab == selectedTab
+                    key(tab) {
+                        stateHolder.SaveableStateProvider(tab.name) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (active) 1f else 0f)
+                                    .then(
+                                        if (active) {
+                                            Modifier.pointerInput(Unit) {
+                                                // Blocks pointer hits from reaching hidden tabs below.
+                                                awaitPointerEventScope {
+                                                    while (true) awaitPointerEvent()
+                                                }
+                                            }
+                                        } else {
+                                            Modifier
+                                                .drawWithContent { /* hidden tab: skip drawing */ }
+                                                .clearAndSetSemantics {}
+                                        },
+                                    ),
+                            ) {
+                                when (tab) {
+                                    MainTab.Home -> HomeScreen(
+                                        servers = servers,
+                                        loadFailed = loadFailed,
+                                        onOpenServer = { selectedServerId = it.id },
+                                        onOpenFiles = { server ->
+                                            filesServerId = server.id
+                                            selectedTab = MainTab.Files
+                                        },
+                                        onOpenServerSettings = { selectedSettingsServerId = it.id },
+                                        runtimeSnapshot = runtimeSnapshot,
+                                        coreClrReady = runtimeStatus.isCoreClrReady,
+                                        hasTmlInstalled = installedTmlVersions.isNotEmpty(),
+                                    )
+                                    MainTab.Console -> ConsoleScreen(
+                                        servers = serverList,
+                                        selectedServer = activeConsoleServer,
+                                        onSelectServer = { consoleServerId = it.id },
+                                        runtimeSnapshot = runtimeSnapshot,
+                                        coreClrReady = runtimeStatus.isCoreClrReady,
+                                        hasTmlInstalled = installedTmlVersions.isNotEmpty(),
+                                        onOpenMods = { server ->
+                                            modsServerId = server.id
+                                            showModsScreen = true
+                                        },
+                                        onOpenCoreClrSetup = { showCoreClrRuntime = true },
+                                        onStartServer = ::requestStartServer,
+                                        onStopServer = { runtimeController.stopServer() },
+                                        onForceKillServer = { runtimeController.forceKillServer() },
+                                        onSendCommand = { runtimeController.sendCommand(it) },
+                                        onClearConsole = { runtimeController.clearLocalConsole() },
+                                    )
+                                    MainTab.Files -> FilesScreen(
+                                        storage = storage,
+                                        migration = migration,
+                                        servers = servers,
+                                        openServerId = filesServerId,
+                                        onOpenServer = { filesServerId = it },
+                                        migrationRevision = migrationRevision,
+                                    )
+                                    MainTab.Settings -> SettingsScreen(
+                                        appearance = appearance,
+                                        onAppearanceChange = onAppearanceChange,
+                                        runtimeStatus = runtimeStatus,
+                                        onOpenInstallations = { showInstallations = true },
+                                        onOpenModsWorkshop = {
+                                            modsServerId = modsServerId ?: serverList.firstOrNull()?.id
+                                            showModsScreen = true
+                                        },
+                                        onOpenCoreClrRuntime = { showCoreClrRuntime = true },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

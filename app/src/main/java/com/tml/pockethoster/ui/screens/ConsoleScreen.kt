@@ -68,7 +68,6 @@ import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeSnapshot
 import com.tml.pockethoster.ui.components.EmptyState
-import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ScreenHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,7 +135,6 @@ fun ConsoleScreen(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        GridBackground(modifier = Modifier.matchParentSize())
         Column(
             modifier = Modifier
                 .widthIn(max = 680.dp)
