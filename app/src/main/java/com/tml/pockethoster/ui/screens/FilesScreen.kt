@@ -598,6 +598,8 @@ private fun ServerFilesBrowser(
     var loadFailed by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
     var sortMode by rememberSaveable { mutableStateOf(FileSortMode.Name) }
+    // Compact list view (FilesCompactView.kt), kept across launches.
+    var compactView by remember { mutableStateOf(FilesViewPreference.isCompact(context)) }
 
     var query by rememberSaveable { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
@@ -894,6 +896,10 @@ private fun ServerFilesBrowser(
                             )
                         }
                     }
+                    CompactViewToggle(compact = compactView, enabled = true) {
+                        compactView = !compactView
+                        FilesViewPreference.setCompact(context, compactView)
+                    }
                     IconButton(onClick = { refreshKey += 1 }, enabled = !busy) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
@@ -979,12 +985,13 @@ private fun ServerFilesBrowser(
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compactView) 4.dp else 8.dp),
                     ) {
                         items(sortedEntries, key = { it.document.id }) { entry ->
                             val name = entry.document.name
                             val selected = name in selection
                             FileRow(
+                                compact = compactView,
                                 entry = entry,
                                 selected = selected,
                                 selectionMode = inSelection,
@@ -1647,7 +1654,12 @@ private fun FileRow(
     onLongClick: (() -> Unit)?,
     onMore: (() -> Unit)?,
     detailOverride: String? = null,
+    compact: Boolean = false,
 ) {
+    if (compact) {
+        CompactFileRow(entry, selected, selectionMode, onClick, onLongClick, onMore, detailOverride)
+        return
+    }
     val context = LocalContext.current
     val document = entry.document
     val primary = MaterialTheme.colorScheme.primary

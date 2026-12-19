@@ -77,6 +77,8 @@ import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.service.ServerCopyController
 import com.tml.pockethoster.service.ServerCopyStatus
 import com.tml.pockethoster.ui.components.ServerCopyUi
+import com.tml.pockethoster.install.AfterCreate
+import com.tml.pockethoster.install.CreateAutoStart
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
 import com.tml.pockethoster.install.LinuxStartGate
@@ -412,7 +414,7 @@ fun MainScreen(
         return
     }
 
-    // Overlay 4: Oliver's CreateServerScreen (preserved untouched)
+    // Overlay 4: Oliver's CreateServerScreen; a new tModLoader server starts right after Create.
     if (showCreate) {
         stateHolder.SaveableStateProvider(CREATE_STATE_KEY) {
             CreateServerScreen(
@@ -420,8 +422,45 @@ fun MainScreen(
                 onServerCreated = { created ->
                     servers = listOf(created) + (servers ?: emptyList())
                     modsRefreshTick++
-                    // Each tModLoader server gets its own full copy of the installed tModLoader.
-                    ServerCopyController.start(context, created)
+                    val after = CreateAutoStart.decide(
+                        isTModLoaderServer = created.software == ServerSoftware.TMODLOADER,
+                        startGate = LinuxSetup.startGate(
+                            isTModLoaderServer = created.software == ServerSoftware.TMODLOADER,
+                            allInstalled = linuxSetup.allInstalled,
+                            hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
+                        ),
+                        anotherServerActive = anyServerActive,
+                    )
+                    when (after) {
+                        // Same path as Start: the server service copies tModLoader into the new
+                        // server's folder (progress in the Console), then launches it.
+                        AfterCreate.START_AND_OPEN_CONSOLE -> {
+                            stateHolder.removeState(CREATE_STATE_KEY)
+                            showCreate = false
+                            consoleServerId = created.id
+                            selectedTab = MainTab.Console
+                            requestStartServer(created)
+                        }
+                        AfterCreate.OTHER_SERVER_RUNNING -> {
+                            ServerCopyController.start(context, created)
+                            stateHolder.removeState(CREATE_STATE_KEY)
+                            showCreate = false
+                            consoleServerId = created.id
+                            selectedTab = MainTab.Console
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.create_autostart_other_running, created.name),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        // The required-components dialog shows by itself; the copy still runs now.
+                        AfterCreate.SETUP_INCOMPLETE -> {
+                            ServerCopyController.start(context, created)
+                            InstallationsController.refresh(context)
+                        }
+                        AfterCreate.TMODLOADER_MISSING -> showTmlMissing = true
+                        AfterCreate.NOTHING -> Unit
+                    }
                 },
                 onDone = {
                     stateHolder.removeState(CREATE_STATE_KEY)

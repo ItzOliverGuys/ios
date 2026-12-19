@@ -5,7 +5,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -75,19 +78,51 @@ data class RunControls(
     }
 }
 
+/**
+ * The compact Start · Restart · Force stop row of the Console and Server details: all three are
+ * always shown, enabled by state. Pure, so it is unit-tested. (Home cards use [RunControls].)
+ */
+data class RunRowControls(
+    /** Only when stopped or errored. */
+    val startEnabled: Boolean,
+    /** Only while running. */
+    val restartEnabled: Boolean,
+    /** While starting, running or stopping; opens the 3-second confirmation first. */
+    val forceStopEnabled: Boolean,
+    /** A spinner with "Server starting up" / "Stopping…" under the row. */
+    val showProgress: Boolean,
+) {
+    companion object {
+        /** [isThisServer]: the running server is this one. Another server's state never applies. */
+        fun of(state: ServerRunState, isThisServer: Boolean): RunRowControls {
+            val s = if (isThisServer) state else ServerRunState.STOPPED
+            return when (s) {
+                ServerRunState.STOPPED, ServerRunState.ERROR -> RunRowControls(true, false, false, false)
+                ServerRunState.STARTING -> RunRowControls(false, false, true, true)
+                ServerRunState.RUNNING -> RunRowControls(false, true, true, false)
+                ServerRunState.STOPPING -> RunRowControls(false, false, true, true)
+            }
+        }
+    }
+}
+
 /** Danger red used for Force stop, kept readable on the dark theme. */
 private val DangerRed = Color(0xFFE5484D)
 private val DangerRedDark = Color(0xFF7A1F22)
 
 /** Small red outlined "Force stop" pill. */
 @Composable
-fun ForceStopPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ForceStopPill(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.height(32.dp),
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, DangerRed),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+        border = BorderStroke(1.dp, if (enabled) DangerRed else DangerRed.copy(alpha = 0.38f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = DangerRed,
+            disabledContentColor = DangerRed.copy(alpha = 0.38f),
+        ),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
         Text(stringResource(R.string.force_stop), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -191,8 +226,9 @@ fun ForceStopDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 }
 
 /**
- * Start, or Stop + Restart, or Force stop with progress, by state; used by Console and Server
- * details. Force stop opens [ForceStopDialog] first.
+ * Compact Start · Restart · Force stop row, used by Console and Server details. All three show
+ * at once and are enabled by [RunRowControls]; Force stop opens [ForceStopDialog] first.
+ * [startEnabled] additionally blocks Start (e.g. another server is running).
  */
 @Composable
 fun ServerRunButtons(
@@ -200,52 +236,49 @@ fun ServerRunButtons(
     isThisServer: Boolean,
     startEnabled: Boolean,
     onStart: () -> Unit,
-    onStop: () -> Unit,
     onRestart: () -> Unit,
     onForceStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val controls = RunControls.of(state, isThisServer)
+    val controls = RunRowControls.of(state, isThisServer)
     var confirmForce by remember { mutableStateOf(false) }
     // The server finished stopping on its own: the confirmation no longer applies.
-    LaunchedEffect(controls.showForceStop) { if (!controls.showForceStop) confirmForce = false }
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (controls.showStart) {
-            Button(onClick = onStart, enabled = startEnabled) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_start))
-            }
-        }
-        if (controls.showStopRestart) {
+    LaunchedEffect(controls.forceStopEnabled) { if (!controls.forceStopEnabled) confirmForce = false }
+    val compact = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Button(
-                onClick = onStop,
-                enabled = controls.stopEnabled,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                onClick = onStart,
+                enabled = controls.startEnabled && startEnabled,
+                modifier = Modifier.height(36.dp),
+                contentPadding = compact,
             ) {
-                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_stop))
+                Text(stringResource(R.string.action_start), style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onRestart,
                 enabled = controls.restartEnabled,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.height(36.dp),
+                contentPadding = compact,
             ) {
                 Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_restart))
+                Text(stringResource(R.string.action_restart), style = MaterialTheme.typography.labelLarge)
             }
+            ForceStopPill(
+                onClick = { confirmForce = true },
+                enabled = controls.forceStopEnabled,
+                modifier = Modifier.height(36.dp),
+            )
         }
-        if (controls.showForceStop) {
-            ForceStopPill(onClick = { confirmForce = true })
-        }
-        if (controls.showProgress && !controls.showStopRestart) {
-            RunProgressLine(state)
+        if (controls.showProgress) {
+            RunProgressLine(if (isThisServer) state else ServerRunState.STOPPED)
         }
     }
     if (confirmForce) {
