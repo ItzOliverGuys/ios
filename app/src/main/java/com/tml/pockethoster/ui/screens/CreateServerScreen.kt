@@ -82,10 +82,12 @@ import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
@@ -121,6 +123,9 @@ fun CreateServerScreen(
     var seed by rememberSaveable { mutableStateOf("") }
     var maxPlayersText by rememberSaveable { mutableStateOf("8") }
     var portText by rememberSaveable { mutableStateOf("7777") }
+    // RAM allocation: Automatic (nothing saved) until the user turns it off and picks a value.
+    var memoryAutomatic by rememberSaveable { mutableStateOf(true) }
+    var memoryChosenMb by rememberSaveable { mutableStateOf<Int?>(null) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
 
     var isSaving by remember { mutableStateOf(false) }
@@ -215,6 +220,7 @@ fun CreateServerScreen(
             port = port,
             linuxEnvironment = linux,
             dotnetRuntime = dotnetRuntime,
+            memoryLimitMb = if (memoryAutomatic) null else memoryChosenMb?.let(MemoryAllocation::clamp),
         )
     }
 
@@ -326,7 +332,12 @@ fun CreateServerScreen(
                             message = installMessage,
                         )
                     }
-                    2 -> MemoryStep()
+                    2 -> MemoryStep(
+                        automatic = memoryAutomatic,
+                        chosenMb = memoryChosenMb,
+                        onAutomaticChange = { memoryAutomatic = it },
+                        onChosenChange = { memoryChosenMb = it },
+                    )
                     3 -> WorldStep(
                         worldName = worldName,
                         onWorldNameChange = {
@@ -360,6 +371,7 @@ fun CreateServerScreen(
                         version = version,
                         linux = linux,
                         dotnetRuntime = dotnetRuntime,
+                        memoryLimitMb = if (memoryAutomatic) null else memoryChosenMb?.let(MemoryAllocation::clamp),
                         worldName = worldName.trim(),
                         worldSize = worldSize,
                         difficulty = difficulty,
@@ -927,10 +939,14 @@ private fun VersionStep(
     }
 }
 
+/** Memory step: the same RAM allocation control as Server settings → Performance. */
 @Composable
-private fun MemoryStep() {
-    val context = LocalContext.current
-    val totalRam = remember(context) { readTotalRamBytes(context) }
+private fun MemoryStep(
+    automatic: Boolean,
+    chosenMb: Int?,
+    onAutomaticChange: (Boolean) -> Unit,
+    onChosenChange: (Int) -> Unit,
+) {
     StepHeading(
         title = stringResource(R.string.step_memory_title),
         description = stringResource(R.string.step_memory_description),
@@ -946,29 +962,16 @@ private fun MemoryStep() {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = stringResource(R.string.memory_not_supported_title),
-                style = MaterialTheme.typography.titleMedium,
+                text = stringResource(R.string.ram_allocation_title),
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = stringResource(R.string.memory_not_supported_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (totalRam != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = stringResource(R.string.device_memory_reference, formatBytes(totalRam)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = stringResource(R.string.device_memory_caution),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            RamAllocationSetting(
+                automatic = automatic,
+                chosenMb = chosenMb,
+                enabled = true,
+                onAutomaticChange = onAutomaticChange,
+                onChosenChange = onChosenChange,
             )
         }
     }
@@ -1102,6 +1105,7 @@ private fun ReviewStep(
     version: String?,
     linux: LinuxEnvironment,
     dotnetRuntime: String?,
+    memoryLimitMb: Int?,
     worldName: String,
     worldSize: WorldSize,
     difficulty: WorldDifficulty,
@@ -1136,9 +1140,12 @@ private fun ReviewStep(
         title = stringResource(R.string.step_memory_title),
         onEdit = { onEditStep(2) },
     ) {
+        val context = LocalContext.current
+        val phoneTotal = remember(context) { readTotalRamBytes(context) }
         ReviewRow(
             stringResource(R.string.review_memory),
-            stringResource(R.string.review_not_configured),
+            memoryLimitMb?.let(MemoryAllocation::label)
+                ?: stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal))),
         )
     }
     ReviewSection(
@@ -1348,13 +1355,4 @@ private fun readTotalRamBytes(context: Context): Long? {
     val info = ActivityManager.MemoryInfo()
     activityManager.getMemoryInfo(info)
     return info.totalMem.takeIf { it > 0 }
-}
-
-private fun formatBytes(bytes: Long): String {
-    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-    return if (gb >= 1.0) {
-        String.format(java.util.Locale.US, "%.1f GB", gb)
-    } else {
-        String.format(java.util.Locale.US, "%.0f MB", bytes / (1024.0 * 1024.0))
-    }
 }

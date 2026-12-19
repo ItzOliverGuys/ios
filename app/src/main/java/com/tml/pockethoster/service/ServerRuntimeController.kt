@@ -86,21 +86,27 @@ class ServerRuntimeController(private val appContext: Context) {
         isBound = false
     }
 
-    fun startServer(serverId: String, serverName: String) {
+    /**
+     * [notice] is an optional "[Pocket Hoster]" line the service prints at the top of this run's
+     * console and log (e.g. "starting anyway with missing mod dependencies").
+     */
+    fun startServer(serverId: String, serverName: String, notice: String? = null) {
         _snapshot.value = ServerRuntimeSnapshot(
             activeServerId = serverId,
             activeServerName = serverName,
             state = ServerRunState.STARTING,
             statusDetail = "Starting…",
             startedAtMillis = System.currentTimeMillis(),
-            consoleLines = listOf(
+            consoleLines = listOfNotNull(
                 ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} Starting $serverName…"),
+                notice?.let { ConsoleLine(nowStamp(), it, true) },
             ),
         )
 
         val startIntent = Intent(appContext, ServerHostService::class.java).apply {
             action = ServerProcessProtocol.ACTION_START_SERVER
             putExtra(ServerProcessProtocol.EXTRA_SERVER_ID, serverId)
+            notice?.let { putExtra(ServerProcessProtocol.EXTRA_START_NOTICE, it) }
         }
         try {
             ContextCompat.startForegroundService(appContext, startIntent)
@@ -141,9 +147,10 @@ class ServerRuntimeController(private val appContext: Context) {
         sendToService(ServerProcessProtocol.MSG_FORCE_KILL)
     }
 
-    /** Saves and stops the running server, then starts it again. */
-    fun restartServer() {
-        sendToService(ServerProcessProtocol.MSG_RESTART)
+    /** Saves and stops the running server, then starts it again; [notice] is printed first. */
+    fun restartServer(notice: String? = null) {
+        val bundle = notice?.let { Bundle().apply { putString(ServerProcessProtocol.KEY_NOTICE, it) } }
+        sendToService(ServerProcessProtocol.MSG_RESTART, bundle)
     }
 
     /** Shows an app message in the Console without sending anything to the server. */

@@ -187,6 +187,7 @@ object TmodReader {
                 "noCompile",
                 "!playableOnPreview",
                 "translationMod",
+                "libraryMod",
                 "!hideCode",
                 "!hideResources",
                 "includeSource",

@@ -98,7 +98,11 @@ class ServerHostService : Service() {
                     if (cmd.isNotEmpty()) handleConsoleCommand(cmd)
                 }
                 ServerProcessProtocol.MSG_REQUEST_STOP -> requestGracefulStop(restart = false)
-                ServerProcessProtocol.MSG_RESTART -> requestGracefulStop(restart = true)
+                ServerProcessProtocol.MSG_RESTART -> {
+                    val notice = msg.data.getString(ServerProcessProtocol.KEY_NOTICE)
+                    if (notice != null && runningFlag.get()) appendLine(notice, isError = true)
+                    requestGracefulStop(restart = true)
+                }
                 ServerProcessProtocol.MSG_FORCE_KILL -> forceStop()
                 else -> super.handleMessage(msg)
             }
@@ -118,7 +122,8 @@ class ServerHostService : Service() {
         when (intent?.action) {
             ServerProcessProtocol.ACTION_START_SERVER -> {
                 val serverId = intent.getStringExtra(ServerProcessProtocol.EXTRA_SERVER_ID)
-                if (!serverId.isNullOrBlank()) startServerById(serverId)
+                val notice = intent.getStringExtra(ServerProcessProtocol.EXTRA_START_NOTICE)
+                if (!serverId.isNullOrBlank()) startServerById(serverId, notice)
             }
             ServerProcessProtocol.ACTION_STOP_SERVER -> requestGracefulStop(restart = false)
         }
@@ -133,7 +138,7 @@ class ServerHostService : Service() {
         super.onDestroy()
     }
 
-    private fun startServerById(serverId: String) {
+    private fun startServerById(serverId: String, notice: String? = null) {
         if (!runningFlag.compareAndSet(false, true)) {
             appendLine("$APP A server is already active.", isError = true)
             return
@@ -168,6 +173,7 @@ class ServerHostService : Service() {
         }
         acquireWakeLock()
         openLogWriter(ServerRuntimePaths.logsDir(filesDir, server.id))
+        notice?.let { appendLine(it, isError = true) }
         updateState(ServerRunState.STARTING, "Preparing the Linux environment…")
 
         serverThread = Thread({ runServerLoop(server.id) }, "PocketHoster-LinuxServer").apply {

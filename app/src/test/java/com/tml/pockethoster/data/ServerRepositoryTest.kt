@@ -577,4 +577,21 @@ class ServerRepositoryTest {
         assertEquals("", repository.setPassword(server.id, "").password)
         assertEquals("", ServerRepository(filesDir).loadServer(server.id)?.password)
     }
+
+    @Test
+    fun createServerSavesTheWizardsMemoryChoice() {
+        val filesDir = tempFolder.newFolder("files-create-ram")
+        val repository = ServerRepository(filesDir)
+
+        val automatic = repository.createServer(draft(name = "Auto"))
+        assertNull(automatic.memoryLimitMb)
+        assertNull(ServerRepository(filesDir).loadServer(automatic.id)?.memoryLimitMb)
+
+        val chosen = repository.createServer(draft(name = "Chosen").copy(memoryLimitMb = 3072))
+        assertEquals(3072, chosen.memoryLimitMb)
+        assertEquals(3072, ServerRepository(filesDir).loadServer(chosen.id)?.memoryLimitMb)
+
+        // Off-step values snap to the slider, like Server settings.
+        assertEquals(16384, repository.createServer(draft(name = "Big").copy(memoryLimitMb = 99_999)).memoryLimitMb)
+    }
 }

@@ -133,11 +133,7 @@
     <string name="version_none_installed">No installed version of %1$s was found. Go back and install it first.</string>
 
     <string name="step_memory_title">Memory</string>
-    <string name="step_memory_description">Memory limits are only offered where the runtime supports them.</string>
-    <string name="memory_not_supported_title">Memory configuration is not available yet</string>
-    <string name="memory_not_supported_description">Configuring a per-server memory limit requires a working server runtime. That runtime is not available on Android ARM64 yet, so no memory limit will be saved.</string>
-    <string name="device_memory_reference">Device total RAM: %1$s</string>
-    <string name="device_memory_caution">Android manages available memory and may reclaim it from background apps. A server configuration never guarantees that memory will be available.</string>
+    <string name="step_memory_description">Choose how much RAM this server\'s .NET runtime may use. Automatic fits most phones; you can change it later in Server settings → Performance.</string>
 
     <string name="step_world_title">World settings</string>
     <string name="step_world_description">Configure the Terraria world generated for this server.</string>
@@ -163,7 +159,6 @@
     <string name="review_linux_environment">Linux environment</string>
     <string name="review_dotnet_runtime">.NET runtime</string>
     <string name="review_memory">Memory limit</string>
-    <string name="review_not_configured">Not configured</string>
     <string name="review_random_seed">Random</string>
     <string name="runtime_create_note">Create saves the profile, copies tModLoader into the server\'s own folder and starts it. Progress shows in the Console. New servers run on Debian 13 with .NET 8, installed by the required-components dialog.</string>
     <string name="create_autostart_other_running">Another server is running, so %1$s was not started. Stop it first; one server runs at a time.</string>

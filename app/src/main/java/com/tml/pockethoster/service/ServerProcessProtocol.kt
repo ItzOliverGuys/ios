@@ -30,6 +30,8 @@ object ServerProcessProtocol {
     const val ACTION_START_SERVER = "com.tml.pockethoster.action.START_SERVER"
     const val ACTION_STOP_SERVER = "com.tml.pockethoster.action.STOP_SERVER"
     const val EXTRA_SERVER_ID = "server_id"
+    /** Optional app line shown (as an error) at the top of the new run's console. */
+    const val EXTRA_START_NOTICE = "start_notice"
 
     // Client -> Service messages
     const val MSG_SUBSCRIBE = 1
@@ -53,6 +55,8 @@ object ServerProcessProtocol {
     const val KEY_EXIT_CODE = "exitCode"
     const val KEY_HAS_EXIT_CODE = "hasExitCode"
     const val KEY_COMMAND = "command"
+    /** Optional app line for MSG_RESTART, printed before the restart begins. */
+    const val KEY_NOTICE = "notice"
     const val KEY_LINE_TEXT = "lineText"
     const val KEY_LINE_TIME = "lineTime"
     const val KEY_LINE_ERR = "lineErr"

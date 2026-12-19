@@ -110,12 +110,14 @@ fun ModsScreen(
     modifier: Modifier = Modifier,
     /** Opens straight on the Steam Workshop browser (Steam Mods) instead of Installed. */
     openOnWorkshop: Boolean = false,
+    /** Opens on Steam Mods with this search filled in (a missing dependency's name). */
+    workshopSearch: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var subTab by rememberSaveable {
-        mutableStateOf(if (openOnWorkshop) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
+        mutableStateOf(if (openOnWorkshop || workshopSearch != null) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
     }
     var mods by remember { mutableStateOf<List<InstalledModItem>>(emptyList()) }
     var packs by remember { mutableStateOf<List<ModPack>>(emptyList()) }
@@ -396,6 +398,7 @@ fun ModsScreen(
                             onModsChanged()
                         },
                         modifier = Modifier.weight(1f),
+                        initialSearch = workshopSearch,
                     )
                 }
 

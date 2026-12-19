@@ -184,7 +184,10 @@ fun ModItemCard(
     modifier: Modifier = Modifier,
 ) {
     val isCorrupt = mod.parseError != null
-    val hasMissingDeps = mod.missingRequiredDeps.isNotEmpty()
+    // Missing, too old, or (for an enabled mod) disabled required dependencies.
+    val missingDepNames = (mod.missingRequiredDeps.map { it.modId } + mod.startBlockingDeps.map { it.dependency })
+        .distinctBy { it.lowercase() }
+    val hasMissingDeps = missingDepNames.isNotEmpty()
     val isClientOnlyEnabled = mod.enabled && mod.side == ModSide.CLIENT
 
     val borderColor = when {
@@ -280,7 +283,7 @@ fun ModItemCard(
                         )
                     } else if (hasMissingDeps) {
                         StatusBadgePill(
-                            text = "Missing ${mod.missingRequiredDeps.size} dep(s)",
+                            text = "⚠ Missing ${missingDepNames.size} dep(s)",
                             container = MaterialTheme.colorScheme.errorContainer,
                             content = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -363,7 +366,7 @@ fun ModSummaryBanner(
     val enabledMods = mods.filter { it.enabled }
     val enabledBytes = enabledMods.sumOf { it.sizeBytes }
     val clientOnlyEnabled = enabledMods.count { it.side == ModSide.CLIENT }
-    val missingDepEnabled = enabledMods.count { it.missingRequiredDeps.isNotEmpty() }
+    val missingDepEnabled = enabledMods.count { it.missingRequiredDeps.isNotEmpty() || it.startBlockingDeps.isNotEmpty() }
 
     Column(
         modifier = modifier.fillMaxWidth(),

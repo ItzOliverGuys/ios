@@ -69,6 +69,8 @@ data class ServerDraft(
     val port: Int = 7777,
     val linuxEnvironment: LinuxEnvironment? = null,
     val dotnetRuntime: String? = null,
+    /** RAM allocation chosen in the wizard; null means Automatic. */
+    val memoryLimitMb: Int? = null,
 )
 
 object ServerConfigValidator {
