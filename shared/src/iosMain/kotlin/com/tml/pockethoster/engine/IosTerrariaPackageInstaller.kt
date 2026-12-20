@@ -104,7 +104,7 @@ class IosTerrariaPackageInstaller(private val paths: DarwinPaths) {
         val nsUrl = NSURL.URLWithString(url) ?: throw InstallException("Bad URL $url")
         val request = NSMutableURLRequest.requestWithURL(nsUrl)
         request.setValue(rangeHeader, forHTTPHeaderField = "Range")
-        request.timeoutInterval = 60.0
+        request.setTimeoutInterval(60.0)
         val done = dispatch_semaphore_create(0)
         var reply = Reply(0, ByteArray(0), null, "No response")
         NSURLSession.sharedSession.dataTaskWithRequest(request) { data, response, error ->

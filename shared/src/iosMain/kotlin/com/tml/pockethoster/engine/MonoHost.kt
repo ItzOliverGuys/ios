@@ -35,7 +35,7 @@ import platform.posix.write
  */
 object MonoHost {
     /** Managed code needs a deep stack; Terraria's world generation recurses a lot. */
-    private const val THREAD_STACK_BYTES = 16uL * 1024uL * 1024uL
+    private const val THREAD_STACK_BYTES = 16_777_216uL
 
     val isSimulator: Boolean get() = tph_is_simulator() == 1
 
