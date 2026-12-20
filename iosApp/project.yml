@@ -17,8 +17,6 @@ targets:
     platform: iOS
     sources:
       - path: iosApp
-    info:
-      path: iosApp/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tml.pockethoster.ios

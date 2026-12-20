@@ -159,6 +159,8 @@ jobs:
         run: |
           rm -rf ipa && mkdir -p ipa/Payload
           cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
+          # Compose Multiplatform aborts at launch without this key; make sure the plist survived generation.
+          /usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
           ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa
