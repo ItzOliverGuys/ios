@@ -469,18 +469,28 @@ class ServerRepository(
 
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
-        val preset = FrpRelayPreset.fromStorageKey(properties.getProperty(KEY_PUBLIC_IP_PRESET))
+        val rawPresetKey = properties.getProperty(KEY_PUBLIC_IP_PRESET)
+        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true)
+        val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
         val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
-        val addr = rawAddr
-            ?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null }
-            ?: preset.serverAddr
-        val controlPort = properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
-            ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
-            ?: preset.serverPort
+        val addr = if (legacyAuthorizedRelay) {
+            preset.serverAddr
+        } else {
+            rawAddr?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null } ?: preset.serverAddr
+        }
+        val controlPort = if (legacyAuthorizedRelay) {
+            preset.serverPort
+        } else {
+            properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
+                ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
+                ?: preset.serverPort
+        }
         val rawToken = properties.getProperty(KEY_PUBLIC_IP_TOKEN)
-        val token = rawToken
-            ?.takeIf { ServerConfigValidator.validateFrpToken(it) == null }
-            ?: preset.authToken
+        val token = if (legacyAuthorizedRelay) {
+            preset.authToken
+        } else {
+            rawToken?.takeIf { ServerConfigValidator.validateFrpToken(it) == null } ?: preset.authToken
+        }
         val remotePort = properties.getProperty(KEY_PUBLIC_IP_REMOTE_PORT)?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
         return PublicIpConfig(

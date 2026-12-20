@@ -38,16 +38,17 @@ class PublicIpConfigTest {
         val start = PublicIpConfig(enabled = true, remotePort = 42713)
         assertEquals("140.238.31.98:42713", start.publicEndpoint())
 
-        // 42713 is outside wo25's 32000..32499 range, so it re-rolls inside 32000..32499.
-        val wo25 = start.withPreset(FrpRelayPreset.WO25, rng)
-        assertEquals("frp.wo25.net", wo25.effectiveAddr())
-        assertEquals(27100, wo25.effectiveControlPort())
-        assertEquals("xqzr", wo25.effectiveToken())
-        assertTrue(wo25.remotePort!! in 32000..32499)
+        val highPort = PublicIpConfig(enabled = true, remotePort = 55123)
+        // 55123 is outside freefrp.net's 10001..50000 range, so it re-rolls inside 10001..50000.
+        val net = highPort.withPreset(FrpRelayPreset.FREEFRP_NET, rng)
+        assertEquals("frp.freefrp.net", net.effectiveAddr())
+        assertEquals(7000, net.effectiveControlPort())
+        assertEquals("freefrp.net", net.effectiveToken())
+        assertTrue(net.remotePort!! in 10001..50000)
 
-        // Switching to freefrp keeps 32xxx since 32000..32499 is inside 10000..60000.
-        val back = wo25.withPreset(FrpRelayPreset.FREEFRP, rng)
-        assertEquals(wo25.remotePort, back.remotePort)
+        // Switching back to freefrp.com keeps the port since 10001..50000 is inside 10000..60000.
+        val back = net.withPreset(FrpRelayPreset.FREEFRP, rng)
+        assertEquals(net.remotePort, back.remotePort)
         assertEquals("140.238.31.98", back.effectiveAddr())
     }
 
@@ -106,10 +107,10 @@ class PublicIpConfigTest {
             tml.id,
             PublicIpConfig(
                 enabled = true,
-                preset = FrpRelayPreset.WO25,
-                serverAddr = FrpRelayPreset.WO25.serverAddr,
-                serverPort = FrpRelayPreset.WO25.serverPort,
-                authToken = FrpRelayPreset.WO25.authToken,
+                preset = FrpRelayPreset.FREEFRP_NET,
+                serverAddr = FrpRelayPreset.FREEFRP_NET.serverAddr,
+                serverPort = FrpRelayPreset.FREEFRP_NET.serverPort,
+                authToken = FrpRelayPreset.FREEFRP_NET.authToken,
                 remotePort = 32147,
             ),
         )
@@ -133,8 +134,8 @@ class PublicIpConfigTest {
         assertEquals(7778, reloadedTerraria.world.port)
 
         assertTrue(reloadedTml.publicIp.enabled)
-        assertEquals(FrpRelayPreset.WO25, reloadedTml.publicIp.preset)
-        assertEquals("frp.wo25.net:32147", reloadedTml.publicIp.publicEndpoint())
+        assertEquals(FrpRelayPreset.FREEFRP_NET, reloadedTml.publicIp.preset)
+        assertEquals("frp.freefrp.net:32147", reloadedTml.publicIp.publicEndpoint())
         assertNotNull(updatedTml)
         assertNull(PublicIpConfig(enabled = true, remotePort = null).publicEndpoint())
     }

@@ -117,7 +117,7 @@ class SecurityHardeningTest {
                 name = "PublicTest",
                 software = ServerSoftware.TMODLOADER,
                 worldName = "SafeWorld",
-                publicIp = PublicIpConfig(enabled = true, preset = FrpRelayPreset.WO25, remotePort = 32111),
+                publicIp = PublicIpConfig(enabled = true, preset = FrpRelayPreset.FREEFRP_NET, remotePort = 32111),
             ),
         )
         // Tamper with server.properties directly on disk to inject quotes/newlines
@@ -128,8 +128,8 @@ class SecurityHardeningTest {
         propsFile.outputStream().use { props.store(it, null) }
 
         val reloaded = ServerRepository(filesDir).loadServer(created.id)!!
-        assertEquals(FrpRelayPreset.WO25.serverAddr, reloaded.publicIp.serverAddr)
-        assertEquals(FrpRelayPreset.WO25.authToken, reloaded.publicIp.authToken)
+        assertEquals(FrpRelayPreset.FREEFRP_NET.serverAddr, reloaded.publicIp.serverAddr)
+        assertEquals(FrpRelayPreset.FREEFRP_NET.authToken, reloaded.publicIp.authToken)
     }
 
     @Test

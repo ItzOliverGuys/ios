@@ -1271,13 +1271,13 @@ private fun WorldStep(
             }
             if (publicIpEnabled) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.WO25).forEach { preset ->
+                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.FREEFRP_NET).forEach { preset ->
                         FilterChip(
                             selected = publicIpPreset == preset,
                             onClick = { onPublicIpPresetChange(preset) },
                             label = {
                                 Text(
-                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "frp.wo25.net",
+                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "freefrp.net",
                                 )
                             },
                         )
