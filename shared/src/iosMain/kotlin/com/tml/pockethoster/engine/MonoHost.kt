@@ -29,7 +29,7 @@ import platform.posix.read
 import platform.posix.write
 
 /**
- * The embedded Mono runtime: started once per process in interpreter-only mode, then used to run
+ * The embedded Mono runtime: started once per process in interpreter mode, then used to run
  * managed entry points on a dedicated thread with a large stack. iOS allows no second process, so
  * everything runs here, in the app.
  */

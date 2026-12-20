@@ -15,16 +15,17 @@ import platform.Foundation.NSDateFormatter
 
 /**
  * The iOS hosting engine. iOS allows an app no second process (no fork/exec) and no JIT on
- * devices, so the server runs inside the app: an embedded Mono runtime in interpreter-only mode
+ * devices, so the server runs inside the app: an embedded Mono runtime in interpreter mode
  * runs PocketHost.Bootstrap.dll, which points the console at pipes the app reads and writes and
  * then runs the vanilla TerrariaServer.exe downloaded from terraria.org
  * (`-nogns -config <serverconfig>`).
  *
  * Status, honestly:
- * - Built and run in CI on the iOS simulator only. The simulator allows JIT, so a simulator run
- *   does not prove device behaviour. On a device this build reports itself unavailable: interpreter
- *   mode there needs an AOT-compiled System.Private.CoreLib and statically linked runtime, which
- *   this build does not produce yet.
+ * - Built and run in CI on the iOS simulator only. On Apple silicon this Mono build gets no
+ *   writable+executable memory (simulator or device), so it runs in MONO_AOT_MODE_INTERP with
+ *   System.Private.CoreLib AOT-compiled with --aot=interp at app build time (the image holds the
+ *   interpreter's trampolines; all managed code is still interpreted). On a device this build
+ *   still reports itself unavailable: that path has not been run on iPhone hardware yet.
  * - Vanilla Terraria only. tModLoader needs .NET 8 with JIT-generated MonoMod detours, which iOS
  *   forbids, so it is refused.
  * - The Mono runtime starts once per process and cannot be restarted; running a second server in

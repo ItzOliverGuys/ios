@@ -14,6 +14,9 @@ compilerOpts = -std=gnu11
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
+#include <errno.h>
+#include <unistd.h>
 
 #define TPH_PATH_MAX 2048
 
@@ -85,7 +88,7 @@ static void tph_mono_set_probe_dir(const char *dir) {
 }
 
 /**
- * Starts the Mono runtime once per process, in interpreter-only mode (no JIT), with invariant
+ * Starts the Mono runtime once per process in interpreter mode (no JIT; see the execution-mode note below), with invariant
  * globalization. [bcl_dir] holds System.Private.CoreLib.dll and the rest of the base class library;
  * [native_dirs] is where the System.*.Native libraries are (NATIVE_DLL_SEARCH_DIRECTORIES).
  * Returns 0 on success, -1 on failure (see tph_last_error). Safe to call again: later calls do nothing.
@@ -121,7 +124,41 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
         native_dirs,
     };
     monovm_initialize(3, keys, values);
-    mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP_ONLY);
+
+    /*
+     * Execution mode. MONO_AOT_MODE_INTERP_ONLY makes the runtime generate its trampolines at run
+     * time in writable+executable memory (mono_global_codeman_reserve), which Apple silicon
+     * refuses to this Mono build on the simulator and on devices: mmap(RWX) fails and the
+     * runtime asserts at mini-runtime.c ("condition `ptr' not met"). .NET's own iOS setup is
+     * MONO_AOT_MODE_INTERP with System.Private.CoreLib compiled by the AOT cross compiler with
+     * --aot=interp: the trampolines and wrappers come from that image and every managed method
+     * still runs in the interpreter. The app build places the image next to CoreLib as
+     * System.Private.CoreLib.dll.dylib, where Mono's AOT loader looks for it.
+     */
+    char corelib_aot[TPH_PATH_MAX];
+    snprintf(corelib_aot, sizeof(corelib_aot), "%s.dylib", corelib);
+    if (stat(corelib_aot, &st) == 0) {
+        fprintf(stderr, "[tph-mono] execution mode: interpreter with AOT-compiled CoreLib (MONO_AOT_MODE_INTERP)\n");
+        mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP);
+    } else {
+        /* No CoreLib image: interpreter-only works only where writable+executable memory is allowed. */
+        size_t page = (size_t)getpagesize();
+        void *probe = mmap(NULL, page, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (probe == MAP_FAILED) {
+            int err = errno;
+            char message[512];
+            snprintf(message, sizeof(message),
+                     "This build has no AOT-compiled System.Private.CoreLib (System.Private.CoreLib.dll.dylib), and this "
+                     "system refuses writable+executable memory (mmap errno %d), so the interpreter cannot start", err);
+            fprintf(stderr, "[tph-mono] %s\n", message);
+            tph_set_error(message);
+            pthread_mutex_unlock(&tph_lock);
+            return -1;
+        }
+        munmap(probe, page);
+        fprintf(stderr, "[tph-mono] execution mode: interpreter only (MONO_AOT_MODE_INTERP_ONLY), no CoreLib AOT image\n");
+        mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP_ONLY);
+    }
     mono_install_assembly_preload_hook(tph_preload_hook, NULL);
     mono_install_unhandled_exception_hook(tph_unhandled_exception, NULL);
     mono_trace_set_log_handler(tph_log_handler, NULL);

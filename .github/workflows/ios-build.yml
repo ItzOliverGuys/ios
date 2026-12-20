@@ -101,6 +101,8 @@ jobs:
           ls "$APP" "$APP/Frameworks" | head -50
           test -f "$APP/dotnet/System.Private.CoreLib.dll"
           test -f "$APP/dotnet/PocketHost.Bootstrap.dll"
+          # CoreLib AOT image (--aot=interp): the interpreter's trampolines on Apple silicon.
+          test -f "$APP/dotnet/System.Private.CoreLib.dll.dylib"
           test -f "$APP/Frameworks/libmonosgen-2.0.dylib"
           # Nothing from Terraria may be in the bundle.
           ! find "$APP" -iname 'Terraria*' -o -iname 'FNA*' | grep .

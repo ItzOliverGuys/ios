@@ -12,11 +12,11 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.posix.sleep
 
 /**
- * Proves the embedded runtime end to end without Terraria: starts Mono in interpreter-only mode,
+ * Proves the embedded runtime end to end without Terraria: starts Mono in interpreter mode,
  * runs PocketHost.Bootstrap.dll's self-test (managed code, console out through a pipe, one line
  * read back from a stdin pipe) and checks what it printed. CI launches the app on the iOS
- * simulator with `--tph-selftest` to run it. The simulator allows JIT, so passing here does not
- * prove the same works on a device.
+ * simulator with `--tph-selftest` to run it. Passing on the simulator does not prove the same
+ * works on a device.
  */
 object DarwinSelfTest {
     const val LAUNCH_ARGUMENT = "--tph-selftest"

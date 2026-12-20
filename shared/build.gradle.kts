@@ -32,9 +32,10 @@ monoRids.forEach { (targetName, rid) ->
     val taskName = "downloadMonoRuntime" + targetName.replaceFirstChar { it.uppercase() }
     tasks.register(taskName) {
         group = "mono"
-        description = "Downloads and unpacks the Mono runtime pack $monoPackVersion for $rid."
+        description = "Downloads and unpacks the Mono runtime pack $monoPackVersion for $rid, and its AOT cross compiler."
         val outDir = monoPackDir(rid)
-        val marker = File(outDir, ".complete-$monoPackVersion")
+        // v2: the pack folder also holds aot-cross/ (see below), so older unpacks are refreshed.
+        val marker = File(outDir, ".complete-v2-$monoPackVersion")
         inputs.property("version", monoPackVersion)
         outputs.dir(outDir)
         onlyIf { !marker.isFile }
@@ -56,6 +57,29 @@ monoRids.forEach { (targetName, rid) ->
             }
             nupkg.delete()
             require(File(monoNativeDir(rid), "libmonosgen-2.0.dylib").isFile) { "libmonosgen-2.0.dylib missing from $id" }
+
+            // The Mono AOT cross compiler of the same version (same runtime build, so its AOT images
+            // match this libmonosgen). Apple silicon forbids writable+executable memory to this
+            // runtime on the simulator and on devices, so the interpreter needs
+            // System.Private.CoreLib AOT-compiled with --aot=interp (it holds the interpreter's
+            // trampolines); iosApp/embed-dotnet-runtime.sh compiles it at app build time.
+            val crossId = "microsoft.netcore.app.runtime.aot.osx-arm64.cross.$rid"
+            val crossUrl = "https://api.nuget.org/v3-flatcontainer/$crossId/$monoPackVersion/$crossId.$monoPackVersion.nupkg"
+            val crossDir = File(outDir, "aot-cross")
+            val crossPkg = File(outDir, "cross.nupkg")
+            logger.lifecycle("Downloading $crossUrl")
+            URI(crossUrl).toURL().openStream().use { input -> crossPkg.outputStream().use { input.copyTo(it) } }
+            ZipFile(crossPkg).use { zip ->
+                // Only the compiler itself: llc/opt are for LLVM mode, which is not used.
+                zip.getEntry("tools/mono-aot-cross")?.let { entry ->
+                    val target = File(crossDir, "tools/mono-aot-cross")
+                    target.parentFile.mkdirs()
+                    zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                    target.setExecutable(true)
+                }
+            }
+            crossPkg.delete()
+            require(File(crossDir, "tools/mono-aot-cross").isFile) { "tools/mono-aot-cross missing from $crossId" }
             marker.writeText(monoPackVersion)
         }
     }

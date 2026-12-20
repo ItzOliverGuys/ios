@@ -40,4 +40,59 @@ done
 cp -f "${PACK}"/lib/net10.0/*.dll "${APP}/dotnet/"
 cp -f "${PACK}"/native/System.Private.CoreLib.dll "${APP}/dotnet/"
 cp -f "${BOOTSTRAP}" "${APP}/dotnet/"
+
+# --- System.Private.CoreLib AOT image for the interpreter -----------------------------------
+# On Apple silicon (simulator and device) this Mono build cannot map writable+executable memory,
+# so it cannot generate its trampolines at run time (MONO_AOT_MODE_INTERP_ONLY asserts in
+# mono_global_codeman_reserve). The supported setup is MONO_AOT_MODE_INTERP with CoreLib
+# compiled by the matching AOT cross compiler with --aot=interp: that image carries the
+# trampolines and wrappers, and all managed code (CoreLib included) still runs in the
+# interpreter. Mono loads it from "<CoreLib path>.dylib" (see tph_mono_init).
+CROSS="${SRCROOT}/../shared/build/mono-runtime/${RID}/aot-cross/tools/mono-aot-cross"
+case "${PLATFORM_NAME}" in
+  iphonesimulator) CLANG_TARGET="arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-15.0}-simulator" ;;
+  *) CLANG_TARGET="arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-15.0}" ;;
+esac
+AOT_WORK="${TARGET_TEMP_DIR:-${SRCROOT}/../build/ios-aot}/mono-aot-${RID}"
+CORELIB="${PACK}/native/System.Private.CoreLib.dll"
+AOT_DYLIB="${AOT_WORK}/System.Private.CoreLib.dll.dylib"
+AOT_STAMP="${AOT_WORK}/stamp"
+corelib_sum="$(shasum -a 256 "${CORELIB}" | cut -d' ' -f1)-$(shasum -a 256 "${CROSS}" 2>/dev/null | cut -d' ' -f1)"
+
+aot_compile_corelib() {
+  [ -f "${CROSS}" ] || { echo "error: ${CROSS} not found (re-run ./gradlew :shared:downloadMonoRuntime...)"; return 1; }
+  chmod +x "${CROSS}"
+  rm -rf "${AOT_WORK}" && mkdir -p "${AOT_WORK}/in"
+  cp -f "${CORELIB}" "${AOT_WORK}/in/"
+  # Same AOT arguments the .NET Apple build uses for JustInterp mode, as assembly output.
+  (cd "${AOT_WORK}/in" && MONO_PATH="${AOT_WORK}/in" MONO_ENV_OPTIONS="" "${CROSS}" -O=gsharedvt \
+    "--aot=mtriple=arm64-ios,mattr=+crc,interp,asmonly,outfile=${AOT_WORK}/System.Private.CoreLib.dll.s,temp-path=${AOT_WORK},nimt-trampolines=2000,ntrampolines=40000,nrgctx-fetch-trampolines=256,ngsharedvt-trampolines=4400,nftnptr-arg-trampolines=4000,nrgctx-trampolines=110000" \
+    System.Private.CoreLib.dll) || return 1
+  xcrun -sdk "${PLATFORM_NAME}" clang -target "${CLANG_TARGET}" -c \
+    "${AOT_WORK}/System.Private.CoreLib.dll.s" -o "${AOT_WORK}/System.Private.CoreLib.dll.o" || return 1
+  # The image's references into the runtime are resolved by Mono itself, not by the linker.
+  xcrun -sdk "${PLATFORM_NAME}" clang -target "${CLANG_TARGET}" -dynamiclib \
+    -Wl,-undefined,dynamic_lookup -install_name "@rpath/System.Private.CoreLib.dll.dylib" \
+    "${AOT_WORK}/System.Private.CoreLib.dll.o" -o "${AOT_DYLIB}" || return 1
+  echo "${corelib_sum}" > "${AOT_STAMP}"
+}
+
+if [ -f "${AOT_DYLIB}" ] && [ "$(cat "${AOT_STAMP}" 2>/dev/null)" = "${corelib_sum}" ]; then
+  echo "Reusing AOT-compiled System.Private.CoreLib (${RID})"
+elif aot_compile_corelib; then
+  echo "AOT-compiled System.Private.CoreLib for the interpreter (${RID}, --aot=interp)"
+else
+  # Without it the interpreter cannot start on Apple silicon; the app reports that honestly.
+  if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
+    echo "error: AOT compilation of System.Private.CoreLib failed"
+    exit 1
+  fi
+  echo "warning: AOT compilation of System.Private.CoreLib failed for ${RID}; the device engine stays unavailable"
+fi
+if [ -f "${AOT_DYLIB}" ]; then
+  cp -f "${AOT_DYLIB}" "${APP}/dotnet/"
+  if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
+    codesign --force --sign - --timestamp=none "${APP}/dotnet/System.Private.CoreLib.dll.dylib"
+  fi
+fi
 echo "Embedded Mono runtime (${RID}) and $(ls "${APP}/dotnet" | wc -l | tr -d ' ') managed assemblies"
