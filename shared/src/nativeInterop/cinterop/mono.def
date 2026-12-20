@@ -1,0 +1,165 @@
+# Kotlin/Native bindings to the Mono embedding API (from the .NET Mono runtime pack, see
+# shared/build.gradle.kts), plus a small C shim the Darwin engine calls. The shim keeps every
+# Mono pointer and callback on the C side; Kotlin only sees plain ints and strings.
+package = com.tml.pockethoster.mono.native
+headers = mono/utils/mono-publib.h mono/metadata/object.h mono/jit/jit.h mono/jit/mono-private-unstable.h mono/metadata/assembly.h mono/metadata/mono-gc.h mono/metadata/threads.h mono/metadata/appdomain.h mono/metadata/exception.h mono/utils/mono-logger.h
+compilerOpts = -std=gnu11
+
+---
+
+#include <TargetConditionals.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define TPH_PATH_MAX 2048
+
+static char tph_bcl_dir[TPH_PATH_MAX];
+static char tph_probe_dir[TPH_PATH_MAX];
+static char tph_error[2048];
+static MonoDomain *tph_domain = NULL;
+static pthread_mutex_t tph_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/** 1 when built for the iOS simulator, 0 for a device. */
+static int tph_is_simulator(void) {
+#if TARGET_OS_SIMULATOR
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+static const char *tph_last_error(void) { return tph_error; }
+
+static void tph_set_error(const char *message) {
+    snprintf(tph_error, sizeof(tph_error), "%s", message ? message : "");
+}
+
+static MonoAssembly *tph_try_open(const char *dir, const char *name, const char *ext) {
+    if (dir == NULL || dir[0] == '\0') return NULL;
+    char path[TPH_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s%s", dir, name, ext);
+    struct stat st;
+    if (stat(path, &st) != 0) return NULL;
+    return mono_assembly_open(path, NULL);
+}
+
+/* Every assembly load by name is answered from the server's folder first, then the bundled base class library. */
+static MonoAssembly *tph_preload_hook(MonoAssemblyName *aname, char **assemblies_path, void *user_data) {
+    const char *name = mono_assembly_name_get_name(aname);
+    if (name == NULL) return NULL;
+    size_t len = strlen(name);
+    int has_ext = len > 4 && (strcmp(name + len - 4, ".dll") == 0 || strcmp(name + len - 4, ".exe") == 0);
+    const char *dirs[2] = { tph_probe_dir, tph_bcl_dir };
+    for (int i = 0; i < 2; i++) {
+        MonoAssembly *found = has_ext ? tph_try_open(dirs[i], name, "")
+                                      : tph_try_open(dirs[i], name, ".dll");
+        if (found == NULL && !has_ext) found = tph_try_open(dirs[i], name, ".exe");
+        if (found != NULL) return found;
+    }
+    return NULL;
+}
+
+static void tph_log_handler(const char *domain, const char *level, const char *message, mono_bool fatal, void *user_data) {
+    fprintf(stderr, "[mono %s %s] %s\n", domain ? domain : "", level ? level : "", message ? message : "");
+    if (fatal || (level != NULL && (strcmp(level, "error") == 0 || strcmp(level, "critical") == 0))) {
+        tph_set_error(message);
+    }
+}
+
+static void tph_unhandled_exception(MonoObject *exc, void *user_data) {
+    MonoObject *inner = NULL;
+    MonoString *text = mono_object_to_string(exc, &inner);
+    char *utf8 = text != NULL ? mono_string_to_utf8(text) : NULL;
+    fprintf(stderr, "[mono] unhandled managed exception: %s\n", utf8 ? utf8 : "(no message)");
+    tph_set_error(utf8 ? utf8 : "Unhandled managed exception");
+    if (utf8) mono_free(utf8);
+}
+
+/** The folder the preload hook looks in before the base class library (the server's own folder). */
+static void tph_mono_set_probe_dir(const char *dir) {
+    snprintf(tph_probe_dir, sizeof(tph_probe_dir), "%s", dir ? dir : "");
+}
+
+/**
+ * Starts the Mono runtime once per process, in interpreter-only mode (no JIT), with invariant
+ * globalization. [bcl_dir] holds System.Private.CoreLib.dll and the rest of the base class library;
+ * [native_dirs] is where the System.*.Native libraries are (NATIVE_DLL_SEARCH_DIRECTORIES).
+ * Returns 0 on success, -1 on failure (see tph_last_error). Safe to call again: later calls do nothing.
+ */
+static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const char *app_base_dir) {
+    pthread_mutex_lock(&tph_lock);
+    if (tph_domain != NULL) {
+        pthread_mutex_unlock(&tph_lock);
+        return 0;
+    }
+    snprintf(tph_bcl_dir, sizeof(tph_bcl_dir), "%s", bcl_dir);
+    char corelib[TPH_PATH_MAX];
+    snprintf(corelib, sizeof(corelib), "%s/System.Private.CoreLib.dll", bcl_dir);
+    struct stat st;
+    if (stat(corelib, &st) != 0) {
+        tph_set_error("System.Private.CoreLib.dll is not in the app bundle");
+        pthread_mutex_unlock(&tph_lock);
+        return -1;
+    }
+
+    /* A write to a console pipe whose reader is gone must not kill the app. */
+    signal(SIGPIPE, SIG_IGN);
+    setenv("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1", 1);
+
+    const char *keys[] = { "RUNTIME_IDENTIFIER", "APP_CONTEXT_BASE_DIRECTORY", "NATIVE_DLL_SEARCH_DIRECTORIES" };
+    const char *values[] = {
+#if TARGET_OS_SIMULATOR
+        "iossimulator-arm64",
+#else
+        "ios-arm64",
+#endif
+        app_base_dir,
+        native_dirs,
+    };
+    monovm_initialize(3, keys, values);
+    mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP_ONLY);
+    mono_install_assembly_preload_hook(tph_preload_hook, NULL);
+    mono_install_unhandled_exception_hook(tph_unhandled_exception, NULL);
+    mono_trace_set_log_handler(tph_log_handler, NULL);
+    mono_set_signal_chaining(1);
+
+    tph_domain = mono_jit_init_version("pockethoster", "mobile");
+    if (tph_domain == NULL) {
+        tph_set_error("mono_jit_init_version failed");
+        pthread_mutex_unlock(&tph_lock);
+        return -1;
+    }
+    mono_gc_init_finalizer_thread();
+    pthread_mutex_unlock(&tph_lock);
+    return 0;
+}
+
+/**
+ * Runs [assembly_path]'s entry point on the calling thread with [argv] (argv[0] is added here) and
+ * returns its exit code, or -1 when the runtime is not started or the assembly cannot be opened.
+ * Blocks until Main returns.
+ */
+static int tph_mono_exec(const char *assembly_path, int argc, const char **argv) {
+    if (tph_domain == NULL) {
+        tph_set_error("The Mono runtime is not started");
+        return -1;
+    }
+    mono_thread_attach(tph_domain);
+    tph_error[0] = '\0';
+    MonoAssembly *assembly = mono_assembly_open(assembly_path, NULL);
+    if (assembly == NULL) {
+        tph_set_error("Could not open the managed assembly");
+        return -1;
+    }
+    char **args = (char **)calloc((size_t)argc + 2, sizeof(char *));
+    if (args == NULL) return -1;
+    args[0] = (char *)assembly_path;
+    for (int i = 0; i < argc; i++) args[i + 1] = (char *)argv[i];
+    int code = mono_jit_exec(tph_domain, assembly, argc + 1, args);
+    free(args);
+    return code;
+}

@@ -1,5 +1,7 @@
 package com.tml.pockethoster.linux
 
+import com.tml.pockethoster.domain.TerrariaConsoleText
+
 import java.io.File
 
 /**
@@ -74,7 +76,5 @@ object TerrariaLinuxLaunch {
      * (followed by "Type 'help' for a list of commands."). Older and newer versions print the
      * same text; a leading ": " prompt or byte-order marks are ignored.
      */
-    fun isReadyLine(text: String): Boolean = READY.containsMatchIn(text.trim().trimStart('\uFEFF', ':', ' '))
-
-    private val READY = Regex("""^Listening on port \d+""")
+    fun isReadyLine(text: String): Boolean = TerrariaConsoleText.isReadyLine(text)
 }

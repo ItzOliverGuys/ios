@@ -13,3 +13,10 @@ local.properties
 /app/src/main/jniLibs/
 /app/src/main/assets/runtime-check/
 /app/src/main/assets/linux/
+
+# iOS port: generated Xcode project (iosApp/project.yml is the source), Xcode user data, and the
+# managed bootstrap's build output. The Mono runtime pack lives in shared/build (never committed).
+/iosApp/iosApp.xcodeproj/
+xcuserdata/
+/iosApp/Bootstrap/bin/
+/iosApp/Bootstrap/obj/

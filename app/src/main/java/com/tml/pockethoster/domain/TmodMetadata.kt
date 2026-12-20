@@ -15,65 +15,6 @@ import java.util.zip.InflaterInputStream
 
 val MOD_INTERNAL_NAME_REGEX = Regex("""[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{M}\p{Nd}\p{Pc}]{0,127}""")
 
-enum class ModSide(val code: Int) {
-    BOTH(0),
-    CLIENT(1),
-    SERVER(2),
-    NO_SYNC(3);
-
-    val isServerRelevant: Boolean
-        get() = this != CLIENT
-
-    companion object {
-        fun fromCode(code: Int): ModSide = entries.firstOrNull { it.code == code } ?: BOTH
-    }
-}
-
-/**
- * Metadata extracted directly from a `.tmod` archive's binary header and `Info` entry.
- * Never loads or executes any managed assembly.
- */
-data class TmodMetadata(
-    val name: String,
-    val version: String,
-    val loaderVersion: String,
-    val title: String,
-    val author: String,
-    val description: String,
-    val dependencies: List<String>,
-    val side: ModSide,
-    val sizeBytes: Long,
-    val optionalDependencies: List<String> = emptyList(),
-) {
-    val cleanTitle: String
-        get() = TerrariaTextCleaner.stripTags(title).ifBlank { name }
-
-    val cleanDescription: String
-        get() = TerrariaTextCleaner.stripTags(description)
-}
-
-object TerrariaTextCleaner {
-    private val colorTagRegex = Regex("""\[c/[0-9a-fA-F]{1,8}:([^\]]*)\]""")
-    private val itemTagRegex = Regex("""\[(?:i|a|g|n)(?:/[^:\]]+)?:[^\]]*\]""")
-    private val bbCodeRegex = Regex(
-        """\[(?:/?(?:b|i|u|s|h1|h2|h3|quote|code|list|spoiler|noparse)|url(?:=[^\]]*)?|img|color(?:=[^\]]*)?)\]""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    fun stripTags(raw: String): String {
-        if (raw.isEmpty()) return ""
-        var text = raw
-        repeat(3) {
-            val next = colorTagRegex.replace(text, "$1")
-            if (next == text) return@repeat
-            text = next
-        }
-        text = itemTagRegex.replace(text, "")
-        text = bbCodeRegex.replace(text, "")
-        return text.trim()
-    }
-}
-
 object TmodReader {
     private const val MAX_ICON_BYTES = 512 * 1024
     private const val MAX_INFO_BYTES = 1024 * 1024

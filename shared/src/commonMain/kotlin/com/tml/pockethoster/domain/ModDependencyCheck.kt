@@ -1,7 +1,5 @@
 package com.tml.pockethoster.domain
 
-import java.util.Locale
-
 /**
  * One entry of a mod's `modReferences` or `weakReferences` build property, as tModLoader writes
  * it into the `.tmod` Info entry: `Name` or `Name@1.2.3` (BuildProperties.ModReference).
@@ -65,13 +63,13 @@ data class DependencyReport(
     val enableable: List<String>
         get() = missing.filter { it.reason == MissingReason.DISABLED }
             .mapNotNull { it.installedName ?: it.dependency }
-            .distinctBy { it.lowercase(Locale.US) }
+            .distinctBy { it.lowercase() }
 
     /** Not installed (or too old) dependencies, for "Find on Workshop". */
     val toFind: List<String>
         get() = missing.filter { it.reason != MissingReason.DISABLED }
             .map { it.dependency }
-            .distinctBy { it.lowercase(Locale.US) }
+            .distinctBy { it.lowercase() }
 
     companion object {
         val EMPTY = DependencyReport(emptyList())
@@ -91,7 +89,7 @@ object ModDependencyResolver {
         // when any copy is (enabled.json lists names, not files).
         val byName = linkedMapOf<String, InstalledModInfo>()
         mods.forEach { mod ->
-            val key = mod.name.lowercase(Locale.US)
+            val key = mod.name.lowercase()
             val prev = byName[key]
             byName[key] = when {
                 prev == null -> mod
@@ -102,12 +100,12 @@ object ModDependencyResolver {
 
         val missing = mutableListOf<MissingDependency>()
         val optional = mutableListOf<OptionalDependencyNote>()
-        byName.values.filter { it.enabled }.sortedBy { it.name.lowercase(Locale.US) }.forEach { mod ->
+        byName.values.filter { it.enabled }.sortedBy { it.name.lowercase() }.forEach { mod ->
             val seen = mutableSetOf<String>()
             mod.modReferences.mapNotNull(ModReference::parse).forEach refs@{ ref ->
                 if (ref.name.equals(mod.name, ignoreCase = true)) return@refs
-                if (!seen.add(ref.name.lowercase(Locale.US))) return@refs
-                val dep = byName[ref.name.lowercase(Locale.US)]
+                if (!seen.add(ref.name.lowercase())) return@refs
+                val dep = byName[ref.name.lowercase()]
                 val reason = when {
                     dep == null -> MissingReason.NOT_INSTALLED
                     ref.minVersion != null && !versionAtLeast(dep.version, ref.minVersion) -> MissingReason.TOO_OLD
@@ -125,7 +123,7 @@ object ModDependencyResolver {
                 )
             }
             mod.weakReferences.mapNotNull(ModReference::parse).forEach { ref ->
-                val dep = byName[ref.name.lowercase(Locale.US)]
+                val dep = byName[ref.name.lowercase()]
                 if (dep == null || !dep.enabled) optional += OptionalDependencyNote(mod.name, ref.name)
             }
         }

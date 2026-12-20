@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Managed entry point the iOS app runs on its embedded Mono runtime (interpreter mode).
+    It wires Console in/out to pipes the app owns, then either runs a self-test or loads and runs
+    a server assembly (vanilla TerrariaServer.exe, downloaded at runtime, never bundled).
+    Built in CI and copied into the app bundle's dotnet/ folder; the app's own code, not Terraria.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseAppHost>false</UseAppHost>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AssemblyName>PocketHost.Bootstrap</AssemblyName>
+    <RootNamespace>PocketHost.Bootstrap</RootNamespace>
+  </PropertyGroup>
+</Project>

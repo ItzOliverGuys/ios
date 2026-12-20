@@ -22,3 +22,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "tML Pocket Hoster"
 include(":app")
+// Kotlin Multiplatform core shared by Android and iOS, and the iOS Compose UI.
+include(":shared")
+include(":composeApp")

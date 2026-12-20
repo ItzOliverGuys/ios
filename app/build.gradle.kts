@@ -151,6 +151,9 @@ tasks.matching { task ->
 }
 
 dependencies {
+    // Platform-free core shared with the iOS app (Kotlin Multiplatform).
+    implementation(project(":shared"))
+
     implementation("androidx.core:core-ktx:1.15.0")
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.activity:activity-compose:1.12.4")

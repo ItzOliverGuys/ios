@@ -138,20 +138,6 @@ private class ExactLengthStream(private val inner: InputStream, length: Long, pr
     override fun close() = onClose()
 }
 
-/** One file listed in a zip's central directory. */
-data class ZipCentralEntry(
-    val name: String,
-    /** 0 = stored, 8 = deflate; nothing else is supported. */
-    val method: Int,
-    val crc32: Long,
-    val compressedSize: Long,
-    val uncompressedSize: Long,
-    val localHeaderOffset: Long,
-    val flags: Int,
-) {
-    val isDirectory: Boolean get() = name.endsWith("/")
-}
-
 /**
  * Reads selected files out of a zip without downloading all of it: the end-of-central-directory
  * record and the central directory are read by range, then each wanted entry's local header and
@@ -164,41 +150,13 @@ data class ZipCentralEntry(
  */
 class RangedZipReader(private val source: RangeSource) {
     /** All entries of the central directory, in order. */
-    fun entries(): List<ZipCentralEntry> {
+    fun entries(): List<ZipCentralEntry> = zipChecked {
         val size = source.size()
-        if (size < EOCD_SIZE) throw ZipFormatException("File is too small to be a zip")
-        val tailLength = minOf(size, (EOCD_SIZE + MAX_COMMENT).toLong())
+        val tailLength = ZipStructure.tailLength(size)
         val tail = readFully(size - tailLength, tailLength)
-        val at = findEocd(tail) ?: throw ZipFormatException("No end of central directory record")
-        val disk = u16(tail, at + 4)
-        val cdDisk = u16(tail, at + 6)
-        val count = u16(tail, at + 10)
-        val cdSize = u32(tail, at + 12)
-        val cdOffset = u32(tail, at + 16)
-        if (disk != 0 || cdDisk != 0) throw ZipFormatException("Multi-part zips are not supported")
-        if (count == 0xFFFF || cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) throw ZipFormatException("ZIP64 is not supported")
-        if (cdOffset + cdSize > size) throw ZipFormatException("Central directory lies outside the file")
-        val cd = readFully(cdOffset, cdSize)
-        val list = ArrayList<ZipCentralEntry>(count)
-        var p = 0
-        repeat(count) {
-            if (p + 46 > cd.size || u32(cd, p) != CEN_SIG) throw ZipFormatException("Corrupt central directory")
-            val flags = u16(cd, p + 8)
-            val method = u16(cd, p + 10)
-            val crc = u32(cd, p + 16)
-            val csize = u32(cd, p + 20)
-            val usize = u32(cd, p + 24)
-            val nameLen = u16(cd, p + 28)
-            val extraLen = u16(cd, p + 30)
-            val commentLen = u16(cd, p + 32)
-            val lho = u32(cd, p + 42)
-            if (p + 46 + nameLen > cd.size) throw ZipFormatException("Corrupt central directory")
-            val charset = if (flags and FLAG_UTF8 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1
-            val name = String(cd, p + 46, nameLen, charset)
-            list += ZipCentralEntry(name, method, crc, csize, usize, lho, flags)
-            p += 46 + nameLen + extraLen + commentLen
-        }
-        return list
+        val location = ZipStructure.locateDirectory(tail, size)
+        val cd = readFully(location.offset, location.size)
+        ZipStructure.parseDirectory(cd, location.count)
     }
 
     /**
@@ -207,14 +165,9 @@ class RangedZipReader(private val source: RangeSource) {
      * counted from what was really downloaded. [control] is checked between reads.
      */
     fun extract(entry: ZipCentralEntry, target: File, control: JobControl = JobControl { null }, onBytes: (Long) -> Unit = {}) {
-        if (entry.isDirectory) throw ZipFormatException("${entry.name} is a folder")
-        if (entry.flags and FLAG_ENCRYPTED != 0) throw ZipFormatException("${entry.name} is encrypted")
-        if (entry.method != STORED && entry.method != DEFLATED) throw ZipFormatException("${entry.name} uses unsupported compression method ${entry.method}")
-        if (entry.method == STORED && entry.compressedSize != entry.uncompressedSize) throw ZipFormatException("${entry.name}: stored sizes differ")
+        zipChecked { ZipStructure.checkExtractable(entry) }
         val header = readFully(entry.localHeaderOffset, LOC_SIZE.toLong())
-        if (u32(header, 0) != LOC_SIG) throw ZipFormatException("${entry.name}: no local file header at ${entry.localHeaderOffset}")
-        val dataStart = entry.localHeaderOffset + LOC_SIZE + u16(header, 26) + u16(header, 28)
-        if (dataStart + entry.compressedSize > source.size()) throw ZipFormatException("${entry.name}: data lies outside the file")
+        val dataStart = zipChecked { ZipStructure.dataStart(entry, header, source.size()) }
 
         val parent = target.parentFile ?: throw IOException("No parent folder for ${target.name}")
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Could not create ${parent.name}")
@@ -308,39 +261,17 @@ class RangedZipReader(private val source: RangeSource) {
         return out
     }
 
+    /** Runs [block], turning the shared parser's [ZipStructureException] into a [ZipFormatException]. */
+    private inline fun <T> zipChecked(block: () -> T): T = try {
+        block()
+    } catch (e: ZipStructureException) {
+        throw ZipFormatException(e.message ?: "Corrupt zip")
+    }
+
     companion object {
-        const val STORED = 0
-        const val DEFLATED = 8
-        private const val EOCD_SIG = 0x06054b50L
-        private const val CEN_SIG = 0x02014b50L
-        private const val LOC_SIG = 0x04034b50L
-        private const val EOCD_SIZE = 22
-        private const val LOC_SIZE = 30
-        private const val MAX_COMMENT = 0xFFFF
-        private const val FLAG_ENCRYPTED = 0x1
-        private const val FLAG_UTF8 = 0x800
+        const val STORED = ZipStructure.STORED
+        const val DEFLATED = ZipStructure.DEFLATED
+        private const val LOC_SIZE = ZipStructure.LOC_SIZE
         private const val BUFFER = 64 * 1024
-
-        private fun u16(b: ByteArray, at: Int): Int = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
-
-        private fun u32(b: ByteArray, at: Int): Long =
-            (u16(b, at).toLong()) or (u16(b, at + 2).toLong() shl 16)
-
-        /**
-         * The last EOCD signature whose comment length fits the rest of [tail] exactly, or else
-         * the last EOCD signature at all (some writers pad the end of the file).
-         */
-        private fun findEocd(tail: ByteArray): Int? {
-            var any: Int? = null
-            var i = tail.size - EOCD_SIZE
-            while (i >= 0) {
-                if (u32(tail, i) == EOCD_SIG) {
-                    if (i + EOCD_SIZE + u16(tail, i + 20) == tail.size) return i
-                    if (any == null) any = i
-                }
-                i--
-            }
-            return any
-        }
     }
 }

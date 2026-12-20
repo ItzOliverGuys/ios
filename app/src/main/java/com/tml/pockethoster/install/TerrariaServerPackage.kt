@@ -21,68 +21,38 @@ import java.io.IOException
  * the app; it is always fetched from terraria.org.
  */
 object TerrariaServerPackage {
-    const val DOWNLOAD = "https://terraria.org/api/download/pc-dedicated-server/"
-    const val ENTRY_EXE = "TerrariaServer.exe"
+    const val DOWNLOAD = TerrariaServerPackageSpec.DOWNLOAD
+    const val ENTRY_EXE = TerrariaServerPackageSpec.ENTRY_EXE
 
     /** Without these the server cannot start. */
-    val REQUIRED_FILES = listOf(ENTRY_EXE, "FNA.dll")
+    val REQUIRED_FILES: List<String> get() = TerrariaServerPackageSpec.REQUIRED_FILES
 
     /** Copied when the package has them. */
-    val OPTIONAL_FILES = listOf("TerrariaServer.exe.config", "FNA.dll.config", "OpenNAT.dll")
+    val OPTIONAL_FILES: List<String> get() = TerrariaServerPackageSpec.OPTIONAL_FILES
 
-    val FILES: List<String> = REQUIRED_FILES + OPTIONAL_FILES
+    val FILES: List<String> get() = TerrariaServerPackageSpec.FILES
 
-    /**
-     * Versions terraria.org serves at the URL pattern below, newest first (each answered a range
-     * request and lists Linux/TerrariaServer.exe and Linux/FNA.dll; checked 2026-12-20).
-     * terraria.org's own list (api/get/dedicated-servers-names) names only the newest one.
-     * 1.1.2 (404) and 1.0.6.1 (Windows only) are not offered.
-     */
-    val KNOWN_VERSIONS: List<String> = listOf(
-        "1.4.6.2", "1.4.6.1", "1.4.6",
-        "1.4.5.8", "1.4.5.7", "1.4.5.6", "1.4.5.5", "1.4.5.4", "1.4.5.3", "1.4.5.2", "1.4.5.1", "1.4.5.0",
-        "1.4.4.9", "1.4.4.8.1", "1.4.4.8", "1.4.4.7", "1.4.4.6", "1.4.4.5", "1.4.4.4", "1.4.4.3", "1.4.4.2", "1.4.4.1", "1.4.4",
-        "1.4.3.6", "1.4.3.5", "1.4.3.4", "1.4.3.3", "1.4.3.2", "1.4.3.1", "1.4.3",
-        "1.4.2.3",
-    )
-
-    private val VERSION = Regex("""\d+(\.\d+)+""")
-    private val FILE_NAME = Regex("""^terraria-server-(\d{3,6})\.zip$""")
+    /** Versions terraria.org serves, newest first (see [TerrariaServerPackageSpec.KNOWN_VERSIONS]). */
+    val KNOWN_VERSIONS: List<String> get() = TerrariaServerPackageSpec.KNOWN_VERSIONS
 
     /** "1.4.4.8.1" → "14481": the digits terraria.org uses in file and folder names. */
-    fun digits(version: String): String {
-        require(VERSION.matches(version) && version.split('.').all { it.length == 1 }) { "Unexpected Terraria version $version" }
-        return version.replace(".", "")
-    }
+    fun digits(version: String): String = TerrariaServerPackageSpec.digits(version)
 
     /** "14481" → "1.4.4.8.1" (every Terraria version part so far is one digit). */
-    fun versionOfDigits(digits: String): String = digits.toCharArray().joinToString(".")
+    fun versionOfDigits(digits: String): String = TerrariaServerPackageSpec.versionOfDigits(digits)
 
     /** "terraria-server-1462.zip" → "1.4.6.2", or null for any other name. */
-    fun versionOfFileName(name: String): String? = FILE_NAME.matchEntire(name)?.groupValues?.get(1)?.let(::versionOfDigits)
+    fun versionOfFileName(name: String): String? = TerrariaServerPackageSpec.versionOfFileName(name)
 
-    fun fileName(version: String): String = "terraria-server-${digits(version)}.zip"
+    fun fileName(version: String): String = TerrariaServerPackageSpec.fileName(version)
 
-    fun url(version: String): String = DOWNLOAD + fileName(version)
+    fun url(version: String): String = TerrariaServerPackageSpec.url(version)
 
     /** The zip entries to fetch for [version], by file name. Throws when a required file is missing. */
     fun select(version: String, entries: List<ZipCentralEntry>): Map<String, ZipCentralEntry> {
-        val folder = "${digits(version)}/Linux/"
-        val byName = entries.filter { !it.isDirectory }.associateBy { it.name }
-        val picked = LinkedHashMap<String, ZipCentralEntry>()
-        for (file in FILES) {
-            val exact = byName["$folder$file"]
-            // Fall back to any single "<top>/Linux/<file>" in case the top folder is named differently.
-            val entry = exact ?: entries.filter { e ->
-                val parts = e.name.split('/')
-                parts.size == 3 && parts[1] == "Linux" && parts[2] == file
-            }.singleOrNull()
-            if (entry != null) picked[file] = entry
-        }
-        val missing = REQUIRED_FILES.filter { it !in picked }
-        if (missing.isNotEmpty()) {
-            throw IOException("The Terraria $version package has no Linux/${missing.joinToString(", Linux/")}")
-        }
+        val picked = TerrariaServerPackageSpec.pick(version, entries)
+        val missing = TerrariaServerPackageSpec.missingRequired(picked)
+        if (missing.isNotEmpty()) throw IOException(TerrariaServerPackageSpec.missingMessage(version, missing))
         return picked
     }
 
