@@ -2,7 +2,7 @@ name: tML Pocket Hoster iOS Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, ios]
   pull_request:
   workflow_dispatch:
 
