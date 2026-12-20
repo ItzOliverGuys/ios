@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -24,6 +25,9 @@ public static class Program
     /// <summary>The app's console pipe, kept even if the server later swaps Console.Out.</summary>
     private static TextWriter _log = TextWriter.Null;
 
+    /// <summary>Writes one of the bootstrap's own lines to the app's console.</summary>
+    internal static void Log(string line) => _log.WriteLine(line);
+
     public static int Main(string[] args)
     {
         if (args.Length < 3 || !int.TryParse(args[0], out var outFd) || !int.TryParse(args[1], out var inFd))
@@ -35,17 +39,22 @@ public static class Program
         var outStream = new FileStream(new SafeFileHandle((IntPtr)outFd, ownsHandle: false), FileAccess.Write, bufferSize: 0);
         var inStream = new FileStream(new SafeFileHandle((IntPtr)inFd, ownsHandle: false), FileAccess.Read, bufferSize: 0);
         var writer = TextWriter.Synchronized(new StreamWriter(outStream, utf8) { AutoFlush = true });
+        var reader = TextReader.Synchronized(new StreamReader(inStream, utf8));
         _log = writer;
         Console.SetOut(writer);
         Console.SetError(writer);
-        Console.SetIn(TextReader.Synchronized(new StreamReader(inStream, utf8)));
+        Console.SetIn(reader);
+        TerrariaCompat.BeginSession(reader, writer);
 
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        if (Interlocked.Exchange(ref _unhandledHooked, 1) == 0)
         {
-            _log.WriteLine($"[bootstrap] Unhandled exception (terminating={e.IsTerminating}):");
-            if (e.ExceptionObject is Exception ex) WriteExceptionChain(ex);
-            else _log.WriteLine($"[bootstrap]   {e.ExceptionObject}");
-        };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                _log.WriteLine($"[bootstrap] Unhandled exception (terminating={e.IsTerminating}):");
+                if (e.ExceptionObject is Exception ex) WriteExceptionChain(ex);
+                else _log.WriteLine($"[bootstrap]   {e.ExceptionObject}");
+            };
+        }
 
         try
         {
@@ -53,6 +62,8 @@ public static class Program
             {
                 "selftest" => SelfTest(),
                 "run" when args.Length >= 4 => Run(args[3], args[4..]),
+                // Local check: patch the server and report what changed, without running it.
+                "patch" when args.Length >= 4 => TerrariaPatcher.EnsurePatched(args[3], _log) != null ? 0 : 1,
                 _ => 64,
             };
         }
@@ -62,7 +73,15 @@ public static class Program
             WriteExceptionChain(e);
             return 70;
         }
+        finally
+        {
+            // Threads the server started end now (the Thread.Abort it relied on is gone).
+            TerrariaCompat.EndSession();
+            _log.Flush();
+        }
     }
+
+    private static int _unhandledHooked;
 
     private static int SelfTest()
     {
@@ -104,83 +123,64 @@ public static class Program
             + "; " + probe;
     }
 
+    private static int _runCount;
+    private static int _resolverInstalled;
+
+    /// <summary>Set while a stopped run is being cleaned up (its type scan asks for assemblies it never used).</summary>
+    internal static volatile bool QuietResolve;
+
+    /// <summary>
+    /// Runs the server's entry point on this thread. The Mono runtime lives as long as the app (it
+    /// cannot be started twice), so this is called again for every start. Each run loads its own
+    /// copy of the patched server (with FNA and the libraries it embeds) into a fresh
+    /// AssemblyLoadContext: Terraria keeps most of its state in static fields and its initialization
+    /// is not meant to run twice (a second Main.Initialize in the same copy throws "An item with the
+    /// same key has already been added" in PlayerInput.Initialize). After the run its threads are
+    /// stopped, its sockets closed and its static fields cleared so the old world can be collected.
+    /// </summary>
     private static int Run(string exePath, string[] serverArgs)
     {
         var fullPath = Path.GetFullPath(exePath);
         var dir = Path.GetDirectoryName(fullPath) ?? ".";
-        Assembly? serverAssembly = null;
-        var fromResources = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
-
-        // Runs before Terraria's own handler (LinuxLaunch.Main adds one for the libraries embedded
-        // as resources: ReLogic, Newtonsoft.Json, Ionic.Zip.CF, CsvHelper, Steamworks.NET, RailSDK.Net).
-        // It answers from the server's folder, then from those same embedded resources (so the
-        // server gets the same bytes it would load itself), and names whatever nothing can provide.
-        AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
-        {
-            var name = new AssemblyName(e.Name).Name;
-            if (string.IsNullOrEmpty(name)) return null;
-            try
-            {
-                foreach (var ext in new[] { ".dll", ".exe" })
-                {
-                    var candidate = Path.Combine(dir, name + ext);
-                    if (File.Exists(candidate)) return Assembly.LoadFrom(candidate);
-                }
-                if (name.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)) return null;
-                lock (fromResources)
-                {
-                    if (fromResources.TryGetValue(name, out var cached)) return cached;
-                    var host = serverAssembly;
-                    var resource = host?.GetManifestResourceNames()
-                        .FirstOrDefault(r => r.EndsWith("." + name + ".dll", StringComparison.OrdinalIgnoreCase));
-                    if (host != null && resource != null)
-                    {
-                        using var stream = host.GetManifestResourceStream(resource);
-                        if (stream != null)
-                        {
-                            using var copy = new MemoryStream();
-                            stream.CopyTo(copy);
-                            var loaded = Assembly.Load(copy.ToArray());
-                            fromResources[name] = loaded;
-                            _log.WriteLine($"[bootstrap] Loaded {loaded.GetName().Name} {loaded.GetName().Version} from embedded resource {resource}");
-                            return loaded;
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _log.WriteLine($"[bootstrap] Loading assembly {e.Name} failed:");
-                WriteExceptionChain(ex);
-                return null;
-            }
-            _log.WriteLine($"[bootstrap] Unresolved assembly: {e.Name} (requested by {e.RequestingAssembly?.GetName().Name ?? "unknown"})");
-            return null;
-        };
+        var run = Interlocked.Increment(ref _runCount);
+        InstallUnresolvedLogger();
         Directory.SetCurrentDirectory(dir);
 
-        var assembly = Assembly.LoadFrom(fullPath);
-        serverAssembly = assembly;
-        var serverRunning = true;
-        var watcher = new Thread(() =>
+        if (Environment.GetEnvironmentVariable("TPH_FIRST_CHANCE") == "1")
         {
-            while (Volatile.Read(ref serverRunning))
-            {
-                DetachBroadcastThread(assembly);
-                Thread.Sleep(500);
-            }
-        }) { IsBackground = true, Name = "PocketHost broadcast watcher" };
-        watcher.Start();
+            AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+                _log.WriteLine($"[bootstrap] first-chance {e.Exception.GetType().FullName}: {e.Exception.Message}");
+        }
+
+        string patchedPath;
+        try
+        {
+            patchedPath = TerrariaPatcher.EnsurePatched(fullPath, _log);
+        }
+        catch (Exception e)
+        {
+            _log.WriteLine($"[bootstrap] Could not patch {Path.GetFileName(fullPath)}; the server cannot run inside the app without it:");
+            WriteExceptionChain(e);
+            return 71;
+        }
+
+        var context = new ServerLoadContext(run, dir, patchedPath);
+        var assembly = context.Server;
         // Terraria's real entry point (Terraria.LinuxLaunch.Main for the Linux server build) is the
         // one invoked, so its own resolver for the embedded libraries is registered exactly as under Mono.
         var entry = assembly.EntryPoint ?? throw new InvalidOperationException($"{Path.GetFileName(fullPath)} has no entry point");
-        Console.WriteLine($"[bootstrap] Running {assembly.GetName().Name} {assembly.GetName().Version} on {RuntimeInformation.FrameworkDescription}");
+        Console.WriteLine($"[bootstrap] Running {assembly.GetName().Name} {assembly.GetName().Version} on {RuntimeInformation.FrameworkDescription} (run {run} in this app session)");
         Console.WriteLine($"[bootstrap] Entry point: {entry.DeclaringType?.FullName}.{entry.Name}; working directory: {Environment.CurrentDirectory}; HOME={Environment.GetEnvironmentVariable("HOME") ?? "unset"}");
+        Console.WriteLine($"[bootstrap] Arguments: {string.Join(" ", serverArgs.Select(a => a.Contains(' ') ? "\"" + a + "\"" : a))}");
         Console.WriteLine(GlobalizationReport());
         try
         {
             var result = entry.Invoke(null, entry.GetParameters().Length == 0 ? null : new object[] { serverArgs });
             return result is int code ? code : 0;
+        }
+        catch (TargetInvocationException e) when (e.InnerException is TerrariaCompat.ServerExit exit)
+        {
+            return exit.Code;
         }
         catch (TargetInvocationException e) when (e.InnerException != null)
         {
@@ -190,37 +190,24 @@ public static class Program
         }
         finally
         {
-            Volatile.Write(ref serverRunning, false);
+            var allEnded = TerrariaCompat.EndSession();
+            context.Retire(allEnded, _log);
         }
     }
 
-    /// <summary>
-    /// Terraria stops its LAN broadcast thread with Thread.Abort (Netplay.StopBroadCasting, called
-    /// when the server loop ends), which modern .NET (Mono included) does not support: it throws
-    /// PlatformNotSupportedException on the server loop thread, and that unhandled exception ends
-    /// the whole process, the app included. A watcher checks twice a second while the server runs and,
-    /// once the thread exists, makes it a background thread and clears Netplay's reference to it, so
-    /// StopBroadCasting skips the abort and only closes the UDP client (the thread's send is in a
-    /// try/catch, so after that it just idles). Watching instead of intercepting the "exit" command
-    /// also covers stops that don't come from the console.
-    /// </summary>
-    private static void DetachBroadcastThread(Assembly server)
+    /// <summary>Names any assembly nothing could provide (the run's load context answers everything it can).</summary>
+    private static void InstallUnresolvedLogger()
     {
-        try
+        if (Interlocked.Exchange(ref _resolverInstalled, 1) != 0) return;
+        AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
-            var field = server.GetType("Terraria.Netplay")?.GetField("broadcastThread", BindingFlags.NonPublic | BindingFlags.Static);
-            if (field == null) return;
-            if (field.GetValue(null) is Thread thread)
+            var name = new AssemblyName(e.Name).Name ?? "";
+            if (!QuietResolve && !name.EndsWith(".resources", StringComparison.OrdinalIgnoreCase))
             {
-                thread.IsBackground = true;
-                field.SetValue(null, null);
-                _log.WriteLine("[bootstrap] Detached the LAN broadcast thread (Thread.Abort is not supported on this runtime)");
+                _log.WriteLine($"[bootstrap] Unresolved assembly: {e.Name} (requested by {e.RequestingAssembly?.GetName().Name ?? "unknown"})");
             }
-        }
-        catch (Exception e)
-        {
-            _log.WriteLine($"[bootstrap] Could not detach the LAN broadcast thread: {e.GetType().FullName}: {e.Message}");
-        }
+            return null;
+        };
     }
 
     /// <summary>
@@ -228,7 +215,7 @@ public static class Program
     /// AggregateException, and the LoaderExceptions of a ReflectionTypeLoadException, each with its
     /// type, message, extra fields (file and type names) and stack trace.
     /// </summary>
-    private static void WriteExceptionChain(Exception root)
+    internal static void WriteExceptionChain(Exception root)
     {
         var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
         void Write(Exception e, int depth, string label)

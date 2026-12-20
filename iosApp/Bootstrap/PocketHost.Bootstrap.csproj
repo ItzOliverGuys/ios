@@ -31,5 +31,11 @@
       PocketHost.Bootstrap.dll and bundled by embed-dotnet-runtime.sh. Microsoft's MIT-licensed package.
     -->
     <PackageReference Include="System.Security.Permissions" Version="10.0.16" />
+    <!-- Rewrites the app's own copy of TerrariaServer.exe at run time (TerrariaPatcher.cs). MIT. -->
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Inert System.Windows.Forms stand-in (our code), copied next to the bootstrap and bundled with it. -->
+    <ProjectReference Include="../Compat/System.Windows.Forms/System.Windows.Forms.csproj" />
   </ItemGroup>
 </Project>

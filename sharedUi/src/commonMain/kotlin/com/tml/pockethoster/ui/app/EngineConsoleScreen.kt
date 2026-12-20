@@ -100,7 +100,8 @@ internal fun EngineConsoleScreen(
     LaunchedEffect(imeOpen) {
         if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
     }
-    LaunchedEffect(displayLines.size) {
+    // Keyed on the last line too: at the line cap the size stops changing, and progress lines replace the last one.
+    LaunchedEffect(displayLines.size, displayLines.lastOrNull()) {
         if (displayLines.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             if (displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8) listState.scrollToItem(displayLines.lastIndex)
@@ -231,6 +232,9 @@ internal fun EngineConsoleScreen(
                                     line.isError -> Color(0xFFFF8A80)
                                     line.text.startsWith("> ") -> Color(0xFFB4F04A)
                                     line.text.startsWith(APP_PREFIX) -> Color(0xFF80D8FF)
+                                    // Runtime diagnostics: the managed bootstrap, and the native Mono runtime's own log.
+                                    line.text.startsWith("[bootstrap]") -> Color(0xFFB0BEC5)
+                                    line.text.startsWith("[mono") || line.text.startsWith("[tph-mono]") -> Color(0xFFFFCC80)
                                     else -> Color(0xFFE3ECE0)
                                 }
                                 Text(

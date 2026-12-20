@@ -46,6 +46,14 @@ class DarwinPaths(
     val dotnetDir: String get() = "$bundleDir/dotnet"
     val bootstrapAssembly: String get() = "$dotnetDir/PocketHost.Bootstrap.dll"
 
+    /**
+     * System.Private.CoreLib compiled ahead of time for the interpreter (--aot=interp), which Mono
+     * needs on Apple silicon: in Frameworks/ (where sideloading tools sign every dylib), or next to
+     * CoreLib in builds made before it moved.
+     */
+    val coreLibAotImages: List<String>
+        get() = listOf("$frameworksDir/System.Private.CoreLib.dll.dylib", "$dotnetDir/System.Private.CoreLib.dll.dylib")
+
     fun terrariaDir(version: String): String = "$dataDir/terraria/$version"
 
     /** `Documents/tML Pocket Hoster`: holds `servers/`, the only tree the user sees. */

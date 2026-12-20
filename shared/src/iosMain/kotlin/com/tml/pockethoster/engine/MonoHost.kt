@@ -4,8 +4,11 @@ package com.tml.pockethoster.engine
 
 import com.tml.pockethoster.mono.native.tph_is_simulator
 import com.tml.pockethoster.mono.native.tph_last_error
+import com.tml.pockethoster.mono.native.tph_mono_aot_image
 import com.tml.pockethoster.mono.native.tph_mono_exec
 import com.tml.pockethoster.mono.native.tph_mono_init
+import com.tml.pockethoster.mono.native.tph_mono_is_started
+import com.tml.pockethoster.mono.native.tph_mono_set_crash_log
 import com.tml.pockethoster.mono.native.tph_mono_set_probe_dir
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
@@ -29,9 +32,9 @@ import platform.posix.read
 import platform.posix.write
 
 /**
- * The embedded Mono runtime: started once per process in interpreter mode, then used to run
- * managed entry points on a dedicated thread with a large stack. iOS allows no second process, so
- * everything runs here, in the app.
+ * The embedded Mono runtime: started once per process in interpreter mode (it cannot be shut down
+ * and started again), then used to run managed entry points on a dedicated thread with a large
+ * stack, once per server start. iOS allows no second process, so everything runs here, in the app.
  */
 object MonoHost {
     /** Managed code needs a deep stack; Terraria's world generation recurses a lot. */
@@ -41,10 +44,21 @@ object MonoHost {
 
     fun lastError(): String = tph_last_error()?.toKString().orEmpty()
 
+    /** True once the runtime runs in this process (from the first server start until the app ends). */
+    val isStarted: Boolean get() = tph_mono_is_started() == 1
+
+    /** The AOT-compiled CoreLib image the runtime uses; empty before start or without one. */
+    val aotImage: String get() = tph_mono_aot_image()?.toKString().orEmpty()
+
+    /** File a fatal unhandled managed exception is appended to before the app closes ("" for none). */
+    fun setCrashLog(path: String) {
+        tph_mono_set_crash_log(path)
+    }
+
     /** Starts the runtime if it isn't yet; null on success, else why it failed. Call off the main thread. */
     fun ensureStarted(paths: DarwinPaths): String? {
         val native = "${paths.frameworksDir}:${paths.bundleDir}"
-        val rc = tph_mono_init(paths.dotnetDir, native, paths.bundleDir)
+        val rc = tph_mono_init(paths.dotnetDir, native, paths.bundleDir, paths.frameworksDir)
         return if (rc == 0) null else lastError().ifEmpty { "The Mono runtime did not start" }
     }
 

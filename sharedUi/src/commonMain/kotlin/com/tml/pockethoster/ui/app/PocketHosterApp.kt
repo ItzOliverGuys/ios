@@ -94,7 +94,15 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
                         server = consoleServer,
                         state = state,
                         runStatus = runStatus,
-                        lines = if (engineState.serverId == consoleServer.id) engineLines.map { it.toConsoleLine() } else emptyList(),
+                        lines = engineLines
+                            .filter { line ->
+                                when (line.scope) {
+                                    null -> engineState.serverId == consoleServer.id
+                                    EngineConsoleLine.ALL_SERVERS -> true
+                                    else -> line.scope == consoleServer.id
+                                }
+                            }
+                            .map { it.toConsoleLine() },
                         onBack = { state.consoleServerId = null },
                     )
                     state.showCreate -> CreateServerWizard(

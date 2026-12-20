@@ -5,7 +5,9 @@
 #  - dotnet/: the base class library assemblies from the same pack, plus PocketHost.Bootstrap.dll
 #    (the app's own managed entry point, built from iosApp/Bootstrap) and the Microsoft packages it
 #    references (System.Security.Permissions, System.Windows.Extensions), which .NET Framework code
-#    such as Terraria's embedded Newtonsoft.Json needs and the base class library lacks.
+#    such as Terraria's embedded Newtonsoft.Json needs and the base class library lacks; Mono.Cecil,
+#    with which the bootstrap patches the app's own copy of the downloaded server; and our inert
+#    System.Windows.Forms stand-in (iosApp/Compat), which some server methods mention.
 # Globalization data: none to copy. The .NET 10 iOS runtime packs ship no ICU data file (no
 #    icudt*.dat); on iOS CoreLib uses Apple's globalization (libSystem.Globalization.Native links
 #    the system libicucore), and the app runs invariant mode with PredefinedCulturesOnly=false by
@@ -47,7 +49,7 @@ done
 cp -f "${PACK}"/lib/net10.0/*.dll "${APP}/dotnet/"
 cp -f "${PACK}"/native/System.Private.CoreLib.dll "${APP}/dotnet/"
 cp -f "${BOOTSTRAP}" "${APP}/dotnet/"
-# The bootstrap's package dependencies (Microsoft's, MIT). Only top-level managed assemblies of the
+# The bootstrap's dependencies (Microsoft's and Mono.Cecil, MIT; our System.Windows.Forms stand-in). Only top-level managed assemblies of the
 # bootstrap's own build output; the runtimes/win folder (Windows-only implementations) is skipped.
 for dep in "${BOOTSTRAP_DIR}"/*.dll; do
   case "$(basename "${dep}")" in
@@ -56,10 +58,12 @@ for dep in "${BOOTSTRAP_DIR}"/*.dll; do
     *) cp -f "${dep}" "${APP}/dotnet/" ;;
   esac
 done
-if [ ! -f "${APP}/dotnet/System.Security.Permissions.dll" ]; then
-  echo "error: System.Security.Permissions.dll missing from ${BOOTSTRAP_DIR} (restore/build iosApp/Bootstrap)"
-  exit 1
-fi
+for required in System.Security.Permissions.dll Mono.Cecil.dll System.Windows.Forms.dll; do
+  if [ ! -f "${APP}/dotnet/${required}" ]; then
+    echo "error: ${required} missing from ${BOOTSTRAP_DIR} (restore/build iosApp/Bootstrap)"
+    exit 1
+  fi
+done
 
 # --- System.Private.CoreLib AOT image for the interpreter -----------------------------------
 # On Apple silicon (simulator and device) this Mono build cannot map writable+executable memory,
@@ -67,7 +71,7 @@ fi
 # mono_global_codeman_reserve). The supported setup is MONO_AOT_MODE_INTERP with CoreLib
 # compiled by the matching AOT cross compiler with --aot=interp: that image carries the
 # trampolines and wrappers, and all managed code (CoreLib included) still runs in the
-# interpreter. Mono loads it from "<CoreLib path>.dylib" (see tph_mono_init).
+# interpreter. It goes to Frameworks/ and Mono finds it with --aot-path (see tph_mono_init).
 CROSS="${SRCROOT}/../shared/build/mono-runtime/${RID}/aot-cross/tools/mono-aot-cross"
 case "${PLATFORM_NAME}" in
   iphonesimulator) CLANG_TARGET="arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-15.0}-simulator" ;;
@@ -110,9 +114,13 @@ else
   echo "warning: AOT compilation of System.Private.CoreLib failed for ${RID}; the device engine stays unavailable"
 fi
 if [ -f "${AOT_DYLIB}" ]; then
-  cp -f "${AOT_DYLIB}" "${APP}/dotnet/"
+  # Frameworks/, not dotnet/: iOS runs only signed code, and the tools that re-sign a sideloaded
+  # app (AltStore, Sideloadly, SideStore, ...) sign the dylibs in Frameworks/. The app tells Mono
+  # to look there (--aot-path, see tph_mono_init).
+  rm -f "${APP}/dotnet/System.Private.CoreLib.dll.dylib"
+  cp -f "${AOT_DYLIB}" "${APP}/Frameworks/"
   if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
-    codesign --force --sign - --timestamp=none "${APP}/dotnet/System.Private.CoreLib.dll.dylib"
+    codesign --force --sign - --timestamp=none "${APP}/Frameworks/System.Private.CoreLib.dll.dylib"
   fi
 fi
 echo "Embedded Mono runtime (${RID}) and $(ls "${APP}/dotnet" | wc -l | tr -d ' ') managed assemblies"

@@ -102,8 +102,11 @@ jobs:
           test -f "$APP/dotnet/System.Private.CoreLib.dll"
           test -f "$APP/dotnet/PocketHost.Bootstrap.dll"
           test -f "$APP/dotnet/System.Security.Permissions.dll"
-          # CoreLib AOT image (--aot=interp): the interpreter's trampolines on Apple silicon.
-          test -f "$APP/dotnet/System.Private.CoreLib.dll.dylib"
+          # CoreLib AOT image (--aot=interp): the interpreter's trampolines on Apple silicon (in Frameworks/, signed).
+          test -f "$APP/Frameworks/System.Private.CoreLib.dll.dylib"
+          # The bootstrap's server patcher (Mono.Cecil) and the inert System.Windows.Forms stand-in.
+          test -f "$APP/dotnet/Mono.Cecil.dll"
+          test -f "$APP/dotnet/System.Windows.Forms.dll"
           test -f "$APP/Frameworks/libmonosgen-2.0.dylib"
           # Nothing from Terraria may be in the bundle.
           ! find "$APP" -iname 'Terraria*' -o -iname 'FNA*' | grep .
@@ -123,17 +126,30 @@ jobs:
           grep -q '\[tph-selftest\] managed: PocketHost self-test OK' selftest.log
           grep -q '\[tph-selftest\] exitCode=0 passed=true' selftest.log
 
-      - name: Experiment - install and start vanilla Terraria 1.4.4.9 on the simulator (does not fail the build)
+      - name: Experiment - vanilla Terraria 1.4.4.9 session on the simulator (does not fail the build)
+        # Install from terraria.org, start (world generation), "say", a client hello from the probe,
+        # "save", stop, then a second start + stop in the same app process. Every console line is
+        # printed. The simulator allows things an iPhone does not, so this does not prove a device.
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 40
+        env:
+          SIMCTL_CHILD_TPH_MONO_LOG_LEVEL: info
+          SIMCTL_CHILD_TPH_MONO_LOG_MASK: aot
         run: |
+          python3 .github/scripts/terraria-probe.py 7777 2100 > probe.log 2>&1 &
+          PROBE=$!
           xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-terraria-trial 1.4.4.9 2>&1 | tee trial.log
-          grep -q 'ready=true' trial.log
+          kill "$PROBE" 2>/dev/null || true
+          echo "--- client probe"; cat probe.log || true
           # The trial server's files are in the user-visible Documents folder (what the Files app shows).
           DATA=$(xcrun simctl get_app_container "$UDID" com.tml.pockethoster.ios data)
+          SERVER="$DATA/Documents/tML Pocket Hoster/servers/ci-trial"
           find "$DATA/Documents/tML Pocket Hoster" -maxdepth 5 | head -50
-          test -f "$DATA/Documents/tML Pocket Hoster/servers/ci-trial/serverconfig.txt"
-          ls "$DATA/Documents/tML Pocket Hoster/servers/ci-trial/SaveData/Worlds" | grep -q '\.wld$'
+          echo "--- logs/latest.log (second run), last 80 lines"; tail -n 80 "$SERVER/logs/latest.log" || true
+          cp "$SERVER/logs/latest.log" latest.log || true
+          grep -q 'trial=PASS' trial.log
+          test -f "$SERVER/serverconfig.txt"
+          ls "$SERVER/SaveData/Worlds" | grep -q '\.wld$'
 
       - name: Upload simulator logs
         if: always()
@@ -143,6 +159,8 @@ jobs:
           path: |
             selftest.log
             trial.log
+            probe.log
+            latest.log
           if-no-files-found: warn
 
       # Unsigned device IPA for sideloading (AltStore, Sideloadly, TrollStore re-sign it).
@@ -170,6 +188,10 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
           /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
           ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
+          # The interpreter needs the AOT-compiled CoreLib on iPhone; it must be in Frameworks/ (signed when sideloaded).
+          test -f ipa/Payload/PocketHoster.app/Frameworks/System.Private.CoreLib.dll.dylib
+          test -f ipa/Payload/PocketHoster.app/dotnet/Mono.Cecil.dll
+          test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa
 

@@ -23,6 +23,8 @@ compilerOpts = -std=gnu11
 static char tph_bcl_dir[TPH_PATH_MAX];
 static char tph_probe_dir[TPH_PATH_MAX];
 static char tph_error[2048];
+static char tph_crash_log[TPH_PATH_MAX];
+static char tph_aot_image[TPH_PATH_MAX];
 static MonoDomain *tph_domain = NULL;
 static pthread_mutex_t tph_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -73,14 +75,38 @@ static void tph_log_handler(const char *domain, const char *level, const char *m
     }
 }
 
+/*
+ * An exception nothing caught, on any managed thread. Mono ends the process after this hook (on
+ * iOS: the whole app), so the text is written synchronously to the running server's
+ * logs/latest.log as well as to stderr (which the app's console also reads, if it gets the chance).
+ */
 static void tph_unhandled_exception(MonoObject *exc, void *user_data) {
     MonoObject *inner = NULL;
     MonoString *text = mono_object_to_string(exc, &inner);
     char *utf8 = text != NULL ? mono_string_to_utf8(text) : NULL;
-    fprintf(stderr, "[mono] unhandled managed exception: %s\n", utf8 ? utf8 : "(no message)");
+    fprintf(stderr, "[mono] unhandled managed exception, the app will close: %s\n", utf8 ? utf8 : "(no message)");
+    fflush(stderr);
+    if (tph_crash_log[0] != '\0') {
+        FILE *f = fopen(tph_crash_log, "a");
+        if (f != NULL) {
+            fprintf(f, "\n[mono] unhandled managed exception, the app closed: %s\n", utf8 ? utf8 : "(no message)");
+            fclose(f);
+        }
+    }
     tph_set_error(utf8 ? utf8 : "Unhandled managed exception");
     if (utf8) mono_free(utf8);
 }
+
+/** Where tph_unhandled_exception appends a crash (the running server's logs/latest.log); "" for none. */
+static void tph_mono_set_crash_log(const char *path) {
+    snprintf(tph_crash_log, sizeof(tph_crash_log), "%s", path ? path : "");
+}
+
+/** 1 once the runtime has been started in this process (it is never stopped). */
+static int tph_mono_is_started(void) { return tph_domain != NULL ? 1 : 0; }
+
+/** The CoreLib AOT image the runtime was started with, or "" when none. */
+static const char *tph_mono_aot_image(void) { return tph_aot_image; }
 
 /** The folder the preload hook looks in before the base class library (the server's own folder). */
 static void tph_mono_set_probe_dir(const char *dir) {
@@ -93,7 +119,7 @@ static void tph_mono_set_probe_dir(const char *dir) {
  * [native_dirs] is where the System.*.Native libraries are (NATIVE_DLL_SEARCH_DIRECTORIES).
  * Returns 0 on success, -1 on failure (see tph_last_error). Safe to call again: later calls do nothing.
  */
-static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const char *app_base_dir) {
+static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const char *app_base_dir, const char *aot_dir) {
     pthread_mutex_lock(&tph_lock);
     if (tph_domain != NULL) {
         pthread_mutex_unlock(&tph_lock);
@@ -159,10 +185,28 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
      * still runs in the interpreter. The app build places the image next to CoreLib as
      * System.Private.CoreLib.dll.dylib, where Mono's AOT loader looks for it.
      */
+    /*
+     * The image is built by the app build (embed-dotnet-runtime.sh) into Frameworks/, where the
+     * signing tools that re-sign a sideloaded app sign every dylib (iOS loads no unsigned code), and
+     * Mono is told to look there with --aot-path. An older layout kept it next to CoreLib.
+     */
     char corelib_aot[TPH_PATH_MAX];
-    snprintf(corelib_aot, sizeof(corelib_aot), "%s.dylib", corelib);
+    int aot_in_frameworks = 0;
+    corelib_aot[0] = '\0';
+    if (aot_dir != NULL && aot_dir[0] != '\0') {
+        snprintf(corelib_aot, sizeof(corelib_aot), "%s/System.Private.CoreLib.dll.dylib", aot_dir);
+        aot_in_frameworks = stat(corelib_aot, &st) == 0;
+    }
+    if (!aot_in_frameworks) snprintf(corelib_aot, sizeof(corelib_aot), "%s.dylib", corelib);
     if (stat(corelib_aot, &st) == 0) {
-        fprintf(stderr, "[tph-mono] execution mode: interpreter with AOT-compiled CoreLib (MONO_AOT_MODE_INTERP)\n");
+        snprintf(tph_aot_image, sizeof(tph_aot_image), "%s", corelib_aot);
+        fprintf(stderr, "[tph-mono] execution mode: interpreter with AOT-compiled CoreLib (MONO_AOT_MODE_INTERP), image %s\n", corelib_aot);
+        if (aot_in_frameworks) {
+            char option[TPH_PATH_MAX + 16];
+            snprintf(option, sizeof(option), "--aot-path=%s", aot_dir);
+            char *options[] = { option };
+            mono_jit_parse_options(1, options);
+        }
         mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP);
     } else {
         /* No CoreLib image: interpreter-only works only where writable+executable memory is allowed. */
@@ -183,6 +227,19 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
         fprintf(stderr, "[tph-mono] execution mode: interpreter only (MONO_AOT_MODE_INTERP_ONLY), no CoreLib AOT image\n");
         mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP_ONLY);
     }
+    /*
+     * Runtime log: warnings and errors by default, to stderr, which the app copies into the server
+     * console. TPH_MONO_LOG_LEVEL (error, critical, warning, message, info, debug) and
+     * TPH_MONO_LOG_MASK (asm, aot, dll, type, gc, ... or all) give more, e.g. for CI:
+     * SIMCTL_CHILD_TPH_MONO_LOG_LEVEL=info SIMCTL_CHILD_TPH_MONO_LOG_MASK=aot,asm.
+     */
+    const char *log_level = getenv("TPH_MONO_LOG_LEVEL");
+    const char *log_mask = getenv("TPH_MONO_LOG_MASK");
+    mono_trace_set_level_string(log_level != NULL && log_level[0] != '\0' ? log_level : "warning");
+    mono_trace_set_mask_string(log_mask != NULL && log_mask[0] != '\0' ? log_mask : "all");
+    fprintf(stderr, "[tph-mono] runtime log level %s, mask %s\n",
+            log_level != NULL && log_level[0] != '\0' ? log_level : "warning",
+            log_mask != NULL && log_mask[0] != '\0' ? log_mask : "all");
     mono_install_assembly_preload_hook(tph_preload_hook, NULL);
     mono_install_unhandled_exception_hook(tph_unhandled_exception, NULL);
     mono_trace_set_log_handler(tph_log_handler, NULL);
@@ -195,6 +252,7 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
         return -1;
     }
     mono_gc_init_finalizer_thread();
+    fprintf(stderr, "[tph-mono] runtime started\n");
     pthread_mutex_unlock(&tph_lock);
     return 0;
 }
@@ -209,18 +267,25 @@ static int tph_mono_exec(const char *assembly_path, int argc, const char **argv)
         tph_set_error("The Mono runtime is not started");
         return -1;
     }
-    mono_thread_attach(tph_domain);
+    MonoThread *thread = mono_thread_attach(tph_domain);
     tph_error[0] = '\0';
     MonoAssembly *assembly = mono_assembly_open(assembly_path, NULL);
     if (assembly == NULL) {
         tph_set_error("Could not open the managed assembly");
+        if (thread != NULL) mono_thread_detach(thread);
         return -1;
     }
     char **args = (char **)calloc((size_t)argc + 2, sizeof(char *));
-    if (args == NULL) return -1;
+    if (args == NULL) {
+        if (thread != NULL) mono_thread_detach(thread);
+        return -1;
+    }
     args[0] = (char *)assembly_path;
     for (int i = 0; i < argc; i++) args[i + 1] = (char *)argv[i];
+    /* Called again for every server start: the runtime stays up for the app's lifetime. */
     int code = mono_jit_exec(tph_domain, assembly, argc + 1, args);
     free(args);
+    /* This native thread ends after the run; leave the runtime cleanly. */
+    if (thread != NULL) mono_thread_detach(thread);
     return code;
 }

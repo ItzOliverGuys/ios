@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A stand-in for .NET Framework's System.Windows.Forms, only so TerrariaServer.exe's code can be
+    compiled by the runtime on iOS. Terraria's dedicated server never shows a window, but some
+    methods it runs (Main.DoUpdate, once a player is connected) declare Form locals for the desktop
+    game, and the runtime must load those types to run the method at all. Nothing here does anything.
+    Same identity as the original (4.0.0.0, the ECMA public key, public-signed: no private key).
+    Our own code; no Microsoft code is included.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>System.Windows.Forms</AssemblyName>
+    <RootNamespace>System.Windows.Forms</RootNamespace>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
+    <FileVersion>4.0.0.0</FileVersion>
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>ecma.snk</AssemblyOriginatorKeyFile>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

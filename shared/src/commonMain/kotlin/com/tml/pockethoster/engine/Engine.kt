@@ -45,7 +45,16 @@ data class EngineConsoleLine(
     val timestamp: String,
     val text: String,
     val isError: Boolean = false,
-)
+    /**
+     * Which server's console shows the line: a server id, [ALL_SERVERS] for engine-wide lines
+     * (installing a Terraria version), or null for the server the engine runs now (the older behaviour).
+     */
+    val scope: String? = null,
+) {
+    companion object {
+        const val ALL_SERVERS = "*"
+    }
+}
 
 /**
  * The outcome of asking an engine to do something. [Accepted] means the engine took the request,

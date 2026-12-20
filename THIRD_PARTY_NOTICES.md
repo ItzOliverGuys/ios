@@ -24,6 +24,17 @@ Own code under GPL-3.0: the Android app, `native/hide_android`, `native/hoster-u
 
 Test-only dependencies (not in the APK): JUnit 4.13.2 (EPL-1.0), org.json (Public Domain / JSON License), AndroidX Test (Apache-2.0).
 
+## Included in the iOS app (branch `ios`, sideloaded IPA)
+
+| Component | Version | License | Use | Source |
+|---|---|---|---|---|
+| .NET Mono runtime pack (libmonosgen-2.0, base class library, System.*.Native) | 10.0.16 | MIT | Embedded runtime that runs the server in interpreter mode; CoreLib AOT-compiled at build time | https://github.com/dotnet/runtime (nuget.org runtime packs) |
+| System.Security.Permissions, System.Windows.Extensions | 10.0.16 | MIT | Needed by Terraria's embedded Newtonsoft.Json | https://github.com/dotnet/runtime |
+| Mono.Cecil | 0.11.6 | MIT | The bootstrap patches the app's own copy of the downloaded TerrariaServer.exe so it can run inside an app | https://github.com/jbevain/cecil |
+| Compose Multiplatform, Kotlin/Native | (see Gradle files) | Apache-2.0 | UI and app code | https://github.com/JetBrains/compose-multiplatform |
+
+Own code under GPL-3.0: `iosApp/Bootstrap` (PocketHost.Bootstrap), `iosApp/Compat/System.Windows.Forms` (an inert stand-in with the original's assembly identity; no Microsoft code). Nothing from Terraria is in the IPA.
+
 ## Downloaded on the device at the user's request (not in the APK or this repository)
 
 | Component | License | From |
@@ -31,7 +42,7 @@ Test-only dependencies (not in the APK): JUnit 4.13.2 (EPL-1.0), org.json (Publi
 | Debian 13 root filesystem and apt packages (ICU, Mono, …) | Per package (DFSG) | debuerreotype/docker-debian-artifacts, deb.debian.org |
 | .NET 8 Runtime | MIT | Microsoft release servers |
 | tModLoader | MIT | github.com/tModLoader/tModLoader releases |
-| Terraria Dedicated Server | Proprietary, © Re-Logic | terraria.org (only the managed files, fetched by range request) |
+| Terraria Dedicated Server | Proprietary, © Re-Logic | terraria.org (only the managed files, fetched by range request; on iOS the app patches its own local copy to run in-process) |
 | frp client (frpc) | Apache-2.0 | github.com/fatedier/frp releases |
 | Steam Workshop items | Their authors' terms | Steam, anonymous download |
 
