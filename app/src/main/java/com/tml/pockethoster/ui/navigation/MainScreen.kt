@@ -857,6 +857,7 @@ fun MainScreen(
                                                         linuxReady = linuxSetup.allInstalled,
                                                         openOnWorkshop = modsOpenedForWorkshop,
                                                         workshopSearch = modsWorkshopSearch,
+                                                        isTabActive = active,
                                                         onSelectServer = { modsServerId = it.id },
                                                         onOpenFiles = { server ->
                                                             filesServerId = server.id

@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.Channels
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
@@ -77,6 +78,44 @@ object TerrariaTextCleaner {
 object TmodReader {
     private const val MAX_ICON_BYTES = 512 * 1024
     private const val MAX_INFO_BYTES = 1024 * 1024
+    private const val MAX_CACHED_MODS = 512
+
+    private data class CachedMetadata(
+        val sizeBytes: Long,
+        val lastModified: Long,
+        val metadata: TmodMetadata,
+    )
+
+    private val metadataCache = ConcurrentHashMap<String, CachedMetadata>()
+
+    /**
+     * Reads `.tmod` metadata using an in-memory cache validated by `(length, lastModified)`.
+     * Avoids reopening and inflating every `.tmod` binary when switching servers or toggling mods.
+     */
+    fun readCached(file: File): TmodMetadata {
+        val key = file.absolutePath
+        val len = file.length()
+        val mtime = file.lastModified()
+        metadataCache[key]?.let { cached ->
+            if (cached.sizeBytes == len && cached.lastModified == mtime) {
+                return cached.metadata
+            }
+        }
+        val parsed = read(file, verifyHash = false)
+        if (metadataCache.size >= MAX_CACHED_MODS) {
+            metadataCache.clear()
+        }
+        metadataCache[key] = CachedMetadata(len, mtime, parsed)
+        return parsed
+    }
+
+    fun invalidateCache(file: File) {
+        metadataCache.remove(file.absolutePath)
+    }
+
+    fun clearCache() {
+        metadataCache.clear()
+    }
 
     private val ICON_CANDIDATES = listOf(
         "icon_workshop.png",

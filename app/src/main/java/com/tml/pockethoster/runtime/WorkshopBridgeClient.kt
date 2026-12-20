@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -66,6 +67,35 @@ object WorkshopBridgeClient {
 
     @Volatile
     private var endpointAddress: LocalSocketAddress? = null
+
+    private val warmingUp = AtomicBoolean(false)
+
+    /**
+     * Quietly pre-starts the `:workshop` PRoot + .NET 8 bridge on a background thread when the
+     * user enters the Mods tab, so tapping Steam Mods / Steam Plugins connects immediately.
+     */
+    fun warmUpAsync(context: Context) {
+        val appCtx = context.applicationContext
+        if (endpointAddress != null) return
+        if (!warmingUp.compareAndSet(false, true)) return
+        Thread(
+            {
+                try {
+                    if (isBridgeBundled(appCtx) && linuxUnavailableReason(appCtx) == null) {
+                        ensureBridgeReady(appCtx)
+                    }
+                } catch (_: Throwable) {
+                    // Best-effort pre-warm; real user queries will surface any actual error.
+                } finally {
+                    warmingUp.set(false)
+                }
+            },
+            "WorkshopBridge-WarmUp",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     /**
      * Why the bridge cannot run yet (it needs Debian 13 and the .NET 8 linux-arm64 runtime), or

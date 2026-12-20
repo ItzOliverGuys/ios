@@ -142,7 +142,7 @@ class ModRepository(
         val files = collectTmodFiles()
 
         val parsedByFile = files.map { file ->
-            file to runCatching { TmodReader.read(file) }
+            file to runCatching { TmodReader.readCached(file) }
         }
 
         val validByLower = linkedMapOf<String, TmodMetadata>()
@@ -213,7 +213,7 @@ class ModRepository(
         val enabledLower = readEnabledIds().map { it.lowercase(Locale.US) }.toSet()
         if (enabledLower.isEmpty()) return DependencyReport.EMPTY
         val infos = files.mapNotNull { file ->
-            runCatching { TmodReader.read(file) }.getOrNull()?.let { meta ->
+            runCatching { TmodReader.readCached(file) }.getOrNull()?.let { meta ->
                 meta.toDependencyInfo(meta.name.lowercase(Locale.US) in enabledLower)
             }
         }
@@ -235,7 +235,7 @@ class ModRepository(
             libraryDir.listFiles()
                 ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
                 ?.forEach { file ->
-                    val metaName = runCatching { TmodReader.read(file).name }.getOrNull()
+                    val metaName = runCatching { TmodReader.readCached(file).name }.getOrNull()
                     val canonical = metaName ?: file.nameWithoutExtension
                     libraryById[canonical.lowercase(Locale.US)] = canonical to file
                     libraryById.putIfAbsent(file.nameWithoutExtension.lowercase(Locale.US), canonical to file)
@@ -430,17 +430,22 @@ class ModRepository(
             storageDir.listFiles()
                 ?.filter { it.isFile && it != tempFile && it != targetFile && it.extension.equals("tmod", true) }
                 ?.forEach { existing ->
-                    val existingId = runCatching { TmodReader.read(existing).name }.getOrNull()
+                    val existingId = runCatching { TmodReader.readCached(existing).name }.getOrNull()
                     if (existingId.equals(metadata.name, ignoreCase = true)) {
+                        TmodReader.invalidateCache(existing)
                         existing.delete()
                     }
                 }
 
-            if (targetFile.exists()) targetFile.delete()
+            if (targetFile.exists()) {
+                TmodReader.invalidateCache(targetFile)
+                targetFile.delete()
+            }
             if (!tempFile.renameTo(targetFile)) {
                 tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
             }
+            TmodReader.invalidateCache(targetFile)
             if (isSharedMode && readEnabledIds().any { it.equals(metadata.name, ignoreCase = true) }) {
                 syncEnabledModsToServerDir()
             }
@@ -457,6 +462,7 @@ class ModRepository(
         }
         memoryStore.removeModRecord(mod.id)
         libraryMemoryStore?.removeModRecord(mod.id)
+        TmodReader.invalidateCache(mod.file)
         var deleted = mod.file.delete()
         val localCopy = File(modsDir, mod.fileName)
         if (localCopy.isFile) {

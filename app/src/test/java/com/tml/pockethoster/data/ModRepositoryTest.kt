@@ -202,6 +202,25 @@ class ModRepositoryTest {
         assertEquals(2, repoA.listMods().size)
     }
 
+
+    @Test
+    fun tmodReaderCacheReturnsFreshDataAndInvalidatesOnFileChange() {
+        val dir = tempFolder.newFolder("CachedTmodDir")
+        val file = writeSyntheticTmod(dir, name = "FastMod", version = "1.0.0", displayName = "Fast Mod", side = ModSide.BOTH)
+        TmodReader.clearCache()
+
+        val first = TmodReader.readCached(file)
+        val second = TmodReader.readCached(file)
+        assertEquals("1.0.0", first.version)
+        assertEquals(first, second)
+
+        // Rewriting the file with a new version and bumped timestamp invalidates the cache entry
+        val updated = writeSyntheticTmod(dir, name = "FastMod", version = "2.1.0", displayName = "Fast Mod", side = ModSide.BOTH)
+        updated.setLastModified(file.lastModified() + 5_000L)
+        val third = TmodReader.readCached(updated)
+        assertEquals("2.1.0", third.version)
+    }
+
     private fun writeSyntheticTmod(
         dir: File,
         name: String,

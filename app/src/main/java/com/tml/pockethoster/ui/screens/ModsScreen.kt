@@ -74,7 +74,9 @@ import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
 import androidx.compose.material3.LinearProgressIndicator
 import com.tml.pockethoster.provider.ServerDocumentsProvider
+import com.tml.pockethoster.runtime.WorkshopBridgeClient
 import com.tml.pockethoster.runtime.WorkshopDependencyInstaller
+import com.tml.pockethoster.runtime.WorkshopImageLoader
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ModDetailBottomSheet
 import com.tml.pockethoster.ui.components.ModFilter
@@ -111,6 +113,7 @@ fun ModsScreen(
     modifier: Modifier = Modifier,
     openOnWorkshop: Boolean = false,
     workshopSearch: String? = null,
+    isTabActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -216,16 +219,19 @@ fun ModsScreen(
         }
     }
 
-    // One-time promotion of existing per-server mods into the shared library
-    LaunchedEffect(filesDir) {
-        withContext(Dispatchers.IO) {
-            ServerRuntimePaths.migrateExistingServerModsToLibrary(filesDir)
+    // Pre-warm Steam Workshop bridge silently ONLY when the user actually opens the Mods tab
+    // (never during off-screen tab pre-warming while sitting on Home).
+    LaunchedEffect(isTabActive, linuxReady) {
+        WorkshopImageLoader.init(context.cacheDir)
+        if (isTabActive && linuxReady) {
+            WorkshopBridgeClient.warmUpAsync(context)
         }
-        refreshTick++
     }
 
+    // Single-pass loader: runs one-time migration once per process before reading cached metadata.
     LaunchedEffect(selectedServer?.id, refreshTick) {
         val loaded = withContext(Dispatchers.IO) {
+            ServerRuntimePaths.migrateExistingServerModsToLibraryOnce(filesDir)
             selectedServer?.let { ServerRuntimePaths.ensureSubdirectories(filesDir, it.id) }
             val loadedMods = modRepo.listMods()
             val loadedPacks = if (selectedServer != null) modRepo.listModPacks() else emptyList()
