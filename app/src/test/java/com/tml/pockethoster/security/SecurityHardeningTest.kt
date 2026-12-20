@@ -117,6 +117,7 @@ class SecurityHardeningTest {
                 name = "PublicTest",
                 software = ServerSoftware.TMODLOADER,
                 worldName = "SafeWorld",
+                port = 32111,
                 publicIp = PublicIpConfig(enabled = true, preset = FrpRelayPreset.FREEFRP_NET, remotePort = 32111),
             ),
         )

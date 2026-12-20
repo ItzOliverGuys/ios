@@ -38,6 +38,7 @@ import com.tml.pockethoster.linux.FrpLinuxLaunch
 import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
+import com.tml.pockethoster.domain.PublicIpIssueText
 import com.tml.pockethoster.linux.HideAndroidShim
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
@@ -856,10 +857,12 @@ class ServerHostService : Service() {
             tunnelDetail = null
             return null
         }
-        val issues = ServerConfigValidator.validatePublicIp(server.publicIp)
-        val endpoint = server.publicIp.publicEndpoint()
+        val publicIp = server.publicIp.normalizedCustom()
+        val issues = ServerConfigValidator.validatePublicIp(publicIp, server.world.port)
+        val endpoint = publicIp.publicEndpoint(server.world.port)
         if (issues.isNotEmpty() || endpoint == null) {
-            fail("Public IP configuration is incomplete or invalid. Check Server settings → Network.")
+            val reasons = PublicIpIssueText.describe(issues, publicIp, server.world.port)
+            fail("Public IP configuration is incomplete or invalid ($reasons). Check Server settings → Network.")
             return null
         }
         val targetArch = LinuxTools.targetArch(this)
@@ -897,7 +900,7 @@ class ServerHostService : Service() {
         val invocation = FrpLinuxLaunch.build(environment, frpcBinary, configDir)
         publicAddress = endpoint
         tunnelState = TunnelState.CONNECTING
-        tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
+        tunnelDetail = "Connecting to ${publicIp.effectiveAddr()}:${publicIp.effectiveControlPort()}…"
         return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
     }
 
@@ -911,7 +914,8 @@ class ServerHostService : Service() {
     }
 
     private fun startFrpTunnel(prepared: PreparedFrpTunnel) {
-        appendLine("$APP Public IP tunnel (frpc): connecting to ${prepared.server.publicIp.effectiveAddr()}:${prepared.server.publicIp.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
+        val relay = prepared.server.publicIp.normalizedCustom()
+        appendLine("$APP Public IP tunnel (frpc): connecting to ${relay.effectiveAddr()}:${relay.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
         prepared.environment.tmpDir.mkdirs()
         val builder = ProcessBuilder(prepared.invocation.argv).directory(prepared.environment.tmpDir)
         builder.environment().clear()
@@ -943,7 +947,7 @@ class ServerHostService : Service() {
                         when (event) {
                             FrpLogEvent.LoggedIn -> {
                                 tunnelState = TunnelState.CONNECTING
-                                tunnelDetail = "Logged in to relay, binding port ${prepared.server.publicIp.remotePort}…"
+                                tunnelDetail = "Logged in to relay, binding port ${prepared.server.world.port}…"
                                 updateState(currentState, statusDetail)
                             }
                             FrpLogEvent.ProxyStarted -> {

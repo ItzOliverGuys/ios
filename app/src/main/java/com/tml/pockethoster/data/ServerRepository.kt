@@ -3,6 +3,8 @@ package com.tml.pockethoster.data
 import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.UnifiedPort
+import kotlin.random.Random
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
@@ -68,7 +70,7 @@ class ServerRepository(
     fun serverFilesDir(id: String): File? = resolveChildDir(serversDir, id)
 
     fun createServer(draft: ServerDraft): ServerConfig {
-        val issues = ServerConfigValidator.validate(draft)
+        val issues = ServerConfigValidator.validate(draft.copy(publicIp = draft.publicIp.normalizedCustom()))
         if (issues.isNotEmpty()) {
             throw IllegalArgumentException("Invalid server configuration: ${issues.joinToString()}")
         }
@@ -99,7 +101,8 @@ class ServerRepository(
                 linuxEnvironment = draft.linuxEnvironment,
                 dotnetRuntime = draft.dotnetRuntime?.trim()?.takeIf { it.isNotEmpty() },
                 memoryLimitMb = draft.memoryLimitMb?.let(MemoryAllocation::clamp),
-                publicIp = draft.publicIp.let { if (it.enabled) it.ensureRemotePort() else it },
+                // One port: the relay's public port is always the game port.
+                publicIp = draft.publicIp.normalizedCustom().let { if (it.enabled) it.withPort(draft.port) else it },
             )
             writeConfig(profileDir, server)
             // The server's own files folder starts empty; nothing is created inside it.
@@ -148,7 +151,8 @@ class ServerRepository(
             memoryLimitMb = existing.memoryLimitMb,
             password = existing.password,
             motd = existing.motd,
-            publicIp = existing.publicIp,
+            // One port: changing the game port moves the relay's public port with it.
+            publicIp = existing.publicIp.let { if (it.enabled) it.withPort(draft.port) else it },
             automation = existing.automation,
         )
 
@@ -226,13 +230,15 @@ class ServerRepository(
      * @throws IllegalArgumentException when enabled with invalid relay host, port, or token.
      */
     fun setPublicIp(id: String, publicIp: PublicIpConfig): ServerConfig {
-        val normalized = if (publicIp.enabled) publicIp.ensureRemotePort() else publicIp
-        val issues = ServerConfigValidator.validatePublicIp(normalized)
-        require(issues.isEmpty()) { "Invalid Public IP configuration: ${issues.joinToString()}" }
         migrateProfilesOutOfServerFolders()
         val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
+        // One port: the relay's public port is the server's game port, whatever remotePort says.
+        val cleaned = publicIp.normalizedCustom()
+        val normalized = if (cleaned.enabled) cleaned.withPort(existing.world.port) else cleaned
+        val issues = ServerConfigValidator.validatePublicIp(normalized)
+        require(issues.isEmpty()) { "Invalid Public IP configuration: ${issues.joinToString()}" }
         val updated = existing.copy(publicIp = normalized)
         if (updated == existing) return existing
         try {
@@ -439,6 +445,12 @@ class ServerRepository(
             return null
         }
 
+        val storedPublicIp = readPublicIp(properties)
+        // Profiles saved before the port merge may hold a separate relay port; fold it into the
+        // single port. Seeded by ID so every load of an unfixable profile agrees.
+        val unifiedPort = UnifiedPort.reconcile(port, storedPublicIp, Random(id.hashCode()))
+        val publicIp = if (storedPublicIp.enabled) storedPublicIp.withPort(unifiedPort) else storedPublicIp
+
         return ServerConfig(
             id = id,
             name = name,
@@ -450,7 +462,7 @@ class ServerRepository(
                 difficulty = difficulty,
                 seed = seed,
                 maxPlayers = maxPlayers,
-                port = port,
+                port = unifiedPort,
             ),
             createdAt = createdAt,
             linuxEnvironment = linuxEnvironment,
@@ -462,7 +474,7 @@ class ServerRepository(
             // Optional; an unusable value is treated as no message.
             motd = properties.getProperty(KEY_MOTD).orEmpty()
                 .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
-            publicIp = readPublicIp(properties),
+            publicIp = publicIp,
             automation = readAutomation(properties),
         )
     }
@@ -470,7 +482,9 @@ class ServerRepository(
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
         val rawPresetKey = properties.getProperty(KEY_PUBLIC_IP_PRESET)
-        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true)
+        // A retired preset (frp.wo25.net, which only serves ports its owner authorizes) loads as
+        // freefrp.com with that relay's own address, control port and token, not the old ones.
+        val legacyAuthorizedRelay = FrpRelayPreset.isRetired(rawPresetKey)
         val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
         val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
         val addr = if (legacyAuthorizedRelay) {

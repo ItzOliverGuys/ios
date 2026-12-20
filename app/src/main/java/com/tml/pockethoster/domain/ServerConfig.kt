@@ -32,6 +32,8 @@ enum class ValidationIssue {
     FRP_SERVER_ADDR_INVALID,
     FRP_CONTROL_PORT_OUT_OF_RANGE,
     FRP_REMOTE_PORT_OUT_OF_RANGE,
+    /** The server's port is valid but outside the ports the chosen shared relay opens. */
+    FRP_PORT_OUTSIDE_RELAY_RANGE,
     FRP_TOKEN_INVALID,
 }
 
@@ -205,11 +207,17 @@ object ServerConfigValidator {
         if (remotePort == null) {
             issues += ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
         } else {
-            validateFrpRemotePort(remotePort)?.let(issues::add)
+            val portIssue = validateFrpRemotePort(remotePort)
+                ?: if (remotePort !in UnifiedPort.allowedRange(config)) ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE else null
+            portIssue?.let(issues::add)
         }
         validateFrpToken(config.effectiveToken())?.let(issues::add)
         return issues
     }
+
+    /** [validatePublicIp] for a server whose single port is [port] (the relay's public port too). */
+    fun validatePublicIp(config: PublicIpConfig, port: Int): List<ValidationIssue> =
+        validatePublicIp(config.withPort(port))
 
     fun validate(draft: ServerDraft): List<ValidationIssue> {
         val issues = mutableListOf<ValidationIssue>()
@@ -218,7 +226,7 @@ object ServerConfigValidator {
         validateSeed(draft.seed)?.let(issues::add)
         validateMaxPlayers(draft.maxPlayers)?.let(issues::add)
         validatePort(draft.port)?.let(issues::add)
-        issues.addAll(validatePublicIp(draft.publicIp))
+        issues.addAll(validatePublicIp(draft.publicIp, draft.port))
         return issues
     }
 }

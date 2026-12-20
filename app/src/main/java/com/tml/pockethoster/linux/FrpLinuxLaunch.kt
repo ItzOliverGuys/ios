@@ -1,6 +1,7 @@
 package com.tml.pockethoster.linux
 
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigValidator
 import java.io.File
 import java.nio.file.Files
 
@@ -29,7 +30,7 @@ object FrpClientLocator {
  * distribution alongside either Terraria (`-nogns`) or tModLoader (`-nosteam`).
  *
  * Running inside PRoot ensures `/etc/resolv.conf` and `/etc/hosts` are present for relay DNS
- * (e.g. `frp.wo25.net`) while `127.0.0.1:<localPort>` reaches the game server in the shared
+ * (e.g. `frp.freefrp.net`) while `127.0.0.1:<localPort>` reaches the game server in the shared
  * network namespace. Pure Kotlin; unit-tested.
  */
 object FrpLinuxLaunch {
@@ -42,9 +43,15 @@ object FrpLinuxLaunch {
         return "tml-$prefix-$remotePort"
     }
 
+    /**
+     * The server uses one port: the game listens on `world.port` and the relay opens the same
+     * number publicly, so players join `<relay>:<port>`.
+     */
     fun buildConfigToml(server: ServerConfig): String {
-        val pub = server.publicIp
-        val remotePort = requireNotNull(pub.remotePort) { "Public remote port is not configured" }
+        val pub = server.publicIp.normalizedCustom()
+        val port = server.world.port
+        require(port in ServerConfigValidator.MIN_PORT..ServerConfigValidator.MAX_PORT) { "Server port is not configured" }
+        val remotePort = port
         val addr = pub.effectiveAddr()
         require(addr.isNotBlank()) { "Relay address is not configured" }
         val token = pub.effectiveToken()
@@ -66,7 +73,7 @@ object FrpLinuxLaunch {
             appendLine("name = \"$proxy\"")
             appendLine("type = \"tcp\"")
             appendLine("localIP = \"127.0.0.1\"")
-            appendLine("localPort = ${server.world.port}")
+            appendLine("localPort = $port")
             appendLine("remotePort = $remotePort")
         }
     }
@@ -114,16 +121,31 @@ object FrpLogParser {
             "login to server success" in lower -> FrpLogEvent.LoggedIn
             "端口未授权" in line || "port not allowed" in lower || "port not authorized" in lower ->
                 FrpLogEvent.Error(
-                    "This relay requires authorization for that remote port. Switch to freefrp.com or a custom relay in Server settings → Network.",
+                    "This relay requires authorization for that port. Switch to freefrp.com or a custom relay in Server settings → Network.",
                     portConflict = true,
                 )
             "port already used" in lower || "port unavailable" in lower ->
                 FrpLogEvent.Error(
-                    "Remote port is already in use on the relay. Pick another port in Server settings → Network.",
+                    "That port is already in use on the relay. Pick another port in Server settings → Network.",
                     portConflict = true,
                 )
             "start error" in lower -> FrpLogEvent.Error(line)
-            "login to server failed" in lower || "connect to server error" in lower -> FrpLogEvent.Error(line)
+            "token in login doesn't match" in lower || "authorization failed" in lower ->
+                FrpLogEvent.Error(
+                    "The relay rejected the auth token. Check the relay's token in Server settings → Network.",
+                )
+            ("connect to server error" in lower || "login to the server failed" in lower || "login to server failed" in lower) &&
+                ("no such host" in lower || "server misbehaving" in lower) ->
+                FrpLogEvent.Error(
+                    "The relay address could not be found. Check the relay address in Server settings → Network.",
+                )
+            ("connect to server error" in lower || "login to the server failed" in lower || "login to server failed" in lower) &&
+                ("connection refused" in lower || "i/o timeout" in lower || "network is unreachable" in lower) ->
+                FrpLogEvent.Error(
+                    "Could not reach the relay on its control port. Check the relay address and control port in Server settings → Network.",
+                )
+            "login to server failed" in lower || "login to the server failed" in lower || "connect to server error" in lower ->
+                FrpLogEvent.Error(line)
             else -> null
         }
     }
