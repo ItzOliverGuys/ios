@@ -285,7 +285,7 @@ class AptDependencyInstallerTest {
         File(root, "usr/bin/mono").writeText("elf")
         File(root, "usr/lib/arm-linux-gnueabihf").mkdirs()
         File(root, "var/lib/dpkg").mkdirs()
-        val runner = ScriptedRunner { cmd ->
+        val runner = FakeRunner { cmd, _, _ ->
             when {
                 cmd == listOf("dpkg", "--print-architecture") -> result(cmd, "armhf\n")
                 cmd.firstOrNull() == "apt-cache" -> result(cmd, "Package: mono-runtime\nArchitecture: armhf\nVersion: 6.12\n")
@@ -300,8 +300,8 @@ class AptDependencyInstallerTest {
             }
         }
         val res = AptDependencyInstaller(root, "debian-13", runner, targetArch = GuestArch.ARM32, clock = { 1000L }).install(arm32Mono)
-        assertTrue(res.record.verified)
-        assertEquals("armhf", res.addedPackages.first().architecture)
+        assertTrue(res.verification.packages.isNotEmpty())
+        assertTrue(res.verification.packages.all { it.architecture == "armhf" })
     }
 
     @Test

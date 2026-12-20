@@ -9,6 +9,7 @@ import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
 import com.tml.pockethoster.linux.ElfMachine
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.NativeCheckReport
 import com.tml.pockethoster.linux.NativeLibStatus
 import com.tml.pockethoster.linux.NativeLibraryResult
@@ -128,9 +129,9 @@ class ReadinessEngineTest {
             input(
                 abis = listOf("armeabi-v7a", "armeabi"),
                 installed = listOf(
-                    inst(ComponentId.TMODLOADER_SERVER, "2026.06.3.6", requiredDotnet = "8.0.0"),
-                    inst(ComponentId.DEBIAN_13, "13.8").copy(architecture = "armhf"),
-                    inst(ComponentId.DOTNET_RUNTIME, "8.0.34").copy(architecture = "armhf"),
+                    installed(ComponentId.TMODLOADER_SERVER, "2026.06.3.6", requiredDotnet = "8.0.0"),
+                    installed(ComponentId.DEBIAN_13, "13.8").copy(architecture = "armhf"),
+                    installed(ComponentId.DOTNET_RUNTIME, "8.0.34").copy(architecture = "armhf"),
                 ),
                 dpkg = dpkg(debianDeps, arch = "armhf"),
                 runtimeCheck = goodCheck.copy(hostArchitecture = "arm", processArchitecture = "Arm"),
