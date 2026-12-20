@@ -1,6 +1,7 @@
 package com.tml.pockethoster.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -114,6 +115,45 @@ fun filterMods(
     }
 }
 
+/**
+ * Bounded in-memory cache for `.tmod` icons (including negative hits for mods without icons)
+ * so scrolling, filtering, and switching servers never re-open `.tmod` archives.
+ */
+object ModIconCache {
+    private const val MAX_CACHE_BYTES = 6 * 1024 * 1024
+    private const val MAX_NEGATIVE_ENTRIES = 512
+
+    private val icons = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width * value.height * 4).coerceAtLeast(1)
+    }
+
+    private val missingIcons = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    fun keyFor(file: File): String = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+
+    fun peek(key: String): ImageBitmap? = icons.get(key)
+
+    fun isKnownMissing(key: String): Boolean = key in missingIcons
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        missingIcons.remove(key)
+        icons.put(key, bitmap)
+    }
+
+    fun markMissing(key: String) {
+        if (missingIcons.size >= MAX_NEGATIVE_ENTRIES) {
+            missingIcons.clear()
+        }
+        missingIcons.add(key)
+    }
+
+    fun clear() {
+        icons.evictAll()
+        missingIcons.clear()
+    }
+}
+
 @Composable
 fun ModIconThumbnail(
     modFile: File,
@@ -121,23 +161,36 @@ fun ModIconThumbnail(
     size: Dp = 48.dp,
     modifier: Modifier = Modifier,
 ) {
+    val cacheKey = remember(modFile.absolutePath, modFile.lastModified()) {
+        ModIconCache.keyFor(modFile)
+    }
+    val cachedBitmap = remember(cacheKey) { ModIconCache.peek(cacheKey) }
     val bitmap by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = modFile.absolutePath,
-        key2 = modFile.lastModified(),
+        initialValue = cachedBitmap,
+        key1 = cacheKey,
     ) {
-        value = withContext(Dispatchers.IO) {
+        if (cachedBitmap != null || ModIconCache.isKnownMissing(cacheKey)) {
+            value = cachedBitmap
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = TmodReader.readIconBytes(modFile) ?: return@runCatching null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
                 var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 192) sample *= 2
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 128) sample *= 2
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
             }.getOrNull()
         }
+        if (decoded != null) {
+            ModIconCache.put(cacheKey, decoded)
+        } else {
+            ModIconCache.markMissing(cacheKey)
+        }
+        value = decoded
     }
 
     val shape = RoundedCornerShape(14.dp)
@@ -265,6 +318,14 @@ fun ModItemCard(
                             text = "Plugin",
                             container = Color(0xFF281B47),
                             content = Color(0xFFD8B4FE),
+                        )
+                    }
+
+                    if (mod.metadata?.isLegacyLoaderVersion == true) {
+                        StatusBadgePill(
+                            text = "Legacy tML (${mod.metadata.loaderVersion})",
+                            container = AmberWarningBg,
+                            content = AmberWarningFg,
                         )
                     }
                     if (!mod.workshopId.isNullOrBlank()) {

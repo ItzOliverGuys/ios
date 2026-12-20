@@ -52,6 +52,8 @@ object TerrariaLinuxLaunch {
      */
     fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "MONO_GC_PARAMS" to "major=marksweep,max-heap-size=${MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes, is32Bit)}m",
+        "MALLOC_ARENA_MAX" to "2",
+        "MALLOC_TRIM_THRESHOLD_" to "131072",
         // Output goes to a pipe, not a terminal: no colours or cursor movement.
         "TERM" to "dumb",
     )

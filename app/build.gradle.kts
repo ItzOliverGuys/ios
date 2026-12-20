@@ -50,13 +50,43 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("POCKETHOSTER_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val releaseKeystorePassword = System.getenv("POCKETHOSTER_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("POCKETHOSTER_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword = System.getenv("POCKETHOSTER_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasReleaseSigning = releaseKeystorePath != null &&
+        File(releaseKeystorePath).isFile &&
+        releaseKeystorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+    val minifyReleaseProp = ((findProperty("minifyRelease") as String?) ?: "false").toBoolean()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = File(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Non-debuggable release build removes ART JDWP overhead & Compose debug tracing
-            // (3x-5x faster UI & instant tab switching). Signed with debug key so CI APKs install directly.
+            // Non-debuggable release build removes ART JDWP overhead & Compose debug tracing.
+            // Uses persistent release keystore when POCKETHOSTER_KEYSTORE_* env vars are supplied,
+            // falling back to debug signing on fork/PR builds without secrets.
             isDebuggable = false
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = minifyReleaseProp
+            if (minifyReleaseProp) {
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

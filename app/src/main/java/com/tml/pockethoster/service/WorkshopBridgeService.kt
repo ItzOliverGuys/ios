@@ -29,9 +29,20 @@ import java.util.zip.ZipInputStream
 class WorkshopBridgeService : Service() {
     private val started = AtomicBoolean(false)
 
+    @Volatile
+    private var activeProcess: java.lang.Process? = null
+
+    @Volatile
+    private var activeSocketPath: String? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_BRIDGE) {
+            stopBridgeImmediately()
+            return START_NOT_STICKY
+        }
+
         val secret = intent?.getStringExtra(EXTRA_SECRET).orEmpty()
         val socketPath = intent?.getStringExtra(EXTRA_SOCKET_PATH).orEmpty()
         val downloadsDir = intent?.getStringExtra(EXTRA_DOWNLOADS_DIR).orEmpty()
@@ -70,6 +81,7 @@ class WorkshopBridgeService : Service() {
             logWriter?.flush()
         }
 
+        activeSocketPath = socketPath
         var process: java.lang.Process? = null
         try {
             logLine("[WorkshopBridge] Starting under PRoot (Linux .NET 8) from PID ${Process.myPid()}...")
@@ -106,6 +118,7 @@ class WorkshopBridgeService : Service() {
             builder.redirectErrorStream(true)
             val proc = builder.start()
             process = proc
+            activeProcess = proc
             proc.outputStream.close()
             proc.inputStream.bufferedReader().useLines { lines -> lines.forEach { logLine(it) } }
             val exit = proc.waitFor()
@@ -118,6 +131,8 @@ class WorkshopBridgeService : Service() {
             runCatching { errorFile.writeText(error.message ?: error.javaClass.simpleName) }
         } finally {
             runCatching { process?.destroyForcibly() }
+            activeProcess = null
+            activeSocketPath?.let { p -> runCatching { File(p).delete() }; runCatching { File("$p.ready").delete() } }
             runCatching { logWriter?.close() }
             started.set(false)
             stopSelf()
@@ -178,7 +193,27 @@ class WorkshopBridgeService : Service() {
         }
     }
 
+    override fun onDestroy() {
+        runCatching { activeProcess?.destroyForcibly() }
+        activeProcess = null
+        super.onDestroy()
+    }
+
+    private fun stopBridgeImmediately() {
+        Log.i(TAG, "[WorkshopBridge] Stopping :workshop process to reclaim RAM for server hosting.")
+        runCatching { activeProcess?.destroyForcibly() }
+        activeProcess = null
+        activeSocketPath?.let { p ->
+            runCatching { File(p).delete() }
+            runCatching { File("$p.ready").delete() }
+        }
+        started.set(false)
+        stopSelf()
+        Process.killProcess(Process.myPid())
+    }
+
     companion object {
+        const val ACTION_STOP_BRIDGE = "com.tml.pockethoster.action.STOP_WORKSHOP_BRIDGE"
         private const val TAG = "PocketHosterWorkshop"
         const val EXTRA_SECRET = "secret"
         const val EXTRA_SOCKET_PATH = "socket_path"

@@ -49,15 +49,37 @@ object TmlLinuxLaunch {
         MemoryAllocation.hex(MemoryAllocation.automaticMb(totalRamBytes, is32Bit))
 
     /**
+     * GC memory conservation level (1..9). Non-zero enables automatic Large Object Heap (LOH)
+     * compaction in .NET 8, which recovers fragmented RAM after large mod loads (e.g. Calamity)
+     * and WorldGen passes. Uses 8 on 32-bit or <= 4 GiB devices and 7 on higher-RAM devices.
+     */
+    fun gcConserveMemoryLevel(totalRamBytes: Long?, is32Bit: Boolean = false): String {
+        val fourGib = 4L * 1024 * MemoryAllocation.MIB
+        return if (is32Bit || (totalRamBytes != null && totalRamBytes <= fourGib)) "8" else "7"
+    }
+
+    /**
      * Variables for the server process inside the guest (added to the builder's base ones).
      * [memoryLimitMb] is the server's RAM allocation; null uses the automatic limit.
+     *
+     * Tuned for heavy modded tModLoader loads (e.g. Calamity) inside Android PRoot:
+     * - `DOTNET_GCConserveMemory=7|8`: aggressively compacts fragmented LOH & keeps heap tight.
+     * - `DOTNET_GCHighMemPercent=0x4B` (75%): compacts well before Android lmkd kills `:server`.
+     * - `DOTNET_TieredPGO=0`: avoids ~60-150 MB of Dynamic PGO profiling/re-JIT native overhead.
+     * - `MALLOC_ARENA_MAX=2` + `MALLOC_TRIM_THRESHOLD_=131072`: stops glibc inside Debian PRoot
+     *   from spawning dozens of 64 MB per-thread arenas on 8-core phones.
      */
     fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "DOTNET_ROOT" to ProotCommandBuilder.DOTNET_GUEST_DIR,
         "DOTNET_GCHeapHardLimit" to MemoryAllocation.hex(MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes, is32Bit)),
         "DOTNET_gcServer" to "0",
+        "DOTNET_GCConserveMemory" to gcConserveMemoryLevel(totalRamBytes, is32Bit),
+        "DOTNET_GCHighMemPercent" to "0x4B",
+        "DOTNET_TieredPGO" to "0",
         "DOTNET_CLI_TELEMETRY_OPTOUT" to "1",
         "DOTNET_NOLOGO" to "1",
+        "MALLOC_ARENA_MAX" to "2",
+        "MALLOC_TRIM_THRESHOLD_" to "131072",
         // Output goes to a pipe, not a terminal: no colours or cursor movement.
         "TERM" to "dumb",
         "LD_PRELOAD" to SHIM_GUEST_PATH,

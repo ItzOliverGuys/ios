@@ -38,6 +38,10 @@ data class ServerRunStatus(
     val publicAddress: String? = null,
     val tunnelState: TunnelState = TunnelState.OFF,
     val tunnelDetail: String? = null,
+    val rssBytes: Long = 0L,
+    val memoryLimitMb: Int = 0,
+    val onlinePlayers: Int = 0,
+    val onlinePlayerNames: List<String> = emptyList(),
 )
 
 data class ServerRuntimeSnapshot(
@@ -54,6 +58,10 @@ data class ServerRuntimeSnapshot(
     val publicAddress: String? = null,
     val tunnelState: TunnelState = TunnelState.OFF,
     val tunnelDetail: String? = null,
+    val rssBytes: Long = 0L,
+    val memoryLimitMb: Int = 0,
+    val onlinePlayers: Int = 0,
+    val onlinePlayerNames: List<String> = emptyList(),
 )
 
 object ServerProcessProtocol {
@@ -100,4 +108,8 @@ object ServerProcessProtocol {
     const val KEY_PUBLIC_ADDRESS = "publicAddress"
     const val KEY_TUNNEL_STATE = "tunnelState"
     const val KEY_TUNNEL_DETAIL = "tunnelDetail"
+    const val KEY_RSS_BYTES = "rssBytes"
+    const val KEY_MEMORY_LIMIT_MB = "memoryLimitMb"
+    const val KEY_ONLINE_PLAYERS = "onlinePlayers"
+    const val KEY_ONLINE_PLAYER_NAMES = "onlinePlayerNames"
 }

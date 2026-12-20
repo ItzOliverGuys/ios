@@ -199,16 +199,37 @@ object WorkshopContentInstaller {
         }
     }.getOrDefault(false)
 
-    private fun extractZip(zipFile: File, destDir: File) {
+    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val MAX_UNCOMPRESSED_BYTES = 1_536L * 1024L * 1024L
+
+    private fun extractZip(zipFile: File, destDir: File) =
+        extractZipSafely(zipFile, destDir, MAX_ZIP_ENTRIES, MAX_UNCOMPRESSED_BYTES)
+
+    internal fun extractZipSafely(
+        zipFile: File,
+        destDir: File,
+        maxEntries: Int = MAX_ZIP_ENTRIES,
+        maxTotalBytes: Long = MAX_UNCOMPRESSED_BYTES,
+    ) {
         val canonicalDest = destDir.canonicalFile
+        var entryCount = 0
+        var totalBytes = 0L
         ZipFile(zipFile).use { zip ->
             val entries = zip.entries()
             val buf = ByteArray(64 * 1024)
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
-                val out = File(canonicalDest, entry.name).canonicalFile
+                entryCount++
+                if (entryCount > maxEntries) {
+                    throw IOException("Blocked Workshop ZIP exceeding entry limit ($maxEntries)")
+                }
+                val entryName = entry.name
+                if (entryName.contains('\u0000')) {
+                    throw IOException("Blocked unsafe NUL path in Workshop ZIP")
+                }
+                val out = File(canonicalDest, entryName).canonicalFile
                 if (!out.path.startsWith(canonicalDest.path + File.separator) && out != canonicalDest) {
-                    throw IOException("Blocked unsafe path in Workshop ZIP: ${entry.name}")
+                    throw IOException("Blocked unsafe path in Workshop ZIP: $entryName")
                 }
                 if (entry.isDirectory) {
                     out.mkdirs()
@@ -219,6 +240,10 @@ object WorkshopContentInstaller {
                             while (true) {
                                 val r = input.read(buf)
                                 if (r < 0) break
+                                totalBytes += r.toLong()
+                                if (totalBytes > maxTotalBytes) {
+                                    throw IOException("Blocked Workshop ZIP exceeding uncompressed size limit")
+                                }
                                 fos.write(buf, 0, r)
                             }
                         }

@@ -146,4 +146,20 @@ class TmlLinuxLaunchTest {
         assertEquals(3, ex.size)
         assertTrue(TmlLinuxLaunch.exceptionExcerpt(listOf("all fine")).isEmpty())
     }
+
+    @Test
+    fun ramOptimizationEnvVarsEnableLohCompactionAndCapGlibcArenas() {
+        val env8g = TmlLinuxLaunch.guestEnv(8 * gib, memoryLimitMb = null, is32Bit = false)
+        assertEquals("7", env8g["DOTNET_GCConserveMemory"])
+        assertEquals("0x4B", env8g["DOTNET_GCHighMemPercent"])
+        assertEquals("0", env8g["DOTNET_TieredPGO"])
+        assertEquals("2", env8g["MALLOC_ARENA_MAX"])
+        assertEquals("131072", env8g["MALLOC_TRIM_THRESHOLD_"])
+
+        val env4g = TmlLinuxLaunch.guestEnv(4 * gib, memoryLimitMb = null, is32Bit = false)
+        assertEquals("8", env4g["DOTNET_GCConserveMemory"])
+
+        val env32 = TmlLinuxLaunch.guestEnv(8 * gib, memoryLimitMb = null, is32Bit = true)
+        assertEquals("8", env32["DOTNET_GCConserveMemory"])
+    }
 }

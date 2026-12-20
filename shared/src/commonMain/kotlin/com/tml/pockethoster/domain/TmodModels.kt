@@ -38,6 +38,22 @@ data class TmodMetadata(
 
     val cleanDescription: String
         get() = TerrariaTextCleaner.stripTags(description)
+
+    /**
+     * True when this `.tmod` was built against a pre-1.4.4 tModLoader release (e.g. 0.11.x,
+     * 2022.x, or early 2023.01-2023.05), which will fail to load on current 1.4.4 servers.
+     */
+    val isLegacyLoaderVersion: Boolean
+        get() {
+            val parts = loaderVersion.trim().split('.')
+            val major = parts.getOrNull(0)?.toIntOrNull() ?: return false
+            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            return when {
+                major < 2023 -> true
+                major == 2023 && minor < 6 -> true
+                else -> false
+            }
+        }
 }
 
 object TerrariaTextCleaner {

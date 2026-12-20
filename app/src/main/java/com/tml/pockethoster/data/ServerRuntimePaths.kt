@@ -4,6 +4,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves runtime, world, mod, plugin, and log paths inside Oliver's [PrivateServerStorage]
@@ -14,8 +15,24 @@ import java.nio.file.Files
  * folders stay empty until used, preserving all storage & provider invariants.
  */
 object ServerRuntimePaths {
+    private val migratedRoots = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Runs [migrateExistingServerModsToLibrary] at most once per app process for [filesDir]
+     * so opening the Mods tab does not scan every server folder repeatedly.
+     */
+    fun migrateExistingServerModsToLibraryOnce(filesDir: File) {
+        val key = runCatching { filesDir.canonicalPath }.getOrDefault(filesDir.absolutePath)
+        if (migratedRoots.add(key)) {
+            migrateExistingServerModsToLibrary(filesDir)
+        }
+    }
+
     fun sharedModsLibraryDir(filesDir: File): File =
         File(filesDir, "mods-library")
+
+    fun worldSnapshotsDir(filesDir: File, serverId: String): File =
+        File(File(filesDir, "world-snapshots"), serverId)
 
     fun serverDir(filesDir: File, serverId: String): File =
         File(PrivateServerStorage.serversDir(filesDir), serverId)
