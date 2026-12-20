@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copied from app/src/main/res/values for the shared UI (Compose resources); the Android
+     app keeps its own copy for code outside the UI (notifications, services). -->
+<resources>
+    <!-- Server settings (grouped rows and their pages) -->
+    <string name="ss_title">Settings</string>
+    <string name="ss_group_game">GAME</string>
+    <string name="ss_group_server">SERVER</string>
+    <string name="ss_stat_version">VERSION</string>
+    <string name="ss_stat_memory">MEMORY</string>
+    <string name="ss_stat_max_players">MAX PLAYERS</string>
+    <string name="ss_memory_auto">Auto · %1$s</string>
+    <string name="ss_row_gameplay">Gameplay</string>
+    <string name="ss_row_world">World</string>
+    <string name="ss_row_mods">Mods</string>
+    <string name="ss_row_software">Software</string>
+    <string name="ss_row_performance">Performance</string>
+    <string name="ss_row_network">Network</string>
+    <string name="ss_page_server">Server</string>
+    <string name="ss_world_summary">%1$s · %2$s</string>
+    <string name="ss_seed_random">Random seed</string>
+    <string name="ss_seed_value">Seed %1$s</string>
+    <string name="ss_mods_summary">%1$d installed · %2$d enabled</string>
+    <string name="ss_mods_open">Open the Mods screen</string>
+    <string name="ss_mods_page_body">Install, enable and disable this server's mods, including Steam Workshop items, on the Mods screen. Enabled mods load the next time the server starts.</string>
+    <string name="ss_software_summary">%1$s · .NET %2$s · %3$s</string>
+    <string name="ss_linux_unknown">Linux (PRoot)</string>
+    <string name="ss_software_dotnet">.NET runtime</string>
+    <string name="ss_software_dotnet_value">.NET %1$s (Linux)</string>
+    <string name="ss_software_linux">Linux environment</string>
+    <string name="ss_software_hint">Software, version, .NET runtime and Linux environment are fixed when the server is created.</string>
+    <string name="ss_performance_auto">Automatic RAM · %1$s</string>
+    <string name="ss_performance_fixed">%1$s RAM</string>
+    <string name="ss_network_summary">Port %1$d · Max %2$d · %3$s</string>
+    <string name="ss_network_summary_public">Port %1$d · Public %2$s · %3$s</string>
+    <string name="ss_public_ip_title">Public IP hosting (frp tunnel)</string>
+    <string name="ss_public_ip_subtitle">Expose this server behind carrier-grade NAT using an outbound frpc reverse tunnel. Works for both Terraria and tModLoader.</string>
+    <string name="ss_public_ip_frpc_installed">frpc installed (%1$s)</string>
+    <string name="ss_public_ip_frpc_missing">frpc is not installed yet</string>
+    <string name="ss_public_ip_frpc_installing">Installing frpc…</string>
+    <string name="ss_public_ip_frpc_install">Install frpc</string>
+    <string name="ss_public_ip_preset_label">Relay server</string>
+    <string name="ss_public_ip_addr_label">Relay address (host or IP)</string>
+    <string name="ss_public_ip_control_port_label">Relay control port</string>
+    <string name="ss_public_ip_token_label">Relay auth token (optional)</string>
+    <string name="ss_public_ip_remote_port_label">Public remote port</string>
+    <string name="ss_public_ip_remote_port_hint">Range %1$d–%2$d. Non-round ports reduce collisions on shared relays.</string>
+    <string name="ss_public_ip_randomize_port">Pick random port</string>
+    <string name="ss_public_ip_join_label">Join via IP</string>
+    <string name="ss_public_ip_copy">Copy address</string>
+    <string name="ss_public_ip_copied">Copied %1$s</string>
+    <string name="ss_public_ip_password_tip">No join password is set. Anyone who learns or scans %1$s can join—consider setting a password below.</string>
+    <string name="ss_public_ip_plaintext_note">frp relays raw TCP bytes without encryption; use a shared relay only for game traffic.</string>
+    <string name="error_frp_addr_required">Relay address is required</string>
+    <string name="error_frp_addr_invalid">Relay address cannot contain spaces or quotes</string>
+    <string name="error_frp_port">Port must be between 1 and 65535</string>
+    <string name="error_frp_token_invalid">Auth token contains unsupported characters</string>
+    <string name="ss_password_on">Password on</string>
+    <string name="ss_password_off">No password</string>
+    <string name="ss_password_label">Join password (optional)</string>
+    <string name="ss_password_hint">Players are asked for it when they join. Leave empty to let anyone join.</string>
+    <string name="ss_password_show">Show password</string>
+    <string name="ss_password_hide">Hide password</string>
+    <string name="ss_applies_next_start">Changes apply the next time the server starts.</string>
+    <string name="ss_open_page">Open %1$s</string>
+    <string name="error_password_too_long">Password is too long (max %1$d characters)</string>
+    <string name="ss_motd_label">Message of the day (optional)</string>
+    <string name="ss_motd_hint">Shown to players when they join. Leave empty for none.</string>
+    <string name="error_motd_too_long">Message is too long (max %1$d characters)</string>
+    <string name="error_motd_invalid">Message cannot contain line breaks</string>
+    <string name="error_password_invalid">Password cannot contain line breaks or start or end with a space</string>
+
+    <!-- Home server card -->
+    <string name="card_status_offline">OFFLINE</string>
+    <string name="card_status_starting">STARTING</string>
+    <string name="card_status_online">ONLINE</string>
+    <string name="card_status_stopping">STOPPING</string>
+    <string name="card_software_tml">tModLoader</string>
+    <string name="card_software_terraria">Terraria</string>
+    <string name="card_subtitle">%1$s %2$s · Max %3$d players</string>
+    <string name="card_more_actions">More actions for %1$s</string>
+    <string name="card_menu_details">Server details</string>
+    <string name="card_menu_details_hint">Console, mods and saved configuration</string>
+    <string name="card_menu_delete_running">Stop the server before deleting it</string>
+    <string name="card_menu_status_offline">Offline</string>
+    <string name="card_menu_status_online">Online</string>
+</resources>

@@ -4,19 +4,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.tml.pockethoster.ui.rust.RustBackdropBridge
-import com.tml.pockethoster.ui.rust.RustBackdropSurfaceView
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.LocalAppAppearance
@@ -54,24 +47,16 @@ fun GridBackground(
         AppThemeStyle.TML_CLASSIC -> 3
     }
 
-    if (RustBackdropBridge.isAvailable) {
-        val context = LocalContext.current
-        val rustView = remember(context) { RustBackdropSurfaceView(context) }
-        DisposableEffect(rustView) {
-            onDispose { rustView.release() }
-        }
-        AndroidView(
-            factory = { rustView },
-            update = { view ->
-                view.updateAppearance(
-                    style = styleCode,
-                    dark = dark,
-                    flowSpeed = appearance.flowSpeed,
-                    bgArgb = bgColor.toArgb(),
-                    accentArgb = accentColor.toArgb(),
-                    outlineArgb = outlineColor.toArgb(),
-                )
-            },
+    // Android: the Rust GLES3 animated backdrop when libhoster_ui.so loads. iOS has no GLES, so it
+    // (and Android without the library) draws the static backdrop below.
+    if (platformAnimatedBackdropAvailable()) {
+        PlatformAnimatedBackdrop(
+            style = styleCode,
+            dark = dark,
+            flowSpeed = appearance.flowSpeed,
+            bgColor = bgColor,
+            accentColor = accentColor,
+            outlineColor = outlineColor,
             modifier = modifier,
         )
         return
@@ -139,3 +124,18 @@ private fun StaticFallbackBackdrop(
         }
     }
 }
+
+/** Whether the platform has an animated backdrop (Android: Rust GLES3 when it loads; iOS: never). */
+internal expect fun platformAnimatedBackdropAvailable(): Boolean
+
+/** The platform's animated backdrop; only called when [platformAnimatedBackdropAvailable]. */
+@Composable
+internal expect fun PlatformAnimatedBackdrop(
+    style: Int,
+    dark: Boolean,
+    flowSpeed: Int,
+    bgColor: Color,
+    accentColor: Color,
+    outlineColor: Color,
+    modifier: Modifier,
+)

@@ -499,25 +499,3 @@ private fun ServerMenuSheet(
         }
     }
 }
-
-/** Lime-tinted two-letter tile for a server. */
-@Composable
-fun ServerInitialsTile(name: String, size: Int = 44, modifier: Modifier = Modifier) {
-    val primary = MaterialTheme.colorScheme.primary
-    Surface(
-        modifier = modifier.size(size.dp),
-        shape = RoundedCornerShape((size / 3.4f).dp),
-        color = primary.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, primary.copy(alpha = 0.45f)),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = ServerInitials.of(name),
-                style = if (size >= 44) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Black,
-                color = primary,
-            )
-        }
-    }
-}
-

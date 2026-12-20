@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copied from app/src/main/res/values for the shared UI (Compose resources); the Android
+     app keeps its own copy for code outside the UI (notifications, services). -->
+<resources>
+    <string name="moddeps_title">Missing mod dependencies</string>
+    <string name="moddeps_body">Some enabled mods on %1$s need other mods that will not be loaded. tModLoader may refuse to load them.</string>
+    <string name="moddeps_row">%1$s → %2$s</string>
+    <string name="moddeps_reason_not_installed">Not installed</string>
+    <string name="moddeps_reason_not_installed_version">Not installed (needs %1$s or newer)</string>
+    <string name="moddeps_reason_disabled">Installed but disabled</string>
+    <string name="moddeps_reason_too_old">Too old: %1$s installed, needs %2$s or newer</string>
+    <string name="moddeps_enable">Enable</string>
+    <string name="moddeps_find_workshop">Find on Workshop</string>
+    <string name="moddeps_optional">Optional, not loaded: %1$s</string>
+    <string name="moddeps_start_anyway">Start anyway</string>
+    <string name="moddeps_restart_anyway">Restart anyway</string>
+    <string name="moddeps_enable_failed">Could not enable %1$s: %2$s</string>
+</resources>

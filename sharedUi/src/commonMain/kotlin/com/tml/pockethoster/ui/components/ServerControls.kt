@@ -46,11 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.service.ServerRunState
 import kotlinx.coroutines.delay
 
@@ -127,7 +127,7 @@ fun ForceStopPill(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
         ),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     ) {
-        Text(stringResource(R.string.force_stop), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(Res.string.force_stop), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -138,7 +138,7 @@ fun RunProgressLine(state: ServerRunState, modifier: Modifier = Modifier) {
         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
         Spacer(Modifier.width(8.dp))
         Text(
-            text = stringResource(if (state == ServerRunState.STOPPING) R.string.server_stopping_line else R.string.server_starting_line),
+            text = stringResource(if (state == ServerRunState.STOPPING) Res.string.server_stopping_line else Res.string.server_starting_line),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -177,17 +177,17 @@ fun ForceStopDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
                     Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = DangerRed, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.force_stop_title),
+                        text = stringResource(Res.string.force_stop_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cancel))
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(Res.string.cancel))
                     }
                 }
                 Text(
-                    text = stringResource(R.string.force_stop_body),
+                    text = stringResource(Res.string.force_stop_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -217,7 +217,7 @@ fun ForceStopDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
                         ),
                     ) {
                         Text(
-                            text = if (ready) stringResource(R.string.force_stop) else stringResource(R.string.force_stop_in, remaining),
+                            text = if (ready) stringResource(Res.string.force_stop) else stringResource(Res.string.force_stop_in, remaining),
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -242,6 +242,8 @@ fun ServerRunButtons(
     onRestart: () -> Unit,
     onForceStop: () -> Unit,
     modifier: Modifier = Modifier,
+    /** False where the platform cannot kill the server (iOS: it runs inside the app's process). */
+    forceStopAvailable: Boolean = true,
 ) {
     val controls = RunRowControls.of(state, isThisServer)
     var confirmForce by remember { mutableStateOf(false) }
@@ -262,7 +264,7 @@ fun ServerRunButtons(
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_start), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(Res.string.action_start), style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onStop,
@@ -272,7 +274,7 @@ fun ServerRunButtons(
             ) {
                 Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_stop), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(Res.string.action_stop), style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onRestart,
@@ -282,11 +284,11 @@ fun ServerRunButtons(
             ) {
                 Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_restart), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(Res.string.action_restart), style = MaterialTheme.typography.labelLarge)
             }
             ForceStopPill(
                 onClick = { confirmForce = true },
-                enabled = controls.forceStopEnabled,
+                enabled = controls.forceStopEnabled && forceStopAvailable,
                 modifier = Modifier.height(36.dp),
             )
         }
