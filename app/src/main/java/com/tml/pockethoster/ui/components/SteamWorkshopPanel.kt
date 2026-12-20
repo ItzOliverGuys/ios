@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +37,10 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,7 +86,11 @@ import com.tml.pockethoster.runtime.WorkshopContentInstaller
 import com.tml.pockethoster.runtime.WorkshopImageLoader
 import com.tml.pockethoster.runtime.WorkshopItemSummary
 import com.tml.pockethoster.runtime.WorkshopQueryCache
+import com.tml.pockethoster.runtime.WorkshopCollectionEntry
+import com.tml.pockethoster.runtime.WorkshopCollectionImporter
+import com.tml.pockethoster.runtime.WorkshopCollectionPreview
 import com.tml.pockethoster.runtime.WorkshopQueryResult
+import com.tml.pockethoster.ui.theme.UiTokens
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -165,6 +174,7 @@ fun SteamWorkshopPanel(
 
     var inspectingItem by remember { mutableStateOf<WorkshopItemSummary?>(null) }
     var inspectingDetailsLoading by remember { mutableStateOf(false) }
+    var showCollectionImport by remember { mutableStateOf(false) }
 
     val bridgeBundled = remember(context) { WorkshopBridgeClient.isBridgeBundled(context) }
 
@@ -468,13 +478,28 @@ fun SteamWorkshopPanel(
             ),
         )
 
-        // Sort strip
+        // Sort strip (+ Import Collection pill for Steam Mods)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (mode == WorkshopBrowseMode.MODS) {
+                FilterChip(
+                    selected = false,
+                    onClick = { showCollectionImport = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.CollectionsBookmark,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text("Collection") },
+                )
+            }
             SortOptions.forEach { (key, label) ->
                 FilterChip(
                     selected = selectedSort == key,
@@ -682,6 +707,25 @@ fun SteamWorkshopPanel(
             onDismiss = { inspectingItem = null },
         )
     }
+
+    if (showCollectionImport && mode == WorkshopBrowseMode.MODS) {
+        val installedWorkshopIds = remember(libraryMemory, serverMemory) {
+            (libraryMemory.workshopRecords.values.map { it.workshopId } +
+                serverMemory.workshopRecords.values.map { it.workshopId })
+                .filter { it.isNotBlank() }
+                .toSet()
+        }
+        WorkshopCollectionImportSheet(
+            targetServer = server,
+            installedWorkshopIds = installedWorkshopIds,
+            installedModIdsLower = installedModIdsLower,
+            onImported = { summaryMsg ->
+                showCollectionImport = false
+                onItemInstalled(summaryMsg)
+            },
+            onDismiss = { showCollectionImport = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -848,126 +892,428 @@ private fun WorkshopDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = UiTokens.sheetContainerColor(),
+        scrimColor = UiTokens.sheetScrimColor(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .navigationBarsPadding(),
         ) {
-            if (item.bannerUrl.isNotBlank() || item.previewUrl.isNotBlank()) {
-                WorkshopBanner(url = item.bannerUrl.ifBlank { item.previewUrl })
-            }
-
-            Text(
-                text = cleanTitle,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                StatusBadgePill(
-                    text = "ID ${item.id}",
-                    container = SteamBadgeBg,
-                    content = SteamBlueAccent,
+                if (item.bannerUrl.isNotBlank() || item.previewUrl.isNotBlank()) {
+                    WorkshopBanner(url = item.bannerUrl.ifBlank { item.previewUrl })
+                }
+
+                Text(
+                    text = cleanTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                 )
-                if (item.author.isNotBlank()) {
-                    StatusBadgePill(
-                        text = "By ${item.author}",
-                        container = MaterialTheme.colorScheme.surfaceVariant,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (item.subscriptions > 0) {
-                    StatusBadgePill(
-                        text = "${formatCompactCount(item.subscriptions)} subscribers",
-                        container = MaterialTheme.colorScheme.surfaceVariant,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (item.votesUp > 0) {
-                    StatusBadgePill(
-                        text = "${formatCompactCount(item.votesUp)} likes",
-                        container = MaterialTheme.colorScheme.surfaceVariant,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
 
-            if (isLoadingDetails) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
-            if (item.dependencyIds.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "Required Workshop Dependencies (${item.dependencyIds.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                    StatusBadgePill(
+                        text = "ID ${item.id}",
+                        container = SteamBadgeBg,
+                        content = SteamBlueAccent,
+                    )
+                    if (item.author.isNotBlank()) {
+                        StatusBadgePill(
+                            text = "By ${item.author}",
+                            container = MaterialTheme.colorScheme.surfaceVariant,
+                            content = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    if (item.subscriptions > 0) {
+                        StatusBadgePill(
+                            text = "${formatCompactCount(item.subscriptions)} subscribers",
+                            container = MaterialTheme.colorScheme.surfaceVariant,
+                            content = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (item.votesUp > 0) {
+                        StatusBadgePill(
+                            text = "${formatCompactCount(item.votesUp)} likes",
+                            container = MaterialTheme.colorScheme.surfaceVariant,
+                            content = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (isLoadingDetails) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                if (item.dependencyIds.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(UiTokens.InnerRadius),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Required Workshop Dependencies (${item.dependencyIds.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = item.dependencyIds.joinToString(", ") { "#$it" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (cleanFull.isNotBlank()) {
+                    Text(
+                        text = "Description",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = cleanFull.take(2500),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Sticky bottom action footer so Install is always 1 tap away
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (item.dependencyIds.isNotEmpty()) {
+                    Button(
+                        onClick = { onDownload(true) },
+                        enabled = targetLabel != null && !anyDownloading && !isDownloading,
+                        shape = RoundedCornerShape(UiTokens.InnerRadius),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = item.dependencyIds.joinToString(", ") { "#$it" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (targetLabel != null) {
+                                "Install + ${item.dependencyIds.size} Dependency(s)"
+                            } else {
+                                "Create a server (+) to install"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onDownload(false) },
+                        enabled = targetLabel != null && !anyDownloading && !isDownloading,
+                        shape = RoundedCornerShape(UiTokens.InnerRadius),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (isInstalled) "Reinstall Mod Only" else "Install Mod Only")
+                    }
+                } else {
+                    Button(
+                        onClick = { onDownload(false) },
+                        enabled = targetLabel != null && !anyDownloading && !isDownloading,
+                        shape = RoundedCornerShape(UiTokens.InnerRadius),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            when {
+                                targetLabel == null -> "Create a server (+) to install"
+                                isInstalled -> "Reinstall to $targetLabel"
+                                else -> "Install to $targetLabel"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
+        }
+    }
+}
 
-            if (cleanFull.isNotBlank()) {
-                Text(
-                    text = "Description",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkshopCollectionImportSheet(
+    targetServer: ServerConfig?,
+    installedWorkshopIds: Set<String>,
+    installedModIdsLower: Set<String>,
+    onImported: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf(false) }
+    var progressText by remember { mutableStateOf<String?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<WorkshopCollectionPreview?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun loadCollection() {
+        if (loading || installing) return
+        loading = true
+        errorText = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    WorkshopCollectionImporter.previewCollection(
+                        context = context,
+                        rawInput = inputText,
+                        installedWorkshopIds = installedWorkshopIds,
+                        installedModIdsLower = installedModIdsLower,
+                    )
+                }
+            }
+            loading = false
+            result.onSuccess { loaded ->
+                preview = loaded
+                selectedIds = loaded.entries.filter { it.selectedByDefault }.map { it.summary.id }.toSet()
+            }.onFailure { err ->
+                errorText = err.message ?: "Failed to load Steam Workshop collection."
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!installing) onDismiss() },
+        sheetState = sheetState,
+        containerColor = UiTokens.sheetContainerColor(),
+        scrimColor = UiTokens.sheetScrimColor(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Import Steam Collection",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Paste a Steam Workshop Collection link or numeric ID to batch-download server-safe mods and dependencies.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = {
+                        inputText = it
+                        errorText = null
+                    },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    enabled = !loading && !installing,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    placeholder = {
+                        Text("Collection URL or ID…", style = MaterialTheme.typography.bodySmall)
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { loadCollection() }),
                 )
-                Text(
-                    text = cleanFull.take(2500),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Button(
+                    onClick = { loadCollection() },
+                    enabled = inputText.isNotBlank() && !loading && !installing,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                ) {
+                    Text(if (loading) "…" else "Load")
+                }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
 
-            if (item.dependencyIds.isNotEmpty()) {
+            if (installing && progressText != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = progressText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            errorText?.let { err ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = err,
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+
+            preview?.let { col ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "${col.entries.size} mod(s) found · ${selectedIds.size} selected",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(
+                        onClick = {
+                            val serverSafe = col.entries.filter { !it.isClientOnly }.map { it.summary.id }.toSet()
+                            selectedIds = if (selectedIds == serverSafe) emptySet() else serverSafe
+                        },
+                        enabled = !installing,
+                    ) {
+                        Text("Server-Safe Only", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(col.entries, key = { it.summary.id }) { entry: WorkshopCollectionEntry ->
+                        val checked = entry.summary.id in selectedIds
+                        val cleanTitle = remember(entry.summary.title) {
+                            TerrariaTextCleaner.stripTags(entry.summary.title).ifBlank { "#${entry.summary.id}" }
+                        }
+                        Surface(
+                            onClick = {
+                                if (!installing) {
+                                    selectedIds = if (checked) selectedIds - entry.summary.id else selectedIds + entry.summary.id
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(UiTokens.InnerRadius),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { next ->
+                                        if (!installing) {
+                                            selectedIds = if (next) selectedIds + entry.summary.id else selectedIds - entry.summary.id
+                                        }
+                                    },
+                                    enabled = !installing,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cleanTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val metaBits = buildList {
+                                        if (entry.summary.modSide.isNotBlank()) add(entry.summary.modSide)
+                                        if (entry.alreadyInstalled) add("Installed")
+                                        if (entry.isClientOnly) add("Client-Only")
+                                        if (entry.summary.fileSizeBytes > 0L) add(formatModBytes(entry.summary.fileSizeBytes))
+                                    }.joinToString(" · ")
+                                    if (metaBits.isNotEmpty()) {
+                                        Text(
+                                            text = metaBits,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val selectedItems = col.entries.filter { it.summary.id in selectedIds }.map { it.summary }
                 Button(
-                    onClick = { onDownload(true) },
-                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
+                    onClick = {
+                        if (installing || selectedItems.isEmpty()) return@Button
+                        installing = true
+                        errorText = null
+                        progressText = "Preparing ${selectedItems.size} mod(s)…"
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                WorkshopCollectionImporter.installSelectedItems(
+                                    context = context,
+                                    items = selectedItems,
+                                    serverId = targetServer?.id,
+                                    installedWorkshopIds = installedWorkshopIds,
+                                    onProgress = { msg -> progressText = msg },
+                                )
+                            }
+                            installing = false
+                            progressText = null
+                            val depNote = if (res.dependenciesInstalled > 0) " + ${res.dependenciesInstalled} dependency(s)" else ""
+                            val summary = if (res.failed.isEmpty()) {
+                                "Installed ${res.installedCount} collection mod(s)$depNote."
+                            } else {
+                                "Installed ${res.installedCount}$depNote (${res.failed.size} failed)."
+                            }
+                            onImported(summary)
+                        }
+                    },
+                    enabled = selectedItems.isNotEmpty() && !installing,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (targetLabel != null) "Install with ${item.dependencyIds.size} Dependency(s) → $targetLabel" else "Create a server (+) to install")
-                }
-                OutlinedButton(
-                    onClick = { onDownload(false) },
-                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (isInstalled) "Reinstall Mod Only" else "Install Mod Only")
-                }
-            } else {
-                Button(
-                    onClick = { onDownload(false) },
-                    enabled = targetLabel != null && !anyDownloading && !isDownloading,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(when { targetLabel == null -> "Create a server (+) to install"; isInstalled -> "Reinstall to $targetLabel"; else -> "Install to $targetLabel" })
+                    Text("Install Selected (${selectedItems.size})")
                 }
             }
         }

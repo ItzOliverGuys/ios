@@ -27,7 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
@@ -78,6 +81,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.TerrariaNameGenerator
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
@@ -118,8 +122,9 @@ fun CreateServerScreen(
     onOpenInstallations: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val initialGeneratedName = rememberSaveable { TerrariaNameGenerator.generate() }
     var step by rememberSaveable { mutableStateOf(0) }
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialGeneratedName) }
     var software by rememberSaveable { mutableStateOf(ServerSoftware.TERRARIA) }
     // New servers always use Debian 13: the launch dialog installs it with .NET 8 and its dependencies.
     val linux = CreateServerRequirements.NEW_SERVER_LINUX
@@ -128,7 +133,8 @@ fun CreateServerScreen(
     // Preselection from the install state happens once, and never overrides a user's pick.
     var softwarePicked by rememberSaveable { mutableStateOf(false) }
     var defaultsApplied by rememberSaveable { mutableStateOf(false) }
-    var worldName by rememberSaveable { mutableStateOf("") }
+    var worldNameLinked by rememberSaveable { mutableStateOf(true) }
+    var worldName by rememberSaveable { mutableStateOf(initialGeneratedName) }
     var worldSize by rememberSaveable { mutableStateOf(WorldSize.SMALL) }
     var difficulty by rememberSaveable { mutableStateOf(WorldDifficulty.NORMAL) }
     var seed by rememberSaveable { mutableStateOf("") }
@@ -357,8 +363,20 @@ fun CreateServerScreen(
                     0 -> {
                         BasicInfoStep(
                             name = name,
-                            onNameChange = {
-                                name = it
+                            worldNameLinked = worldNameLinked,
+                            onNameChange = { next ->
+                                name = next
+                                if (worldNameLinked) {
+                                    worldName = TerrariaNameGenerator.sanitizeForWorldName(next)
+                                }
+                                showErrors = false
+                            },
+                            onRandomizeName = {
+                                val rolled = TerrariaNameGenerator.generate(exclude = name)
+                                name = rolled
+                                if (worldNameLinked) {
+                                    worldName = rolled
+                                }
                                 showErrors = false
                             },
                             software = software,
@@ -408,8 +426,32 @@ fun CreateServerScreen(
                     )
                     3 -> WorldStep(
                         worldName = worldName,
-                        onWorldNameChange = {
-                            worldName = it
+                        worldNameLinked = worldNameLinked,
+                        onWorldNameLinkedChange = { linked ->
+                            worldNameLinked = linked
+                            if (linked) {
+                                val synced = TerrariaNameGenerator.sanitizeForWorldName(name)
+                                if (synced.isNotBlank()) {
+                                    worldName = synced
+                                } else if (worldName.isNotBlank()) {
+                                    name = worldName
+                                }
+                            }
+                            showErrors = false
+                        },
+                        onWorldNameChange = { next ->
+                            worldName = next
+                            if (worldNameLinked) {
+                                name = next
+                            }
+                            showErrors = false
+                        },
+                        onRandomizeWorldName = {
+                            val rolled = TerrariaNameGenerator.generate(exclude = worldName)
+                            worldName = rolled
+                            if (worldNameLinked) {
+                                name = rolled
+                            }
                             showErrors = false
                         },
                         worldSize = worldSize,
@@ -802,7 +844,9 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
 @Composable
 private fun BasicInfoStep(
     name: String,
+    worldNameLinked: Boolean,
     onNameChange: (String) -> Unit,
+    onRandomizeName: () -> Unit,
     software: ServerSoftware,
     onSoftwareChange: (ServerSoftware) -> Unit,
     installsLoaded: Boolean,
@@ -821,11 +865,28 @@ private fun BasicInfoStep(
         onValueChange = onNameChange,
         label = { Text(stringResource(R.string.field_server_name)) },
         singleLine = true,
+        trailingIcon = {
+            IconButton(onClick = onRandomizeName) {
+                Icon(
+                    imageVector = Icons.Outlined.Casino,
+                    contentDescription = "Generate random Terraria name",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
         isError = showErrors && nameIssue != null,
         supportingText = if (showErrors && nameIssue != null) {
             { ValidationMessage(issueMessage(nameIssue)) }
         } else {
-            { Text(stringResource(R.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)) }
+            {
+                Text(
+                    if (worldNameLinked) {
+                        "Synced with world name · Tap dice to roll a Terraria name"
+                    } else {
+                        stringResource(R.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)
+                    },
+                )
+            }
         },
         modifier = Modifier.fillMaxWidth(),
     )
@@ -1107,7 +1168,10 @@ private fun MemoryStep(
 @Composable
 private fun WorldStep(
     worldName: String,
+    worldNameLinked: Boolean,
+    onWorldNameLinkedChange: (Boolean) -> Unit,
     onWorldNameChange: (String) -> Unit,
+    onRandomizeWorldName: () -> Unit,
     worldSize: WorldSize,
     onWorldSizeChange: (WorldSize) -> Unit,
     difficulty: WorldDifficulty,
@@ -1149,13 +1213,46 @@ private fun WorldStep(
         onValueChange = onWorldNameChange,
         label = { Text(stringResource(R.string.field_world_name)) },
         singleLine = true,
+        trailingIcon = {
+            IconButton(onClick = onRandomizeWorldName) {
+                Icon(
+                    imageVector = Icons.Outlined.Casino,
+                    contentDescription = "Generate random Terraria world name",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
         isError = showErrors && worldNameIssue != null,
         supportingText = if (showErrors && worldNameIssue != null) {
             { ValidationMessage(issueMessage(worldNameIssue)) }
         } else {
-            null
+            {
+                Text(
+                    if (worldNameLinked) {
+                        "Linked to server name (edits update both)"
+                    } else {
+                        "Independent from server name"
+                    },
+                )
+            }
         },
         modifier = Modifier.fillMaxWidth(),
+    )
+    FilterChip(
+        selected = worldNameLinked,
+        onClick = { onWorldNameLinkedChange(!worldNameLinked) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (worldNameLinked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        label = {
+            Text(
+                if (worldNameLinked) "Synced with server name" else "Link to server name",
+            )
+        },
     )
     OutlinedTextField(
         value = seed,

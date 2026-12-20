@@ -73,6 +73,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.InstalledModItem
+import com.tml.pockethoster.data.ModConfigFile
+import com.tml.pockethoster.data.ModConfigLocator
 import com.tml.pockethoster.data.ModPack
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.ServerModMemoryState
@@ -119,6 +121,7 @@ fun ModsScreen(
     onSelectServer: (ServerConfig) -> Unit,
     onOpenFiles: (ServerConfig) -> Unit,
     onModsChanged: () -> Unit,
+    onOpenModConfig: ((ServerConfig, List<String>) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     openOnWorkshop: Boolean = false,
@@ -158,6 +161,9 @@ fun ModsScreen(
     var showCopySelectionDialog by remember { mutableStateOf(false) }
     var showServerMenu by remember { mutableStateOf(false) }
     var showActionsMenu by remember { mutableStateOf(false) }
+    var inspectedModConfigs by remember { mutableStateOf<List<ModConfigFile>>(emptyList()) }
+    var allServerConfigs by remember { mutableStateOf<List<ModConfigFile>>(emptyList()) }
+    var showAllConfigsDialog by remember { mutableStateOf(false) }
 
     if (onBack != null) {
         BackHandler { onBack() }
@@ -959,8 +965,41 @@ fun ModsScreen(
 
     val inspectingMod = mods.firstOrNull { it.id == inspectingModId }
     if (inspectingMod != null) {
+        LaunchedEffect(inspectingMod.id, selectedServer?.id, refreshTick) {
+            if (selectedServer != null) {
+                val cfgDir = ServerRuntimePaths.modConfigsDir(filesDir, selectedServer.id)
+                val (forMod, allCfgs) = withContext(Dispatchers.IO) {
+                    ModConfigLocator.findConfigsForMod(cfgDir, inspectingMod.id) to
+                        ModConfigLocator.listAllConfigs(cfgDir)
+                }
+                inspectedModConfigs = forMod
+                allServerConfigs = allCfgs
+            } else {
+                inspectedModConfigs = emptyList()
+                allServerConfigs = emptyList()
+            }
+        }
         ModDetailBottomSheet(
             mod = inspectingMod,
+            hasActiveServer = selectedServer != null,
+            modConfigs = inspectedModConfigs,
+            allServerConfigsCount = allServerConfigs.size,
+            onOpenConfig = if (selectedServer != null && onOpenModConfig != null) {
+                { cfg ->
+                    inspectingModId = null
+                    onOpenModConfig(selectedServer, cfg.relativePath)
+                }
+            } else {
+                null
+            },
+            onBrowseAllConfigs = if (selectedServer != null && onOpenModConfig != null) {
+                {
+                    inspectingModId = null
+                    showAllConfigsDialog = true
+                }
+            } else {
+                null
+            },
             onDismiss = { inspectingModId = null },
             onToggle = { enabled -> handleToggle(inspectingMod, enabled) },
             canDownloadDependencies = linuxReady,
@@ -976,6 +1015,56 @@ fun ModsScreen(
                     runCatching { ServerDocumentsProvider.notifyAll(context) }
                     refreshTick++
                     onModsChanged()
+                }
+            },
+        )
+    }
+
+    if (showAllConfigsDialog && selectedServer != null && onOpenModConfig != null) {
+        AlertDialog(
+            onDismissRequest = { showAllConfigsDialog = false },
+            containerColor = UiTokens.sheetContainerColor(),
+            title = { Text("${selectedServer.name} Mod Configs") },
+            text = {
+                if (allServerConfigs.isEmpty()) {
+                    Text(
+                        text = "No config files exist in SaveData/ModConfigs yet. Start the server once with mods enabled.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(allServerConfigs, key = { it.fileName }) { cfg ->
+                            Surface(
+                                onClick = {
+                                    showAllConfigsDialog = false
+                                    onOpenModConfig(selectedServer, cfg.relativePath)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(UiTokens.InnerRadius),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Text(
+                                    text = cfg.fileName,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAllConfigsDialog = false }) {
+                    Text("Close")
                 }
             },
         )

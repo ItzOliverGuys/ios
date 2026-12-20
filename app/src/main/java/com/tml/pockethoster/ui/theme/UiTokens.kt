@@ -38,6 +38,19 @@ object UiTokens {
     val CardPadding = 14.dp
     val SectionGap = 14.dp
     val MaxContentWidth = 680.dp
+
+    /**
+     * Near-opaque themed surface for modal bottom sheets and dialogs so dense text remains
+     * effortlessly readable even in Frosted Glass and Liquid Glass styles.
+     */
+    @Composable
+    fun sheetContainerColor(): Color {
+        val base = MaterialTheme.colorScheme.surfaceContainerHigh
+        return if (base.alpha < 0.96f) base.copy(alpha = 0.97f) else base
+    }
+
+    /** Crisp backdrop scrim behind modal sheets so underlying cards do not compete visually. */
+    fun sheetScrimColor(): Color = Color.Black.copy(alpha = 0.56f)
 }
 
 @Composable

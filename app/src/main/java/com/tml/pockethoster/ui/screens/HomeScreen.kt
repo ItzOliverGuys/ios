@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Button
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import com.tml.pockethoster.service.LocalNetwork
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.service.TunnelState
+import com.tml.pockethoster.ui.components.PlayersActionSheet
 import com.tml.pockethoster.ui.components.ServerCard
 import com.tml.pockethoster.ui.components.ServerCopyUi
 import com.tml.pockethoster.ui.theme.StatusAmber
@@ -88,6 +91,7 @@ fun HomeScreen(
     onStopServer: () -> Unit = {},
     onRestartServer: () -> Unit = {},
     onForceStopServer: () -> Unit = {},
+    onSendCommand: (String) -> Unit = {},
     /** "Server created…" after Create landed here; null when there is none. */
     notice: String? = null,
     onDismissNotice: () -> Unit = {},
@@ -123,6 +127,7 @@ fun HomeScreen(
                         server = activeServer,
                         runStatus = runStatus,
                         onOpenConsole = { onOpenConsole(activeServer) },
+                        onSendCommand = onSendCommand,
                     )
                 }
             }
@@ -220,8 +225,10 @@ private fun ActiveHostingBanner(
     server: ServerConfig,
     runStatus: ServerRunStatus,
     onOpenConsole: () -> Unit,
+    onSendCommand: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    var showPlayersSheet by remember { mutableStateOf(false) }
     var nowMs by remember(runStatus.startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(runStatus.startedAtMillis, runStatus.state) {
         while (true) {
@@ -333,6 +340,21 @@ private fun ActiveHostingBanner(
                     )
                 }
                 Spacer(modifier = Modifier.width(2.dp))
+                if (runStatus.state == ServerRunState.RUNNING) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(
+                        onClick = { showPlayersSheet = true },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.People,
+                            contentDescription = "Manage online players",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(2.dp))
                 IconButton(
                     onClick = onOpenConsole,
                     modifier = Modifier.size(34.dp),
@@ -346,6 +368,17 @@ private fun ActiveHostingBanner(
                 }
             }
         }
+    }
+
+    if (showPlayersSheet && runStatus.state == ServerRunState.RUNNING) {
+        PlayersActionSheet(
+            serverName = server.name,
+            onlinePlayers = runStatus.onlinePlayers,
+            maxPlayers = server.world.maxPlayers,
+            playerNames = runStatus.onlinePlayerNames,
+            onSendCommand = onSendCommand,
+            onDismiss = { showPlayersSheet = false },
+        )
     }
 }
 

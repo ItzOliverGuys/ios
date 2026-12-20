@@ -41,6 +41,7 @@ import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
 import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.LowMemorySaveGuard
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
@@ -123,6 +124,7 @@ class ServerHostService : Service() {
     private val firstWorldGenRestartTriggered = AtomicBoolean(false)
     private val playerTracker = ServerTelemetry.PlayerPresenceTracker()
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
+    private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
@@ -168,6 +170,20 @@ class ServerHostService : Service() {
             ServerProcessProtocol.ACTION_STOP_SERVER -> requestGracefulStop(restart = false)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (runningFlag.get() &&
+            currentState == ServerRunState.RUNNING &&
+            lowMemoryGuard.shouldSaveOnTrimMemory(level, System.currentTimeMillis())
+        ) {
+            appendLine(
+                "$APP Android reported low system memory (level $level) — sending protective world save.",
+                isError = true,
+            )
+            writeStdin("save")
+        }
     }
 
     override fun onDestroy() {
@@ -725,6 +741,7 @@ class ServerHostService : Service() {
 
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
+        lowMemoryGuard.reset()
         monitorStop = AtomicBoolean(false)
         val stopFlag = monitorStop
         return Thread(
@@ -752,6 +769,15 @@ class ServerHostService : Service() {
                             if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
                                 lastBroadcastRss = rss
                                 updateState(currentState, statusDetail)
+                            }
+                            if (currentState == ServerRunState.RUNNING &&
+                                lowMemoryGuard.evaluateRss(rss, activeMemoryLimitMb, System.currentTimeMillis())
+                            ) {
+                                appendLine(
+                                    "$APP High RAM usage (${MemoryAllocation.formatBytes(rss)} / ${MemoryAllocation.label(activeMemoryLimitMb)}) — sending protective world save.",
+                                    isError = true,
+                                )
+                                writeStdin("save")
                             }
                         }
                     }

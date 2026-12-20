@@ -107,6 +107,7 @@ import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.ui.theme.DangerRed
 import com.tml.pockethoster.ui.components.ForceStopDialog
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.PlayersActionSheet
 import com.tml.pockethoster.ui.components.RunControls
 import com.tml.pockethoster.ui.components.RunProgressLine
 import com.tml.pockethoster.ui.theme.StatusAmber
@@ -149,6 +150,7 @@ fun ConsoleScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var confirmForceStop by remember { mutableStateOf(false) }
     var showTunnelErrorDialog by remember { mutableStateOf(false) }
+    var showPlayersSheet by remember { mutableStateOf(false) }
 
     val activeLines by liveConsoleLines.collectAsState()
     val isThisServerActive = runStatus.activeServerId == server.id
@@ -488,12 +490,25 @@ fun ConsoleScreen(
                             "0s"
                         }
                         Surface(
+                            onClick = {
+                                if (runStatus.state == ServerRunState.RUNNING) {
+                                    showPlayersSheet = true
+                                }
+                            },
+                            enabled = runStatus.state == ServerRunState.RUNNING,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp),
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(
+                                1.dp,
+                                if (runStatus.onlinePlayers > 0) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -826,10 +841,22 @@ fun ConsoleScreen(
         )
     }
 
+    if (showPlayersSheet && isThisServerActive && runStatus.state == ServerRunState.RUNNING) {
+        PlayersActionSheet(
+            serverName = server.name,
+            onlinePlayers = runStatus.onlinePlayers,
+            maxPlayers = server.world.maxPlayers,
+            playerNames = runStatus.onlinePlayerNames,
+            onSendCommand = onSendCommand,
+            onDismiss = { showPlayersSheet = false },
+        )
+    }
+
     if (showTunnelErrorDialog) {
         val fullErr = runStatus.tunnelDetail ?: "Unable to connect to the configured Public IP relay."
         AlertDialog(
             onDismissRequest = { showTunnelErrorDialog = false },
+            containerColor = UiTokens.sheetContainerColor(),
             title = { Text("Public IP Tunnel Error") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

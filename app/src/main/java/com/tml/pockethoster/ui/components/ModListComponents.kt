@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Inventory2
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.DependencyState
 import com.tml.pockethoster.data.InstalledModItem
+import com.tml.pockethoster.data.ModConfigFile
 import com.tml.pockethoster.data.ModPack
 import com.tml.pockethoster.domain.ModSide
 import com.tml.pockethoster.domain.TmodReader
@@ -642,6 +645,11 @@ fun ModDetailBottomSheet(
     canDownloadDependencies: Boolean = false,
     isDownloadingDependencies: Boolean = false,
     onDownloadDependencies: ((List<String>) -> Unit)? = null,
+    hasActiveServer: Boolean = false,
+    modConfigs: List<ModConfigFile> = emptyList(),
+    allServerConfigsCount: Int = 0,
+    onOpenConfig: ((ModConfigFile) -> Unit)? = null,
+    onBrowseAllConfigs: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember { mutableStateOf(false) }
@@ -649,7 +657,8 @@ fun ModDetailBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = UiTokens.sheetContainerColor(),
+        scrimColor = UiTokens.sheetScrimColor(),
     ) {
         Column(
             modifier = Modifier
@@ -850,6 +859,108 @@ fun ModDetailBottomSheet(
                 )
             }
 
+            if (hasActiveServer && onOpenConfig != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (modConfigs.isNotEmpty()) {
+                                    "Mod Config (${modConfigs.size})"
+                                } else {
+                                    "Mod Config"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (allServerConfigsCount > modConfigs.size && onBrowseAllConfigs != null) {
+                                TextButton(
+                                    onClick = onBrowseAllConfigs,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text("All ($allServerConfigsCount)", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        if (modConfigs.isEmpty()) {
+                            Text(
+                                text = "No SaveData/ModConfigs/${mod.id}_*.json file yet. Start the server once with this mod enabled to generate its default config.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (modConfigs.size == 1) {
+                            val single = modConfigs.first()
+                            OutlinedButton(
+                                onClick = { onOpenConfig(single) },
+                                shape = RoundedCornerShape(UiTokens.InnerRadius),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Edit ${single.displayName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                modConfigs.forEach { cfg ->
+                                    Surface(
+                                        onClick = { onOpenConfig(cfg) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = cfg.displayName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = formatModBytes(cfg.sizeBytes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Edit config",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Row(
@@ -882,6 +993,7 @@ fun ModDetailBottomSheet(
     if (confirmDelete && onDelete != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = UiTokens.sheetContainerColor(),
             title = { Text("Delete ${mod.displayName}?") },
             text = { Text("This permanently removes ${mod.fileName} from this server's Mods folder.") },
             confirmButton = {

@@ -147,7 +147,8 @@ fun ServerCard(
         ModalBottomSheet(
             onDismissRequest = { showMenu = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             ServerMenuSheet(
                 server = server,

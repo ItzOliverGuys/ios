@@ -72,21 +72,31 @@ data class TmodMetadata(
 object TerrariaTextCleaner {
     private val colorTagRegex = Regex("""\[c/[0-9a-fA-F]{1,8}:([^\]]*)\]""")
     private val itemTagRegex = Regex("""\[(?:i|a|g|n)(?:/[^:\]]+)?:[^\]]*\]""")
+    private val imgBlockRegex = Regex("""\[img\][^\[]*\[/img\]""", RegexOption.IGNORE_CASE)
+    private val listBulletRegex = Regex("""\[\*\]\s*""")
     private val bbCodeRegex = Regex(
-        """\[(?:/?(?:b|i|u|s|h1|h2|h3|quote|code|list|spoiler|noparse)|url(?:=[^\]]*)?|img|color(?:=[^\]]*)?)\]""",
+        """\[(?:/?(?:b|i|u|s|strike|h1|h2|h3|quote|code|list|olist|spoiler|noparse|hr|table|tr|td|th|url|img|color|size)(?:=[^\]]*)?)\]""",
         RegexOption.IGNORE_CASE,
     )
+    private val excessBlankLinesRegex = Regex("""\n{3,}""")
 
     fun stripTags(raw: String): String {
         if (raw.isEmpty()) return ""
-        var text = raw
+        var text = raw.replace("
+", "
+")
         repeat(3) {
             val next = colorTagRegex.replace(text, "$1")
             if (next == text) return@repeat
             text = next
         }
         text = itemTagRegex.replace(text, "")
+        text = imgBlockRegex.replace(text, "")
+        text = listBulletRegex.replace(text, "• ")
         text = bbCodeRegex.replace(text, "")
+        text = excessBlankLinesRegex.replace(text, "
+
+")
         return text.trim()
     }
 }

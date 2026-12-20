@@ -71,6 +71,7 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.data.LegacyStorageMigration
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.PrivateServerStorage
+import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.DependencyReport
@@ -119,6 +120,7 @@ import com.tml.pockethoster.ui.screens.ModsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
 import com.tml.pockethoster.ui.screens.ServerSettingsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
+import com.tml.pockethoster.ui.screens.TextEditorScreen
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,6 +167,7 @@ fun MainScreen(
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var directEditorTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     // Mods tab state (selected server + optional jump into Steam Workshop)
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
@@ -655,6 +658,25 @@ fun MainScreen(
                     )
                 }
 
+                // Overlay 1b: Direct Mod Config Editor (opened from Mods -> Mod Detail -> Edit Config)
+                directEditorTarget != null -> {
+                    val (editorServerId, editorPath) = directEditorTarget!!
+                    val editorServer = serverList.firstOrNull { it.id == editorServerId }
+                    if (editorServer == null) {
+                        directEditorTarget = null
+                    } else {
+                        val serverFiles = remember(storage, editorServer.id) { ServerFiles(storage, editorServer.id) }
+                        TextEditorScreen(
+                            files = serverFiles,
+                            path = editorPath,
+                            serverName = editorServer.name,
+                            serverRunning = runStatus.activeServerId == editorServer.id && anyServerActive,
+                            onClose = { directEditorTarget = null },
+                            onSaved = { modsRefreshTick++ },
+                        )
+                    }
+                }
+
                 // Overlay 2: Isolated Per-Server Console
                 openConsoleServer != null -> {
                     ConsoleScreen(
@@ -856,6 +878,7 @@ fun MainScreen(
                                                         onStopServer = { runtimeController.stopServer() },
                                                         onRestartServer = { requestRestartServer() },
                                                         onForceStopServer = { runtimeController.forceKillServer() },
+                                                        onSendCommand = { runtimeController.sendCommand(it) },
                                                         notice = createdNotice?.text,
                                                         onDismissNotice = { createdNotice = null },
                                                     )
@@ -872,6 +895,7 @@ fun MainScreen(
                                                             selectedTab = MainTab.Files
                                                         },
                                                         onModsChanged = { modsRefreshTick++ },
+                                                        onOpenModConfig = { server, relPath -> directEditorTarget = server.id to relPath },
                                                         onBack = null,
                                                     )
                                                     MainTab.Files -> FilesScreen(

@@ -51,7 +51,7 @@ enum class GlassAccentPreset(
 
 @Immutable
 data class AppAppearanceConfig(
-    val style: AppThemeStyle = AppThemeStyle.DEFAULT,
+    val style: AppThemeStyle = AppThemeStyle.LIQUID_GLASS,
     val mode: AppThemeMode = AppThemeMode.SYSTEM,
     val accent: GlassAccentPreset = GlassAccentPreset.LIME,
     val glassTransparency: Int = 55, // 20..85
@@ -64,7 +64,7 @@ class AppearancePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun load(): AppAppearanceConfig = AppAppearanceConfig(
-        style = AppThemeStyle.fromKey(prefs.getString(KEY_STYLE, AppThemeStyle.DEFAULT.storageKey)),
+        style = AppThemeStyle.fromKey(prefs.getString(KEY_STYLE, AppThemeStyle.LIQUID_GLASS.storageKey)),
         mode = AppThemeMode.fromKey(prefs.getString(KEY_MODE, AppThemeMode.SYSTEM.storageKey)),
         accent = GlassAccentPreset.fromKey(prefs.getString(KEY_ACCENT, GlassAccentPreset.LIME.storageKey)),
         glassTransparency = prefs.getInt(KEY_TRANSPARENCY, 55).coerceIn(20, 85),

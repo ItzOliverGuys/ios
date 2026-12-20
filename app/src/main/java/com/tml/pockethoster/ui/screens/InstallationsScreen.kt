@@ -275,6 +275,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { detailsKey = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             DetailsSheet(
                 line = detailsLine,
@@ -293,6 +295,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { dependencyDetailsKey = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             DependencyDetailsSheet(
                 line = line,
@@ -309,6 +313,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { selfTestDistro = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             LinuxSelfTestSheet(distro)
         }
