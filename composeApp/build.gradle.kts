@@ -20,7 +20,7 @@ kotlin {
             baseName = "ComposeApp"
             // Dynamic: it links libmonosgen-2.0.dylib (embedded in the app's Frameworks folder).
             isStatic = false
-            linkerOpts("-L${nativeDir.absolutePath}", "-lmonosgen-2.0", "-rpath", "@executable_path/Frameworks")
+            linkerOpts("-L${nativeDir.absolutePath}", "-lmonosgen-2.0")
         }
     }
 

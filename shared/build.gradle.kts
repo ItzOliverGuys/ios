@@ -76,9 +76,9 @@ kotlin {
             includeDirs(File(nativeDir, "include/mono-2.0"))
         }
         target.binaries.all {
-            // libmonosgen-2.0.dylib is embedded in the app's Frameworks folder (iosApp build phase);
-            // the second rpath lets test executables on the simulator load it from the pack.
-            linkerOpts("-L${nativeDir.absolutePath}", "-lmonosgen-2.0", "-rpath", "@executable_path/Frameworks", "-rpath", nativeDir.absolutePath)
+            // libmonosgen-2.0.dylib (@rpath) is embedded in the app's Frameworks folder by the iosApp
+            // build phase; the app's own rpath (@executable_path/Frameworks) finds it there.
+            linkerOpts("-L${nativeDir.absolutePath}", "-lmonosgen-2.0")
         }
         target.binaries.framework {
             baseName = "Shared"
@@ -104,6 +104,11 @@ monoRids.keys.forEach { targetName ->
     }.configureEach {
         dependsOn("downloadMonoRuntime$cap")
     }
+}
+
+// Simulator test executables load libmonosgen-2.0.dylib straight from the downloaded pack.
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    environment("SIMCTL_CHILD_DYLD_LIBRARY_PATH", monoNativeDir("iossimulator-arm64").absolutePath)
 }
 
 android {
