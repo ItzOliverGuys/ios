@@ -45,15 +45,16 @@ object TmlLinuxLaunch {
      * rounded down to 256 MiB, kept between 768 MiB and 4 GiB (2 GiB when the RAM is unknown).
      * Returned as the hex string .NET expects.
      */
-    fun gcHeapHardLimit(totalRamBytes: Long?): String = MemoryAllocation.hex(MemoryAllocation.automaticMb(totalRamBytes))
+    fun gcHeapHardLimit(totalRamBytes: Long?, is32Bit: Boolean = false): String =
+        MemoryAllocation.hex(MemoryAllocation.automaticMb(totalRamBytes, is32Bit))
 
     /**
      * Variables for the server process inside the guest (added to the builder's base ones).
      * [memoryLimitMb] is the server's RAM allocation; null uses the automatic limit.
      */
-    fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null): Map<String, String> = linkedMapOf(
+    fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "DOTNET_ROOT" to ProotCommandBuilder.DOTNET_GUEST_DIR,
-        "DOTNET_GCHeapHardLimit" to MemoryAllocation.hex(MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes)),
+        "DOTNET_GCHeapHardLimit" to MemoryAllocation.hex(MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes, is32Bit)),
         "DOTNET_gcServer" to "0",
         "DOTNET_CLI_TELEMETRY_OPTOUT" to "1",
         "DOTNET_NOLOGO" to "1",
@@ -129,9 +130,10 @@ object TmlLinuxLaunch {
         shimDir: File,
         totalRamBytes: Long?,
         memoryLimitMb: Int? = null,
+        is32Bit: Boolean = false,
     ): ProotInvocation {
         val env = environment(base, serverDir, dotnetDir, shimDir)
-        return ProotCommandBuilder.build(env, guestCommand(), guestEnv(totalRamBytes, memoryLimitMb), workDir = SERVER_GUEST_DIR)
+        return ProotCommandBuilder.build(env, guestCommand(), guestEnv(totalRamBytes, memoryLimitMb, is32Bit), workDir = SERVER_GUEST_DIR)
     }
 
     /**
@@ -169,8 +171,8 @@ object TmlLinuxLaunch {
     fun diagnosticCommand(dotnetVersion: String?): List<String> = listOf("/bin/sh", "-c", diagnosticScript(dotnetVersion))
 
     /** Guest variables for the diagnostics: the server's, minus LD_PRELOAD (the script sets it per check). */
-    fun diagnosticEnv(totalRamBytes: Long?, memoryLimitMb: Int?): Map<String, String> =
-        guestEnv(totalRamBytes, memoryLimitMb).filterKeys { it != "LD_PRELOAD" && it != HIDE_ANDROID_DEBUG }
+    fun diagnosticEnv(totalRamBytes: Long?, memoryLimitMb: Int?, is32Bit: Boolean = false): Map<String, String> =
+        guestEnv(totalRamBytes, memoryLimitMb, is32Bit).filterKeys { it != "LD_PRELOAD" && it != HIDE_ANDROID_DEBUG }
 
     /** True for the line glibc prints when LD_PRELOAD names a library it cannot load. */
     fun isPreloadFailure(line: String): Boolean =

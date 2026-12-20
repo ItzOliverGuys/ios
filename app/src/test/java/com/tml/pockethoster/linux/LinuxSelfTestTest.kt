@@ -58,6 +58,7 @@ class LinuxSelfTestTest {
         assertFalse(LinuxSelfTest.evaluateRootId(ok("id -u", "0\n", exit = 1)).ok)
         assertTrue(LinuxSelfTest.evaluateArchitecture(ok("dpkg --print-architecture", "arm64\n")).ok)
         assertFalse(LinuxSelfTest.evaluateArchitecture(ok("dpkg --print-architecture", "armhf\n")).ok)
+        assertTrue(LinuxSelfTest.evaluateArchitecture(ok("dpkg --print-architecture", "armhf\n"), GuestArch.ARM32).ok)
     }
 
     @Test
@@ -296,6 +297,52 @@ class LinuxSelfTestTest {
         assertFalse(report.ok)
         assertEquals(2, calls)
         assertTrue(report.summary().startsWith("Cancelled"))
+    }
+
+    private fun arm32Elf(name: String): File {
+        val b = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 1, 1, 1))
+        b.position(16)
+        b.putShort(3) // ET_DYN
+        b.putShort(40) // EM_ARM
+        b.putInt(1)
+        b.position(42)
+        b.putShort(52) // e_ehsize
+        return File(dir, name).apply { writeBytes(b.array()); setExecutable(true) }
+    }
+
+    @Test
+    fun arm32SelfTestPassesWithArmhfAnswers() {
+        val runner = ScriptedRunner { cmd ->
+            val line = cmd.joinToString(" ")
+            when {
+                cmd == listOf("id", "-u") -> ok(line, "0\n")
+                cmd == listOf("dpkg", "--print-architecture") -> ok(line, "armhf\n")
+                cmd == listOf("cat", "/etc/os-release") -> ok(line, debianOsRelease)
+                cmd == listOf("dpkg", "--audit") -> ok(line, "")
+                cmd.first() == "dpkg-query" -> ok(line, (debianDepsInstalled + "mono-runtime").joinToString("") { "ii \t$it\n" })
+                cmd.first() == "/sbin/ldconfig" -> ok(line, "\tlibicuuc.so.76 (libc6,hard-float) => /lib/arm-linux-gnueabihf/libicuuc.so.76\n")
+                cmd == listOf("mono", "--version") -> ok(line, "Mono JIT compiler version 6.12.0.199 (Debian)\n\tArchitecture:  arm\n")
+                cmd.last() == "--list-runtimes" -> ok(line, "Microsoft.NETCore.App 8.0.34 [/opt/dotnet/shared/Microsoft.NETCore.App]\n")
+                cmd.last().endsWith("RuntimeCheck.dll") -> ok(line, "framework=.NET 8.0.34\nprocess_arch=Arm\nicu=True\nresult=ok\n")
+                else -> ok(line, "", exit = 127)
+            }
+        }
+        val arm32Input = SelfTestInput(
+            distro = ComponentId.DEBIAN_13,
+            distroVersion = "13.8+20261218",
+            environment = ProotEnvironment(arm32Elf("libproot.so"), arm32Elf("libproot-loader.so"), File(dir, "rootfs"), File(dir, "tmp")),
+            availability = ProotAvailability.Available,
+            includeNetwork = false,
+            dotnet = SelfTestDotnet("8.0.34", true),
+            totalRamBytes = 2L shl 30,
+            header = listOf("Device" to "arm32-test"),
+            targetArch = GuestArch.ARM32,
+        )
+        val report = LinuxSelfTest(arm32Input, runner).run()
+        assertEquals(0, report.failed)
+        assertEquals(11, report.passed)
+        assertTrue(report.ok)
     }
 
     @Test

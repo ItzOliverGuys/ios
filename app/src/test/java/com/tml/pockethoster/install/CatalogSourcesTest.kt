@@ -151,6 +151,43 @@ class CatalogSourcesTest {
     }
 
     @Test
+    fun arm32CatalogSourcesSelectArmhfAndLinuxArm() {
+        val manifest = """{"schemaVersion":2,"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip",
+            "digest":"sha256:48fb00926fe468d83ca04ee6775f36350d17e0f328dfcb03aadb5de0c52ae3f6","size":28000000}]}"""
+        val debianArm32 = DebianCatalogSource(GuestArch.ARM32)
+        assertEquals("dist-arm32v7", debianArm32.branch)
+        val debArtifact = debianArm32.buildArtifact("https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/abc/trixie/slim/", "13.8", "armhf", "20261123", manifest)
+        assertEquals("armhf", debArtifact.architecture)
+        assertNull(debArtifact.notInstallableReason)
+
+        val sums = """
+            a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 *ubuntu-base-24.04.5-base-arm64.tar.gz
+            4fcee4d278f1c5232e085a021a85e4c6cef3853557a88d98ff380b5e5d5841bb *ubuntu-base-24.04.5-base-armhf.tar.gz
+        """.trimIndent()
+        val ubuntuArm32 = UbuntuCatalogSource(GuestArch.ARM32).parseSums(sums)
+        assertEquals(1, ubuntuArm32.size)
+        assertEquals("armhf", ubuntuArm32.single().architecture)
+        assertEquals(UbuntuSource.BASE + "ubuntu-base-24.04.5-base-armhf.tar.gz", ubuntuArm32.single().url)
+
+        val hash = "55a87aaf098481bc73082422a6bbbea0f796347076cfb74c8992685cb75d9a1d334313c9b013d726886086c22be11a234596edc43ecbb5057f585042acbc621d"
+        val channel = DotnetCatalogSource.Channel("8.0", "8.0.34", "eol", "2026-11-10", "https://x/8.0/releases.json")
+        val releases = """{"releases":[{"release-date":"2026-11-10","runtime":{"version":"8.0.34","files":[
+            {"name":"dotnet-runtime-linux-arm64.tar.gz","rid":"linux-arm64","url":"https://x/arm64.tar.gz","hash":"$hash"},
+            {"name":"dotnet-runtime-linux-arm.tar.gz","rid":"linux-arm","url":"https://x/arm.tar.gz","hash":"$hash"}]}}]}"""
+        val dotnetArm32 = DotnetCatalogSource(GuestArch.ARM32).parseChannel(releases, channel)!!
+        assertEquals("armhf", dotnetArm32.architecture)
+        assertEquals("https://x/arm.tar.gz", dotnetArm32.url)
+
+        val frpJson = """[{"tag_name":"v0.72.1","prerelease":false,"draft":false,"html_url":"https://h/s",
+            "assets":[{"name":"frp_0.72.1_linux_arm64.tar.gz","size":13700000,"browser_download_url":"https://d/arm64"},
+                      {"name":"frp_0.72.1_linux_arm_hf.tar.gz","size":13400000,"browser_download_url":"https://d/armhf"}]}]"""
+        val frpArm32 = FrpCatalogSource(GuestArch.ARM32).parseReleases(frpJson)
+        assertEquals(1, frpArm32.size)
+        assertEquals("armhf", frpArm32.single().architecture)
+        assertEquals("https://d/armhf", frpArm32.single().url)
+    }
+
+    @Test
     fun versionOrderIsNumeric() {
         assertTrue(VersionOrder.compare("24.04.10", "24.04.9") > 0)
         assertTrue(VersionOrder.compare("13.8+20261123", "13.8+20261101") > 0)

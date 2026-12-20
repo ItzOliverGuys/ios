@@ -104,7 +104,7 @@
     <string name="linux_ubuntu_24_04_description">Ubuntu 24.04 LTS (Noble) ARM64 root filesystem.</string>
     <string name="dotnet_runtime_section">.NET runtime</string>
     <string name="dotnet_runtime_8">.NET 8.0 ARM64</string>
-    <string name="dotnet_runtime_8_description">Microsoft .NET 8.0 runtime (linux-arm64), the version tModLoader targets.</string>
+    <string name="dotnet_runtime_8_description">Microsoft .NET 8.0 runtime (linux-arm64 / linux-arm), the version tModLoader targets.</string>
     <string name="create_open_installations">Open Installations</string>
     <string name="recommendation_section">Recommendation</string>
     <string name="recommendation_title">Recommended setup</string>
@@ -344,10 +344,10 @@
     <string name="installations_loading">Loading…</string>
     <string name="installations_device_abis">Device ABIs: %1$s</string>
     <string name="installations_storage">%1$s free in app storage · %2$s used by installations</string>
-    <string name="installations_not_arm64">This device is not ARM64 (arm64-v8a). The Linux ARM64 builds below cannot be installed here.</string>
+    <string name="installations_not_arm64">This device/build is not ARM (arm64-v8a or armeabi-v7a). The Linux ARM builds below cannot be installed here.</string>
     <string name="installations_no_launch_note">Installing only downloads, verifies and unpacks files into app storage. Nothing here starts a server yet.</string>
     <string name="installations_notifications_off">Notifications are off, so install progress is shown only on this screen.</string>
-    <string name="installations_unverified">Compatibility unverified on Android ARM64</string>
+    <string name="installations_unverified">Compatibility unverified on Android ARM</string>
     <string name="installations_installed_version">Installed %1$s · %2$s</string>
     <string name="installations_remove">Remove</string>
     <string name="installations_remove_title">Remove %1$s %2$s?</string>
@@ -359,7 +359,7 @@
     <string name="installations_resume">Resume</string>
     <string name="installations_retry">Retry</string>
     <string name="installations_detail_incompatible">Not installable: %1$s</string>
-    <string name="installations_detail_arm64">Linux ARM64 build for this ARM64 device. Running it needs a launcher that this app does not have yet.</string>
+    <string name="installations_detail_arm64">Linux ARM build for this device.</string>
     <string name="installations_installed_header">Installed version %1$s</string>
     <string name="installations_detail_location">Location</string>
     <string name="installations_detail_size">Size</string>

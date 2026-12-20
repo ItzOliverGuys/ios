@@ -161,6 +161,18 @@ class InstallationsOverviewTest {
     }
 
     @Test
+    fun arm32DeviceAcceptsArmhfAndRejectsArm64() {
+        val arm32 = DeviceInfo(listOf("arm64-v8a", "armeabi-v7a"), Long.MAX_VALUE, appAbi = "armeabi-v7a")
+        val armhfDebian = CatalogEntry(ComponentId.DEBIAN_13, listOf(artifact(ComponentId.DEBIAN_13, "13.8").copy(architecture = "armhf")))
+        val arm64Dotnet = CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(artifact(ComponentId.DOTNET_RUNTIME, "8.0.34").copy(architecture = "arm64", channel = "8.0")))
+        val sections = InstallationsOverview.build(listOf(armhfDebian, arm64Dotnet), emptyList(), emptyList(), arm32)
+        val lines = sections.flatMap { it.lines }.associateBy { it.key }
+        assertEquals(LineStatus.NOT_INSTALLED, lines["debian-13"]!!.status)
+        assertEquals(setOf(LineAction.INSTALL), lines["debian-13"]!!.actions)
+        assertEquals(LineStatus.NOT_COMPATIBLE, lines["dotnet-8.0"]!!.status)
+    }
+
+    @Test
     fun frpClientAppearsInNetworkingSectionAndPrefersStable() {
         val frpCatalog = catalog + CatalogEntry(
             ComponentId.FRP_CLIENT,

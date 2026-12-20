@@ -14,7 +14,7 @@ import com.tml.pockethoster.linux.ProotAvailability
  */
 enum class LinuxSetupStepId(val title: String) {
     DISTRO("Debian 13 (trixie) root filesystem"),
-    RUNTIME(".NET 8 runtime (linux-arm64)"),
+    RUNTIME(".NET 8 runtime"),
     DEPENDENCIES(".NET 8 dependencies for Debian 13"),
     MONO("Mono runtime for Terraria (Debian 13 packages)"),
     FRP_CLIENT("frp tunnel client (frpc)"),

@@ -23,7 +23,11 @@ data class PackageSpec(
     val purpose: String,
     /** A file it must provide, guest path, checked on the host side after install. */
     val providesFile: String? = null,
-)
+) {
+    /** Resolved guest path for [arch], replacing `aarch64-linux-gnu` with `arch.multiarchDir`. */
+    fun providesFileFor(arch: GuestArch): String? =
+        providesFile?.replace("aarch64-linux-gnu", arch.multiarchDir)
+}
 
 /** One dependency set for one distribution: exact package names and where they were checked. */
 data class DependencySet(

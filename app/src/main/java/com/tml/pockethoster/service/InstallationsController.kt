@@ -22,6 +22,7 @@ import com.tml.pockethoster.install.UrlConnectionHttpClient
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.ProotAvailability
 import java.io.File
 import java.util.concurrent.Executors
@@ -98,7 +99,7 @@ object InstallationsController {
     }
 
     fun deviceInfo(context: Context): DeviceInfo =
-        DeviceInfo(Build.SUPPORTED_ABIS.toList(), context.applicationContext.filesDir.usableSpace)
+        DeviceInfo(Build.SUPPORTED_ABIS.toList(), context.applicationContext.filesDir.usableSpace, LinuxTools.appAbi(context))
 
     /** Re-reads jobs and manifests from disk. */
     fun refresh(context: Context) {
@@ -127,9 +128,10 @@ object InstallationsController {
         val current = _catalog.value
         if (current.loading) return
         if (!force && current.entries != null) return
+        val arch = appContext?.let { LinuxTools.targetArch(it) } ?: GuestArch.ARM64
         _catalog.value = current.copy(loading = true)
         io.execute {
-            val entries = Catalog.fetchAll(UrlConnectionHttpClient())
+            val entries = Catalog.fetchAll(UrlConnectionHttpClient(), Catalog.sourcesFor(arch))
             _catalog.value = CatalogState(loading = false, entries = entries, fetchedAtMillis = System.currentTimeMillis())
         }
     }

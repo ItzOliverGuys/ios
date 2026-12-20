@@ -135,6 +135,7 @@ object DependencyOverview {
             canCancel = active && job!!.phase in setOf(JobPhase.QUEUED, JobPhase.PREPARING, JobPhase.UPDATING_INDEXES, JobPhase.DOWNLOADING),
             canResume = job?.phase == JobPhase.PAUSED && available,
             notes = notes,
+            expectedArch = expectedArch,
         )
     }
 }

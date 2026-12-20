@@ -117,9 +117,30 @@ class ReadinessEngineTest {
     }
 
     @Test
-    fun armeabiV7aBuildOnArm64PhoneIsUnsupportedNotFailed() {
+    fun unsupportedAbiBuildOnArmPhoneIsUnsupportedNotFailed() {
         val r = ReadinessEngine.evaluate(input(proot = ProotAvailability.Unavailable("PRoot not available on this ABI", unsupportedAbi = true)))
         assertEquals(CheckStatus.UNSUPPORTED, r.check("proot").status)
+    }
+
+    @Test
+    fun arm32ProfileWithArmhfPackagesEvaluatesToUnverified() {
+        val r = ReadinessEngine.evaluate(
+            input(
+                abis = listOf("armeabi-v7a", "armeabi"),
+                installed = listOf(
+                    inst(ComponentId.TMODLOADER_SERVER, "2026.06.3.6", requiredDotnet = "8.0.0"),
+                    inst(ComponentId.DEBIAN_13, "13.8").copy(architecture = "armhf"),
+                    inst(ComponentId.DOTNET_RUNTIME, "8.0.34").copy(architecture = "armhf"),
+                ),
+                dpkg = dpkg(debianDeps, arch = "armhf"),
+                runtimeCheck = goodCheck.copy(hostArchitecture = "arm", processArchitecture = "Arm"),
+                natives = NativeCheckReport(emptyList(), System.currentTimeMillis()),
+            ).copy(targetArch = GuestArch.ARM32),
+        )
+        assertEquals(ReadinessState.UNVERIFIED, r.state)
+        assertEquals(CheckStatus.PASSED, r.check("device").status)
+        assertEquals(CheckStatus.PASSED, r.check("packages").status)
+        assertTrue(r.check("packages").detail.contains("armhf/all"))
     }
 
     @Test

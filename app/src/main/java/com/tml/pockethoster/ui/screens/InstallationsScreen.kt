@@ -372,7 +372,7 @@ private fun DeviceCard(device: DeviceInfo?, installed: List<InstalledComponent>,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!device.isArm64) {
+            if (!device.isSupportedArm) {
                 Text(
                     text = stringResource(R.string.installations_not_arm64),
                     style = MaterialTheme.typography.bodySmall,

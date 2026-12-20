@@ -46,6 +46,15 @@ class MemoryAllocationTest {
     }
 
     @Test
+    fun automaticCapsAt1536MbOn32Bit() {
+        assertEquals(1536, MemoryAllocation.automaticMb(4 * gib, is32Bit = true))
+        assertEquals(1536, MemoryAllocation.automaticMb(16 * gib, is32Bit = true))
+        assertEquals(1536, MemoryAllocation.automaticMb(null, is32Bit = true))
+        assertEquals(768, MemoryAllocation.automaticMb(1 * gib, is32Bit = true))
+        assertEquals(1536, MemoryAllocation.effectiveMb(null, 8 * gib, is32Bit = true))
+    }
+
+    @Test
     fun effectiveUsesTheChosenValueWhenSetAndIsNotTiedToDeviceRam() {
         assertEquals(3072, MemoryAllocation.effectiveMb(null, 6 * gib))
         assertEquals(1024, MemoryAllocation.effectiveMb(1024, 6 * gib))

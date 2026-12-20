@@ -14,17 +14,21 @@ import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
+import com.tml.pockethoster.linux.GuestArch
 
 /** The CPU facts the engine needs, from Build.SUPPORTED_ABIS and ActivityManager.MemoryInfo. */
 data class DeviceProfile(
     val supportedAbis: List<String>,
     /** ActivityManager.MemoryInfo.totalMem, or null when it could not be read. */
     val totalRamBytes: Long?,
+    val appAbi: String? = null,
 ) {
     /** Architecture names as used in the data ("arm64", "x86_64", ...), in ABI order. */
     val archs: List<String> get() = supportedAbis.map(::archOfAbi).distinct()
-    val isArm64: Boolean get() = "arm64" in archs
-    val primaryArch: String? get() = archs.firstOrNull()
+    val targetArch: GuestArch? get() = GuestArch.forAndroid(supportedAbis, appAbi)
+    val isSupportedArm: Boolean get() = targetArch != null
+    val isArm64: Boolean get() = targetArch == GuestArch.ARM64
+    val primaryArch: String? get() = appAbi?.let(::archOfAbi) ?: archs.firstOrNull()
 
     companion object {
         fun archOfAbi(abi: String): String = when (abi) {
@@ -425,12 +429,13 @@ class RecommendationEngine(private val data: CompatibilityData) {
             return ArchitectureCheck(deviceArch, emptyList(), CompatStatus.UNKNOWN, "Architecture: this device is $abis; no researched data for this version.")
         }
         val supported = best.entry.supportedArchs
+        val target = device.targetArch
         return when {
-            !device.isArm64 -> ArchitectureCheck(
+            target == null -> ArchitectureCheck(
                 deviceArch, supported, CompatStatus.UNSUPPORTED,
-                "Architecture: this device is $abis, not arm64-v8a. The app only installs Linux ARM64 builds.",
+                "Architecture: this device/app runs as ${device.appAbi ?: abis}, not arm64-v8a or armeabi-v7a. The app only installs Linux ARM builds.",
             )
-            "arm64" in supported -> ArchitectureCheck(
+            target.compatArch in supported -> ArchitectureCheck(
                 deviceArch, supported, best.status,
                 "Architecture: this device is $abis; researched architectures for this configuration: ${supported.joinToString()}.",
             )
@@ -503,9 +508,14 @@ class RecommendationEngine(private val data: CompatibilityData) {
                 val channel = runtimeChannel ?: entry?.runtimeVersion ?: DotnetSource.CHANNEL
                 val minimum = input.installed.firstOrNull { it.component == softwareComponent && it.version == version }
                     ?.requiredDotnet ?: "$channel.0"
-                // Any installed runtime of the same channel at or above the minimum is reused.
+                val targetDpkgArch = input.device.targetArch?.dpkgArch
+                // Any installed runtime of the same channel and matching guest arch is reused.
                 val satisfying = input.installed
-                    .filter { it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == channel }
+                    .filter {
+                        it.component == ComponentId.DOTNET_RUNTIME &&
+                            InstallationsOverview.channelOf(it) == channel &&
+                            (targetDpkgArch == null || it.architecture == targetDpkgArch)
+                    }
                     .filter { VersionOrder.compare(it.version, minimum) >= 0 }
                     .maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
                 val offered = channel == DotnetSource.CHANNEL

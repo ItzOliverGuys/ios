@@ -179,38 +179,42 @@ class ProotRunner(
 
     companion object {
         const val PRIMARY_ABI = "arm64-v8a"
+        const val ARM32_ABI = "armeabi-v7a"
+        val SUPPORTED_ABIS = listOf(PRIMARY_ABI, ARM32_ABI)
         const val PROOT_LIB = "libproot.so"
         const val LOADER_LIB = "libproot-loader.so"
 
         /**
          * [supportedAbis] are the device's ABIs; [appAbi] is the ABI this app process runs as
-         * (from its nativeLibraryDir), null when unknown. PRoot ships only in arm64-v8a builds,
-         * so a 32-bit build on a 64-bit phone (armeabi-v7a APK) reports this instead of trying
-         * to start a binary that is not there.
+         * (from its nativeLibraryDir), null when unknown. PRoot is built for `arm64-v8a` and
+         * `armeabi-v7a`, so x86/x86_64 builds or non-ARM devices report unavailable.
          */
         fun availability(
             env: ProotEnvironment,
             supportedAbis: List<String>,
             checkRootfs: Boolean = true,
             appAbi: String? = null,
-        ): ProotAvailability = when {
-            PRIMARY_ABI !in supportedAbis -> ProotAvailability.Unavailable(
-                "PRoot not available on this ABI: this device reports ${supportedAbis.joinToString().ifEmpty { "no ABIs" }}; " +
-                    "the bundled PRoot is built for arm64-v8a only",
-                unsupportedAbi = true,
-            )
-            appAbi != null && appAbi != PRIMARY_ABI -> ProotAvailability.Unavailable(
-                "PRoot not available on this ABI: this app build runs as $appAbi and PRoot is built for arm64-v8a only. " +
-                    "Install the arm64-v8a APK to use Linux environments.",
-                unsupportedAbi = true,
-            )
-            !env.prootBinary.isFile -> ProotAvailability.Unavailable(
-                "PRoot ($PROOT_LIB) is not in this app build. Builds from CI include it; a local build needs native/proot/build-proot.sh",
-            )
-            !env.loaderBinary.isFile -> ProotAvailability.Unavailable("PRoot loader ($LOADER_LIB) is not in this app build")
-            checkRootfs && !File(env.rootfs, "usr").isDirectory ->
-                ProotAvailability.Unavailable("The Linux environment at ${env.rootfs.name} is not installed")
-            else -> ProotAvailability.Available
+        ): ProotAvailability {
+            val target = GuestArch.forAndroid(supportedAbis, appAbi)
+            return when {
+                supportedAbis.none { it in SUPPORTED_ABIS } -> ProotAvailability.Unavailable(
+                    "PRoot not available on this ABI: this device reports ${supportedAbis.joinToString().ifEmpty { "no ABIs" }}; " +
+                        "the bundled PRoot is built for arm64-v8a and armeabi-v7a only",
+                    unsupportedAbi = true,
+                )
+                appAbi != null && target == null -> ProotAvailability.Unavailable(
+                    "PRoot not available on this ABI: this app build runs as $appAbi and PRoot is built for arm64-v8a and armeabi-v7a only. " +
+                        "Install the arm64-v8a or armeabi-v7a APK to use Linux environments.",
+                    unsupportedAbi = true,
+                )
+                !env.prootBinary.isFile -> ProotAvailability.Unavailable(
+                    "PRoot ($PROOT_LIB) is not in this app build. Builds from CI include it; a local build needs native/proot/build-proot.sh",
+                )
+                !env.loaderBinary.isFile -> ProotAvailability.Unavailable("PRoot loader ($LOADER_LIB) is not in this app build")
+                checkRootfs && !File(env.rootfs, "usr").isDirectory ->
+                    ProotAvailability.Unavailable("The Linux environment at ${env.rootfs.name} is not installed")
+                else -> ProotAvailability.Available
+            }
         }
 
         /**

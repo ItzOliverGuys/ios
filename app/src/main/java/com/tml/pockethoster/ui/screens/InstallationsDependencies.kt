@@ -85,7 +85,7 @@ internal fun DependencyCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(line.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = listOfNotNull(line.distroName, line.versionText, "arm64").joinToString(" · "),
+                        text = listOfNotNull(line.distroName, line.versionText, line.architecture).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -174,7 +174,7 @@ internal fun DependencyDetailsSheet(
         Text(line.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(line.statusText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         DepKeyValue(stringResource(R.string.deps_target), line.distroName)
-        DepKeyValue(stringResource(R.string.installations_detail_arch), "arm64")
+        DepKeyValue(stringResource(R.string.installations_detail_arch), line.architecture)
         DepKeyValue(stringResource(R.string.deps_method), stringResource(R.string.deps_method_value))
         if (line.installedSizeBytes > 0) DepKeyValue(stringResource(R.string.installations_detail_size), Bytes.format(line.installedSizeBytes))
         line.record?.let { r ->

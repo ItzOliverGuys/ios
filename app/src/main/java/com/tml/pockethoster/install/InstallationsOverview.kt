@@ -1,18 +1,23 @@
 package com.tml.pockethoster.install
 
-/** What the installer needs to know about the phone. */
+import com.tml.pockethoster.linux.GuestArch
+
+/** What the installer needs to know about the phone and app ABI. */
 data class DeviceInfo(
     val supportedAbis: List<String>,
     val freeBytes: Long,
+    val appAbi: String? = null,
 ) {
-    val isArm64: Boolean get() = "arm64-v8a" in supportedAbis
+    val targetArch: GuestArch? get() = GuestArch.forAndroid(supportedAbis, appAbi)
+    val isSupportedArm: Boolean get() = targetArch != null
+    val isArm64: Boolean get() = targetArch == GuestArch.ARM64
 }
 
 object CompatibilityChecker {
     const val TMODLOADER_UNVERIFIED =
-        "Not verified on Android ARM64. tModLoader is a .NET program; releases from 2025.09.2.19 on also ship Linux-arm64 " +
-            "native libraries (FNA, SDL2), older ones only x86-64, and Steamworks (libsteam_api) is x86-64 only. This app has no " +
-            "launcher yet. Installing only stores the files; nothing can be started."
+        "Not verified on Android ARM. tModLoader is a .NET program; releases from 2025.09.2.19 on also ship Linux-arm64 " +
+            "native libraries (FNA, SDL2), older ones only x86-64, and Steamworks (libsteam_api) is x86-64 only. Installing " +
+            "stores the server files and checks what the device needs."
 
     const val TERRARIA_UNVERIFIED =
         "Runs TerrariaServer.exe from the official Linux package with the distribution's Mono (installed with apt when a " +
@@ -26,15 +31,21 @@ object CompatibilityChecker {
     fun evaluate(artifact: RemoteArtifact, device: DeviceInfo): Compatibility {
         artifact.notInstallableReason?.let { return Compatibility.Incompatible(it) }
         if (artifact.format == null) return Compatibility.Incompatible("Upstream package format is not supported")
-        if (!device.isArm64) {
+        val target = device.targetArch
+        if (target == null) {
+            val abiNote = device.appAbi?.let { "$it on ${device.supportedAbis.joinToString().ifEmpty { "unknown" }}" }
+                ?: device.supportedAbis.joinToString().ifEmpty { "no ABIs" }
             return Compatibility.Incompatible(
-                "This device reports ${device.supportedAbis.joinToString().ifEmpty { "no ABIs" }}, not arm64-v8a. " +
-                    "These are Linux ARM64 builds.",
+                "This device/app runs as $abiNote, not arm64-v8a or armeabi-v7a. " +
+                    "These are Linux ARM builds.",
             )
         }
         val arch = artifact.architecture
-        if (artifact.component != ComponentId.TMODLOADER_SERVER && artifact.component != ComponentId.TERRARIA_SERVER && arch != "arm64") {
-            return Compatibility.Incompatible("Upstream build is $arch, not arm64")
+        if (artifact.component != ComponentId.TMODLOADER_SERVER &&
+            artifact.component != ComponentId.TERRARIA_SERVER &&
+            arch != target.dpkgArch
+        ) {
+            return Compatibility.Incompatible("Upstream build is $arch, not ${target.dpkgArch}")
         }
         val required = requiredBytes(artifact)
         if (required != null && device.freeBytes < required) {
@@ -55,7 +66,7 @@ enum class LineStatus(val label: String) {
     IN_PROGRESS("Installing"),
     PAUSED("Paused"),
     FAILED("Install failed"),
-    NOT_COMPATIBLE("Not compatible with ARM64"),
+    NOT_COMPATIBLE("Not compatible with this device"),
     UNKNOWN("Checking versions…"),
 }
 
@@ -213,7 +224,7 @@ object InstallationsOverview {
         val statusText = when (status) {
             LineStatus.IN_PROGRESS -> job!!.phase.label + (job.downloadFraction?.takeIf { job.phase == JobPhase.DOWNLOADING }?.let { " · ${(it * 100).toInt()}%" } ?: "")
             LineStatus.NOT_COMPATIBLE -> when {
-                !device.isArm64 -> "Not compatible with this device"
+                !device.isSupportedArm -> "Not compatible with this device"
                 reference?.notInstallableReason != null -> status.label
                 else -> "Cannot install"
             }

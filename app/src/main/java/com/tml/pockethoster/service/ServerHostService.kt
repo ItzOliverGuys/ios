@@ -33,6 +33,7 @@ import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.FrpClientLocator
 import com.tml.pockethoster.linux.FrpLinuxLaunch
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
 import com.tml.pockethoster.linux.HideAndroidShim
@@ -264,13 +265,15 @@ class ServerHostService : Service() {
 
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
-        (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+        (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
             return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
         }
+        val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
+        val is32Bit = !targetArch.is64Bit
         val layout = InstallLayout(filesDir)
         val installed = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
-        val dotnet = LinuxTools.dotnet8(installed)
-            ?: return fail(".NET 8 (linux-arm64) is not installed. Install it in Profile → Installations.")
+        val dotnet = LinuxTools.dotnet8(installed, targetArch)
+            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Profile → Installations.")
         val dotnetDir = File(filesDir, dotnet.relativePath)
 
         val tml = TmlPackageManager(this).resolveTmlVersion(server.version)
@@ -302,8 +305,8 @@ class ServerHostService : Service() {
 
         ServerRuntimePaths.ensureSubdirectories(filesDir, server.id)
         val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TmlLinuxLaunch.SERVER_GUEST_DIR)
-        val shim = HideAndroidShim.ensure(File(filesDir, SHIM_DIR)) {
-            runCatching { assets.open(HideAndroidShim.ASSET_PATH) }.getOrNull()
+        val shim = HideAndroidShim.ensure(File(filesDir, SHIM_DIR), targetArch) {
+            runCatching { assets.open(HideAndroidShim.assetPath(targetArch)) }.getOrNull()
         }
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
         ServerRuntimePaths.migrateExistingServerModsToLibrary(filesDir)
@@ -317,8 +320,8 @@ class ServerHostService : Service() {
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
-        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         val frpSetup = prepareFrpTunnel(server, environment, installed)
         if (server.publicIp.enabled && frpSetup == null) return null
         appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
@@ -328,7 +331,7 @@ class ServerHostService : Service() {
                 (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
             isError = false,
         )
-        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, server.memoryLimitMb)
+        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         if (forceStopped.get()) return null
         appendLine("$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
         appendLine("$APP Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "none" else enabledMods.joinToString(", ")}", isError = false)
@@ -377,9 +380,11 @@ class ServerHostService : Service() {
     private fun runTerrariaOnce(server: com.tml.pockethoster.domain.ServerConfig): Int? {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
-        (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+        (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
             return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
         }
+        val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
+        val is32Bit = !targetArch.is64Bit
         val monoSet = DependencySets.get(distro, DependencySetId.MONO)
             ?: return fail("Mono packages are not defined for ${distro.displayName}.")
         val dpkg = runCatching { DpkgDatabase.read(environment.rootfs) }.getOrNull()
@@ -426,8 +431,8 @@ class ServerHostService : Service() {
         val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TerrariaLinuxLaunch.SERVER_GUEST_DIR)
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
         val totalRam = LinuxTools.totalRam(this)
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
-        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         val frpSetup = prepareFrpTunnel(server, environment, installedAll)
         if (server.publicIp.enabled && frpSetup == null) return null
@@ -494,12 +499,18 @@ class ServerHostService : Service() {
      * Runs [TmlLinuxLaunch.diagnosticScript] in the server's guest (same binds) and copies its
      * output to the console. A failure here never blocks the launch.
      */
-    private fun runStartupDiagnostics(env: ProotEnvironment, dotnetVersion: String?, totalRam: Long?, memoryLimitMb: Int?) {
+    private fun runStartupDiagnostics(
+        env: ProotEnvironment,
+        dotnetVersion: String?,
+        totalRam: Long?,
+        memoryLimitMb: Int?,
+        is32Bit: Boolean = false,
+    ) {
         appendLine("$APP Startup checks…", isError = false)
         val result = runCatching {
-            ProotRunner(env, LinuxTools.abis()).run(
+            LinuxTools.runner(this, env).run(
                 TmlLinuxLaunch.diagnosticCommand(dotnetVersion),
-                TmlLinuxLaunch.diagnosticEnv(totalRam, memoryLimitMb),
+                TmlLinuxLaunch.diagnosticEnv(totalRam, memoryLimitMb, is32Bit = is32Bit),
                 timeoutMillis = 90_000,
                 cancel = { forceStopped.get() },
             ) { _, line -> appendDiagnosticLine(line) }
@@ -668,7 +679,11 @@ class ServerHostService : Service() {
             fail("Public IP configuration is incomplete or invalid. Check Server settings → Network.")
             return null
         }
-        val frpInstall = installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
+        val targetArch = LinuxTools.targetArch(this)
+        val frpInstall = installed.firstOrNull {
+            it.component == ComponentId.FRP_CLIENT &&
+                (targetArch == null || it.architecture == targetArch.dpkgArch || it.architecture == "arm")
+        } ?: installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
         if (frpInstall == null) {
             fail("frp tunnel client (frpc) is not installed. Install it in Profile → Installations or Server settings → Network.")
             return null

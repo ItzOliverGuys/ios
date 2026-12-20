@@ -22,6 +22,7 @@ object MemoryAllocation {
 
     const val AUTO_MIN_MB = 768
     const val AUTO_MAX_MB = 4 * 1024
+    const val AUTO_MAX_32BIT_MB = 1536
     const val AUTO_UNKNOWN_RAM_MB = 2 * 1024
 
     /** Above this share of the phone's RAM the screen shows a warning. */
@@ -85,11 +86,12 @@ object MemoryAllocation {
     }
 
     /** The automatic limit for a phone with [totalRamBytes] of RAM (null when unknown). */
-    fun automaticMb(totalRamBytes: Long?): Int {
-        val total = totalRamBytes?.takeIf { it > 0 } ?: return AUTO_UNKNOWN_RAM_MB
+    fun automaticMb(totalRamBytes: Long?, is32Bit: Boolean = false): Int {
+        val maxMb = if (is32Bit) AUTO_MAX_32BIT_MB else AUTO_MAX_MB
+        val total = totalRamBytes?.takeIf { it > 0 } ?: return minOf(AUTO_UNKNOWN_RAM_MB, maxMb)
         val halfMb = total / 2 / MIB
         val rounded = (halfMb / FINE_STEP_MB) * FINE_STEP_MB
-        return rounded.coerceIn(AUTO_MIN_MB.toLong(), AUTO_MAX_MB.toLong()).toInt()
+        return rounded.coerceIn(AUTO_MIN_MB.toLong(), maxMb.toLong()).toInt()
     }
 
     /** [mb] clamped to the allowed range and snapped to the nearest slider step. */
@@ -102,8 +104,8 @@ object MemoryAllocation {
     fun indexOf(mb: Int): Int = options.indexOf(clamp(mb)).coerceAtLeast(0)
 
     /** The limit a run uses: the chosen value (clamped), or the automatic one. */
-    fun effectiveMb(chosenMb: Int?, totalRamBytes: Long?): Int =
-        chosenMb?.let(::clamp) ?: automaticMb(totalRamBytes)
+    fun effectiveMb(chosenMb: Int?, totalRamBytes: Long?, is32Bit: Boolean = false): Int =
+        chosenMb?.let(::clamp) ?: automaticMb(totalRamBytes, is32Bit = is32Bit)
 
     /** `DOTNET_GCHeapHardLimit` for [mb], as the hex string .NET expects. */
     fun hex(mb: Int): String = "0x" + java.lang.Long.toHexString(mb.toLong() * MIB)

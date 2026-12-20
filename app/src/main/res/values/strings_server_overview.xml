@@ -24,7 +24,7 @@
     <string name="ss_software_summary">%1$s · .NET %2$s · %3$s</string>
     <string name="ss_linux_unknown">Linux (PRoot)</string>
     <string name="ss_software_dotnet">.NET runtime</string>
-    <string name="ss_software_dotnet_value">.NET %1$s (Linux, arm64)</string>
+    <string name="ss_software_dotnet_value">.NET %1$s (Linux)</string>
     <string name="ss_software_linux">Linux environment</string>
     <string name="ss_software_hint">Software, version, .NET runtime and Linux environment are fixed when the server is created.</string>
     <string name="ss_performance_auto">Automatic RAM · %1$s</string>

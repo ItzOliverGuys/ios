@@ -85,7 +85,8 @@ object LinuxSelfTestController {
         val lock = DistroLocks.lockFor(distro.id)
         if (!lock.tryLock()) return SelfTestState.Refused("apt is running in ${distro.displayName}; run the self-test after it finishes")
         try {
-            val dotnet = LinuxTools.dotnet8(installed)
+            val targetArch = LinuxTools.targetArch(app) ?: com.tml.pockethoster.linux.GuestArch.ARM64
+            val dotnet = LinuxTools.dotnet8(installed, targetArch)
             val checkDir = runCatching { LinuxTools.runtimeCheckDir(app) }.getOrNull()
             val binds = listOfNotNull(
                 dotnet?.let { DotnetProbe.bind(File(app.filesDir, it.relativePath)) },
@@ -103,6 +104,7 @@ object LinuxSelfTestController {
                 dotnet = dotnet?.let { SelfTestDotnet(it.version, checkDir != null) },
                 totalRamBytes = ram,
                 header = header(app, ram),
+                targetArch = targetArch,
             )
             val report = LinuxSelfTest(input, runner).run(
                 cancel = CancelSignal { cancelFlag.get() },

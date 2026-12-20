@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.linux.MemoryAllocation
+import com.tml.pockethoster.service.LinuxTools
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -77,7 +78,8 @@ fun RamAllocationSetting(
         }
     }
     val total = phone?.totalBytes
-    val autoMb = MemoryAllocation.automaticMb(total)
+    val is32Bit = remember(context) { LinuxTools.targetArch(context)?.is64Bit == false }
+    val autoMb = MemoryAllocation.automaticMb(total, is32Bit = is32Bit)
     val shownMb = if (automatic) autoMb else MemoryAllocation.clamp(chosenMb ?: autoMb)
     val options = MemoryAllocation.options
 

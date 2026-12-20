@@ -13,10 +13,10 @@ object WorkshopBridgeLaunch {
     const val BRIDGE_GUEST_DIR = "/opt/tml-pocket-hoster/workshop"
     const val ENTRY_DLL = "PocketHoster.Workshop.dll"
 
-    fun guestEnv(totalRamBytes: Long?): Map<String, String> = linkedMapOf(
+    fun guestEnv(totalRamBytes: Long?, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "DOTNET_ROOT" to ProotCommandBuilder.DOTNET_GUEST_DIR,
         // Smaller than the server's: the bridge only queries Steam and downloads files.
-        "DOTNET_GCHeapHardLimit" to DotnetProbe.gcHeapHardLimit(totalRamBytes),
+        "DOTNET_GCHeapHardLimit" to DotnetProbe.gcHeapHardLimit(totalRamBytes, is32Bit),
         "DOTNET_gcServer" to "0",
         "DOTNET_CLI_TELEMETRY_OPTOUT" to "1",
         "DOTNET_NOLOGO" to "1",
@@ -32,6 +32,7 @@ object WorkshopBridgeLaunch {
         socketFile: File,
         secret: String,
         totalRamBytes: Long?,
+        is32Bit: Boolean = false,
     ): ProotInvocation {
         require(socketFile.parentFile?.absolutePath == ipcDir.absolutePath) { "The socket must be in the IPC folder" }
         val binds = listOf(
@@ -48,6 +49,6 @@ object WorkshopBridgeLaunch {
             secret,
             socketFile.absolutePath,
         )
-        return ProotCommandBuilder.build(env, command, guestEnv(totalRamBytes), workDir = BRIDGE_GUEST_DIR)
+        return ProotCommandBuilder.build(env, command, guestEnv(totalRamBytes, is32Bit), workDir = BRIDGE_GUEST_DIR)
     }
 }

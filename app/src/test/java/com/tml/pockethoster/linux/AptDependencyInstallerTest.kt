@@ -279,6 +279,32 @@ class AptDependencyInstallerTest {
     }
 
     @Test
+    fun arm32InstallUsesArmhfDpkgAndMultiarchPaths() {
+        val arm32Mono = DependencySets.get(com.tml.pockethoster.install.ComponentId.DEBIAN_13, DependencySetId.MONO)!!
+        File(root, "usr/bin").mkdirs()
+        File(root, "usr/bin/mono").writeText("elf")
+        File(root, "usr/lib/arm-linux-gnueabihf").mkdirs()
+        File(root, "var/lib/dpkg").mkdirs()
+        val runner = ScriptedRunner { cmd ->
+            when {
+                cmd == listOf("dpkg", "--print-architecture") -> result(cmd, "armhf\n")
+                cmd.firstOrNull() == "apt-cache" -> result(cmd, "Package: mono-runtime\nArchitecture: armhf\nVersion: 6.12\n")
+                cmd.firstOrNull() == "apt-get" -> {
+                    arm32Mono.packageNames.forEach { pkg ->
+                        writeStatus(arm32Mono.packageNames.joinToString("\n\n") { stanza(it, "installed", arch = "armhf") })
+                    }
+                    result(cmd)
+                }
+                cmd == listOf("mono", "--version") -> result(cmd, "Mono JIT compiler version 6.12.0.199 (Debian)\n\tArchitecture:  arm\n")
+                else -> result(cmd)
+            }
+        }
+        val res = AptDependencyInstaller(root, "debian-13", runner, targetArch = GuestArch.ARM32, clock = { 1000L }).install(arm32Mono)
+        assertTrue(res.record.verified)
+        assertEquals("armhf", res.addedPackages.first().architecture)
+    }
+
+    @Test
     fun aptOutputHelpers() {
         assertTrue(AptOutput.needsConfigure("E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem."))
         assertFalse(AptOutput.needsConfigure("E: Unable to locate package foo"))

@@ -2,7 +2,7 @@
 <resources>
     <string name="selftest_action">Run self-test</string>
     <string name="selftest_title">Self-test: %1$s</string>
-    <string name="selftest_intro">Runs real commands inside this Linux environment through PRoot: checks the PRoot binaries, fake root, arm64 packages, os-release and the dpkg database, then ICU, Mono and .NET 8 when they are installed. Each result comes from a command\'s exit code and output. Nothing is installed or changed.</string>
+    <string name="selftest_intro">Runs real commands inside this Linux environment through PRoot: checks the PRoot binaries, fake root, ARM packages, os-release and the dpkg database, then ICU, Mono and .NET 8 when they are installed. Each result comes from a command\'s exit code and output. Nothing is installed or changed.</string>
     <string name="selftest_network">Also test DNS and network with apt-get update. This downloads package lists (typically 10–50 MB), so it uses data.</string>
     <string name="selftest_run">Run self-test</string>
     <string name="selftest_running">Running: %1$s · %2$s elapsed</string>

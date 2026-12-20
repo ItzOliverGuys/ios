@@ -63,6 +63,7 @@ fun interface OptionalRule {
 class NativeLibraryChecker(
     private val guest: GuestFs?,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val targetArch: GuestArch = GuestArch.ARM64,
 ) {
     fun check(
         root: File,
@@ -76,12 +77,12 @@ class NativeLibraryChecker(
             val optionalReason = optional.reason(rel)
             val elf = runCatching { ElfReader.read(file) }.getOrNull()
                 ?: return@map NativeLibraryResult(rel, null, null, emptyList(), NativeLibStatus.UNREADABLE, optionalReason != null, optionalReason)
-            if (!elf.isAarch64) {
+            if (!elf.matches(targetArch)) {
                 return@map NativeLibraryResult(
                     rel, elf.machine, elf.classLabel, emptyList(),
                     if (optionalReason != null) NativeLibStatus.OPTIONAL_LIMITATION else NativeLibStatus.WRONG_ARCH,
                     optionalReason != null,
-                    optionalReason ?: "Built for ${elf.machine.label}; this device runs AArch64 code only",
+                    optionalReason ?: "Built for ${elf.machine.label}; this device runs ${targetArch.archLabel} code only",
                 )
             }
             val dirs = listOf(file.parentFile!!) + searchDirs
@@ -103,7 +104,7 @@ class NativeLibraryChecker(
             if (f.isFile) return classify(name, f, "app:${dir.name}/$name")
         }
         val g = guest ?: return NeededLibrary(name, DependencyLookup.MISSING, null, null)
-        val hit = g.findIn(GuestFs.LIBRARY_DIRS, name) ?: return NeededLibrary(name, DependencyLookup.MISSING, null, null)
+        val hit = g.findIn(targetArch.libraryDirs, name) ?: return NeededLibrary(name, DependencyLookup.MISSING, null, null)
         return classify(name, hit.second, hit.first)
     }
 
@@ -111,7 +112,7 @@ class NativeLibraryChecker(
         val elf = runCatching { ElfReader.read(file) }.getOrNull()
         return when {
             elf == null -> NeededLibrary(name, DependencyLookup.FOUND, where, null) // e.g. a linker script
-            elf.isAarch64 -> NeededLibrary(name, DependencyLookup.FOUND, where, elf.machine)
+            elf.matches(targetArch) -> NeededLibrary(name, DependencyLookup.FOUND, where, elf.machine)
             else -> NeededLibrary(name, DependencyLookup.WRONG_ARCH, where, elf.machine)
         }
     }
@@ -157,12 +158,16 @@ object TModLoaderNatives {
         }
     }
 
-    /** The Linux-arm64 natives plus every libsteam_api.so (to report the Steam limitation). */
-    fun filesToCheck(installDir: File): List<File> {
-        val arm64 = NativeLibraryChecker.elfFiles(File(installDir, ARM64_DIR), maxDepth = 1)
+    /** The architecture's natives plus every libsteam_api.so (to report the Steam limitation). */
+    fun filesToCheck(installDir: File, targetArch: GuestArch = GuestArch.ARM64): List<File> {
+        val archNatives = if (targetArch == GuestArch.ARM64) {
+            NativeLibraryChecker.elfFiles(File(installDir, ARM64_DIR), maxDepth = 1)
+        } else {
+            emptyList()
+        }
         val steam = File(installDir, "Libraries").takeIf { it.isDirectory }?.walkTopDown()
             ?.filter { it.isFile && it.name == "libsteam_api.so" }?.toList().orEmpty()
-        return (arm64 + steam).distinct()
+        return (archNatives + steam).distinct()
     }
 
     fun hasArm64Natives(installDir: File): Boolean = File(installDir, ARM64_DIR).isDirectory

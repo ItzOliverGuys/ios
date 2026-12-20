@@ -93,7 +93,7 @@
         "debian-13": "Unverified",
         "ubuntu-24.04": "Unverified"
       },
-      "supportedArchs": ["arm64", "x86_64"],
+      "supportedArchs": ["arm64", "arm32", "x86_64"],
       "nativeDependencies": [
         {
           "name": "Libraries/Native/Linux-arm64 (libFNA3D, libFAudio, libSDL2, libtheorafile, libnfd)",
@@ -103,11 +103,11 @@
         {
           "name": "libsteam_api.so (Steamworks.NET)",
           "archs": ["x86_64"],
-          "note": "Only a linux-x64 build is shipped, so Steam features cannot load on ARM64."
+          "note": "Only a linux-x64 build is shipped, so Steam features cannot load on ARM."
         },
         {
           "name": "ICU (libicu, distribution package)",
-          "archs": ["arm64", "x86_64"],
+          "archs": ["arm64", "arm32", "x86_64"],
           "note": ".NET needs ICU unless globalization-invariant mode is enabled; not present in either base Linux environment."
         }
       ],
@@ -229,12 +229,12 @@
         "debian-13": "Unverified",
         "ubuntu-24.04": "Unverified"
       },
-      "supportedArchs": ["arm64", "x86_64"],
+      "supportedArchs": ["arm64", "arm32", "x86_64"],
       "nativeDependencies": [
         {
           "name": "mono-runtime and Mono class library packages (distribution packages)",
-          "archs": ["arm64"],
-          "note": "mono-runtime, libmono-system-runtime-serialization4.0-cil, libmono-system-data4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libmono-system-windows-forms4.0-cil, libmono-windowsbase4.0-cil: arm64 packages in Debian 13 and Ubuntu 24.04, installed by the app with apt when a Terraria server exists."
+          "archs": ["arm64", "arm32"],
+          "note": "mono-runtime, libmono-system-runtime-serialization4.0-cil, libmono-system-data4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libmono-system-windows-forms4.0-cil, libmono-windowsbase4.0-cil: arm64 and armhf packages in Debian 13 and Ubuntu 24.04, installed by the app with apt when a Terraria server exists."
         },
         {
           "name": "Linux/lib64 native libraries (libGNS_Wrapper, libSDL3, libFNA3D, libFAudio, libssl 1.1, ...)",

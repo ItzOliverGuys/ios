@@ -29,8 +29,8 @@ class LinuxSelfTestInstrumentedTest {
     }
 
     @Test
-    fun nonArm64BuildReportsAbiInsteadOfCrashing() {
-        assumeFalse("only meaningful where the app is not arm64-v8a", LinuxTools.appAbi(context) == "arm64-v8a")
+    fun nonArmBuildReportsAbiInsteadOfCrashing() {
+        assumeFalse("only meaningful where the app is not ARM", LinuxTools.appAbi(context) in listOf("arm64-v8a", "armeabi-v7a"))
         val env = LinuxTools.environment(context, ComponentId.DEBIAN_13)
         val runner = LinuxTools.runner(context, env)
         val availability = runner.availability() as ProotAvailability.Unavailable

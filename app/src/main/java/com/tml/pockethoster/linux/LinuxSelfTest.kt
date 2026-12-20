@@ -91,6 +91,7 @@ data class SelfTestInput(
     val dotnet: SelfTestDotnet?,
     val totalRamBytes: Long?,
     val header: List<Pair<String, String>> = emptyList(),
+    val targetArch: GuestArch = GuestArch.ARM64,
 )
 
 /**
@@ -119,7 +120,7 @@ class LinuxSelfTest(
 
         val guestChecks = listOf(
             "root-id" to "Fake root (id -u = 0)",
-            "arch" to "dpkg architecture is arm64",
+            "arch" to "dpkg architecture is ${input.targetArch.dpkgArch}",
             "os-release" to "/etc/os-release matches ${input.distro.displayName}",
             "dpkg-audit" to "dpkg database healthy (dpkg --audit)",
             "packages" to "Package states (dpkg-query)",
@@ -131,10 +132,10 @@ class LinuxSelfTest(
         )
 
         onRunning("PRoot")
-        add(timed("proot-available", "PRoot available for this build") { evaluateAvailability(input.availability) })
+        add(timed("proot-available", "PRoot available for this build") { evaluateAvailability(input.availability, input.targetArch) })
         onRunning("PRoot binaries")
         add(timed("proot-binaries", "PRoot binaries in nativeLibraryDir") {
-            evaluateBinaries(listOf(input.environment.prootBinary, input.environment.loaderBinary).map(BinaryFacts::of))
+            evaluateBinaries(listOf(input.environment.prootBinary, input.environment.loaderBinary).map(BinaryFacts::of), input.targetArch)
         })
         if (checks.any { it.status == SelfTestStatus.FAIL }) {
             skipRest(guestChecks, "Not run: PRoot is not usable in this build (see above)")
@@ -164,7 +165,7 @@ class LinuxSelfTest(
         }
 
         guest(listOf("id", "-u")) { evaluateRootId(it) }
-        guest(listOf("dpkg", "--print-architecture")) { evaluateArchitecture(it) }
+        guest(listOf("dpkg", "--print-architecture")) { evaluateArchitecture(it, input.targetArch) }
         guest(listOf("cat", "/etc/os-release")) { evaluateOsRelease(it, input.distro) }
         guest(listOf("dpkg", "--audit")) { evaluateDpkgAudit(it) }
         var states: Map<String, String> = emptyMap()
@@ -184,7 +185,7 @@ class LinuxSelfTest(
         val missingDeps = dotnetSet?.packageNames?.filter { !isInstalled(states, it) } ?: listOf("(no .NET 8 set for this distribution)")
         val icuMajor = DependencySets.icuMajor(input.distro)
         if (missingDeps.isEmpty() && icuMajor != null) {
-            guest(listOf("/sbin/ldconfig", "-p"), timeout = 60_000) { evaluateIcu(it, icuMajor) }
+            guest(listOf("/sbin/ldconfig", "-p"), timeout = 60_000) { evaluateIcu(it, icuMajor, input.targetArch) }
         } else {
             val (id, title) = next()
             add(skip(id, title, "Not run: .NET 8 dependencies are not installed (missing: ${missingDeps.joinToString()})"))
@@ -287,22 +288,22 @@ class LinuxSelfTest(
             return stdout.lines().filter { line -> line.substringAfter('\t', "").trim().substringBefore(':') in bad }.joinToString("\n")
         }
 
-        fun evaluateAvailability(a: ProotAvailability): Pair<Evaluation, String> = when (a) {
-            ProotAvailability.Available -> Evaluation(true, "Device and build are arm64-v8a; PRoot and the root filesystem are present") to "ABI, nativeLibraryDir and root filesystem"
+        fun evaluateAvailability(a: ProotAvailability, targetArch: GuestArch = GuestArch.ARM64): Pair<Evaluation, String> = when (a) {
+            ProotAvailability.Available -> Evaluation(true, "Device and build are ${targetArch.androidAbi}; PRoot and the root filesystem are present") to "ABI, nativeLibraryDir and root filesystem"
             is ProotAvailability.Unavailable -> Evaluation(false, a.reason) to "ABI, nativeLibraryDir and root filesystem"
         }
 
-        fun evaluateBinaries(files: List<BinaryFacts>): Pair<Evaluation, String> {
+        fun evaluateBinaries(files: List<BinaryFacts>, targetArch: GuestArch = GuestArch.ARM64): Pair<Evaluation, String> {
             val problems = mutableListOf<String>()
             val facts = files.map { f ->
                 when {
                     !f.exists -> { problems += "${f.name} is missing"; "${f.name}: missing" }
                     !f.executable -> { problems += "${f.name} is not executable"; "${f.name}: not executable" }
-                    f.machine != ElfMachine.AARCH64 || !f.is64Bit -> {
-                        problems += "${f.name} is ${f.machine?.label ?: "not an ELF file"}, not AArch64"
+                    f.machine != targetArch.elfMachine || f.is64Bit != targetArch.is64Bit -> {
+                        problems += "${f.name} is ${f.machine?.label ?: "not an ELF file"}, not ${targetArch.archLabel}"
                         "${f.name}: ${f.machine?.label ?: "not ELF"}"
                     }
-                    else -> "${f.name}: ${f.sizeBytes} bytes, executable, AArch64"
+                    else -> "${f.name}: ${f.sizeBytes} bytes, executable, ${targetArch.archLabel}"
                 }
             }
             val examined = files.joinToString(", ") { it.path }
@@ -319,12 +320,12 @@ class LinuxSelfTest(
             }
         }
 
-        fun evaluateArchitecture(r: GuestResult): Evaluation {
+        fun evaluateArchitecture(r: GuestResult, targetArch: GuestArch = GuestArch.ARM64): Evaluation {
             val out = r.stdout.trim()
             return when {
                 !r.ok -> Evaluation(false, "dpkg --print-architecture failed (exit ${r.exitCode})")
-                out == "arm64" -> Evaluation(true, "arm64")
-                else -> Evaluation(false, "dpkg reports '$out', expected arm64")
+                out == targetArch.dpkgArch -> Evaluation(true, targetArch.dpkgArch)
+                else -> Evaluation(false, "dpkg reports '$out', expected ${targetArch.dpkgArch}")
             }
         }
 
@@ -406,10 +407,10 @@ class LinuxSelfTest(
             }
         }
 
-        fun evaluateIcu(r: GuestResult, icuMajor: Int): Evaluation {
+        fun evaluateIcu(r: GuestResult, icuMajor: Int, targetArch: GuestArch = GuestArch.ARM64): Evaluation {
             if (!r.ok) return Evaluation(false, "ldconfig -p failed (exit ${r.exitCode})")
-            val line = r.stdout.lines().firstOrNull { it.contains("libicuuc.so.$icuMajor") && (it.contains("AArch64") || it.contains("aarch64")) }
-            return if (line != null) Evaluation(true, line.trim()) else Evaluation(false, "libicuuc.so.$icuMajor (AArch64) is not in the dynamic linker cache")
+            val line = r.stdout.lines().firstOrNull { it.contains("libicuuc.so.$icuMajor") && targetArch.ldconfigMatches(it) }
+            return if (line != null) Evaluation(true, line.trim()) else Evaluation(false, "libicuuc.so.$icuMajor (${targetArch.archLabel}) is not in the dynamic linker cache")
         }
 
         fun evaluateMono(r: GuestResult): Evaluation {

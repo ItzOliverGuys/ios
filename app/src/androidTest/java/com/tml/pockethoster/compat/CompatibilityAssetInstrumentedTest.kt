@@ -35,7 +35,7 @@ class CompatibilityAssetInstrumentedTest {
             )
             assertNotEquals(CompatStatus.VERIFIED, r.status)
             assertEquals(LinuxEnvironment.DEBIAN_13, r.distro)
-            if (!device.isArm64) assertTrue(r.status == CompatStatus.UNKNOWN || r.status == CompatStatus.UNSUPPORTED)
+            if (!device.isSupportedArm) assertTrue(r.status == CompatStatus.UNKNOWN || r.status == CompatStatus.UNSUPPORTED)
         }
     }
 }

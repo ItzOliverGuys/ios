@@ -167,28 +167,27 @@ int stat64(const char *path, struct stat64 *buf) {
     HIDE_OR(is_hidden(path));
     REAL(stat64, stat64_fn);
     if (real_stat64) return real_stat64(path, buf);
-    return fstatat(AT_FDCWD, path, (struct stat *)buf, 0);
+    return fstatat64(AT_FDCWD, path, buf, 0);
 }
 
 int lstat64(const char *path, struct stat64 *buf) {
     HIDE_OR(is_hidden(path));
     REAL(lstat64, stat64_fn);
     if (real_lstat64) return real_lstat64(path, buf);
-    return fstatat(AT_FDCWD, path, (struct stat *)buf, AT_SYMLINK_NOFOLLOW);
+    return fstatat64(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW);
 }
 
 int fstatat64(int dirfd, const char *path, struct stat64 *buf, int flags) {
     HIDE_OR(is_hidden_at(dirfd, path));
     REAL(fstatat64, fstatat64_fn);
-    if (real_fstatat64) return real_fstatat64(dirfd, path, buf, flags);
-    return fstatat(dirfd, path, (struct stat *)buf, flags);
+    if (!real_fstatat64) { errno = ENOSYS; return -1; }
+    return real_fstatat64(dirfd, path, buf, flags);
 }
 
 /*
  * ---- glibc < 2.33 entry points ----
- * Binaries built against an older glibc (the .NET 8 host and runtime are) call these. On
- * aarch64 struct stat and struct stat64 have the kernel's layout, so after the check they are
- * answered with fstatat, which every glibc has.
+ * Binaries built against an older glibc (the .NET 8 host and runtime are) call these. Keep 32-bit
+ * and 64-bit stat layouts separate so armhf (where struct stat != struct stat64) matches glibc.
  */
 int __xstat(int ver, const char *path, struct stat *buf) {
     (void)ver;
@@ -199,7 +198,7 @@ int __xstat(int ver, const char *path, struct stat *buf) {
 int __xstat64(int ver, const char *path, struct stat64 *buf) {
     (void)ver;
     HIDE_OR(is_hidden(path));
-    return fstatat(AT_FDCWD, path, (struct stat *)buf, 0);
+    return fstatat64(AT_FDCWD, path, buf, 0);
 }
 
 int __lxstat(int ver, const char *path, struct stat *buf) {
@@ -211,7 +210,7 @@ int __lxstat(int ver, const char *path, struct stat *buf) {
 int __lxstat64(int ver, const char *path, struct stat64 *buf) {
     (void)ver;
     HIDE_OR(is_hidden(path));
-    return fstatat(AT_FDCWD, path, (struct stat *)buf, AT_SYMLINK_NOFOLLOW);
+    return fstatat64(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW);
 }
 
 int __fxstatat(int ver, int dirfd, const char *path, struct stat *buf, int flags) {
@@ -223,7 +222,7 @@ int __fxstatat(int ver, int dirfd, const char *path, struct stat *buf, int flags
 int __fxstatat64(int ver, int dirfd, const char *path, struct stat64 *buf, int flags) {
     (void)ver;
     HIDE_OR(is_hidden_at(dirfd, path));
-    return fstatat(dirfd, path, (struct stat *)buf, flags);
+    return fstatat64(dirfd, path, buf, flags);
 }
 
 int statx(int dirfd, const char *path, int flags, unsigned int mask, struct statx *buf) {

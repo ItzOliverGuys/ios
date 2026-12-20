@@ -15,6 +15,7 @@ import com.tml.pockethoster.linux.DependencySet
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.NativeCheckReport
 import com.tml.pockethoster.linux.NativeLibStatus
 import com.tml.pockethoster.linux.ProotAvailability
@@ -99,6 +100,7 @@ data class ReadinessInput(
     /** True only after a real server execution test on this device. None exists yet. */
     val serverExecutionVerified: Boolean = false,
     val nowMillis: Long,
+    val targetArch: GuestArch = GuestArch.ARM64,
 )
 
 data class ReadinessReport(
@@ -130,16 +132,18 @@ object ReadinessEngine {
     fun evaluate(input: ReadinessInput): ReadinessReport {
         val checks = mutableListOf<ReadinessCheck>()
         val arm64 = "arm64-v8a" in input.deviceAbis
+        val arm32 = "armeabi-v7a" in input.deviceAbis
+        val supportedArm = arm64 || arm32
         val cpu = input.deviceAbis.firstOrNull() ?: "unknown"
         val linux = input.linux
         val distro = linux?.component
         val softwareComponent = input.software.component
 
         // Device
-        checks += if (arm64) {
-            ReadinessCheck("device", "CPU architecture", CheckStatus.PASSED, "This device runs arm64-v8a (${input.deviceAbis.joinToString()}).")
-        } else {
-            ReadinessCheck("device", "CPU architecture", CheckStatus.UNSUPPORTED, "This device reports ${input.deviceAbis.joinToString().ifEmpty { "no ABIs" }}; only arm64-v8a is supported.")
+        checks += when {
+            arm64 -> ReadinessCheck("device", "CPU architecture", CheckStatus.PASSED, "This device runs arm64-v8a (${input.deviceAbis.joinToString()}).")
+            arm32 -> ReadinessCheck("device", "CPU architecture", CheckStatus.PASSED, "This device runs armeabi-v7a (${input.deviceAbis.joinToString()}).")
+            else -> ReadinessCheck("device", "CPU architecture", CheckStatus.UNSUPPORTED, "This device reports ${input.deviceAbis.joinToString().ifEmpty { "no ABIs" }}; only arm64-v8a and armeabi-v7a are supported.")
         }
 
         // Server software
@@ -168,8 +172,8 @@ object ReadinessEngine {
 
         // PRoot
         checks += when (val p = input.proot) {
-            ProotAvailability.Available -> ReadinessCheck("proot", "PRoot", CheckStatus.PASSED, "Bundled PRoot (arm64) is present.")
-            is ProotAvailability.Unavailable -> ReadinessCheck("proot", "PRoot", if (arm64 && !p.unsupportedAbi) CheckStatus.FAILED else CheckStatus.UNSUPPORTED, p.reason)
+            ProotAvailability.Available -> ReadinessCheck("proot", "PRoot", CheckStatus.PASSED, "Bundled PRoot (${input.targetArch.dpkgArch}) is present.")
+            is ProotAvailability.Unavailable -> ReadinessCheck("proot", "PRoot", if (supportedArm && !p.unsupportedAbi) CheckStatus.FAILED else CheckStatus.UNSUPPORTED, p.reason)
         }
 
         // Public IP tunnel client (only checked when Public IP hosting is enabled on the profile)
@@ -202,7 +206,11 @@ object ReadinessEngine {
             val need = software?.requiredDotnet
             val channel = need?.let(InstallationsOverview::channelOfVersion) ?: "8.0"
             requiredRuntime = ".NET ${need ?: "$channel.x"} (Microsoft.NETCore.App)"
-            val dotnet = input.installed.filter { it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == channel }
+            val dotnet = input.installed.filter {
+                it.component == ComponentId.DOTNET_RUNTIME &&
+                    InstallationsOverview.channelOf(it) == channel &&
+                    it.architecture == input.targetArch.dpkgArch
+            }
                 .filter { need == null || VersionOrder.compare(it.version, need) >= 0 }
                 .maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
             detectedRuntime = dotnet?.let { ".NET ${it.version}" }
@@ -228,13 +236,14 @@ object ReadinessEngine {
                 missingPackages.isNotEmpty() -> ReadinessCheck("packages", set.id.title, CheckStatus.MISSING, "Missing in ${distro.displayName}: ${missingPackages.joinToString()}.")
                 record != null && !record.verified -> ReadinessCheck("packages", set.id.title, CheckStatus.FAILED, "Installed, but verification failed: " + record.items.filter { !it.ok }.joinToString("; ") { "${it.name}: ${it.detail}" })
                 else -> {
-                    val wrongArch = set.packageNames.mapNotNull { db.get(it) }.filter { it.architecture != "arm64" && it.architecture != "all" }
+                    val expectedArch = distroInstalled?.architecture ?: input.targetArch.dpkgArch
+                    val wrongArch = set.packageNames.mapNotNull { db.get(it) }.filter { it.architecture != expectedArch && it.architecture != "all" }
                     if (wrongArch.isNotEmpty()) {
                         ReadinessCheck("packages", set.id.title, CheckStatus.FAILED, "Wrong architecture: " + wrongArch.joinToString { "${it.name} (${it.architecture})" })
                     } else {
                         ReadinessCheck(
                             "packages", set.id.title, CheckStatus.PASSED,
-                            "All installed (arm64/all) per dpkg" + (record?.let { "; verified ${if (it.verified) "OK" else "with failures"}" } ?: "; not verified by the app yet"),
+                            "All installed ($expectedArch/all) per dpkg" + (record?.let { "; verified ${if (it.verified) "OK" else "with failures"}" } ?: "; not verified by the app yet"),
                         )
                     }
                 }

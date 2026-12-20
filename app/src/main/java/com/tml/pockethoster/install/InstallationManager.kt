@@ -143,7 +143,8 @@ class InstallationManager(
     fun enqueueDependencies(distro: ComponentId, setId: DependencySetId, missingPackages: List<String>): EnqueueResult = synchronized(lock) {
         val set = DependencySets.get(distro, setId) ?: return EnqueueResult.NotInstallable("${setId.title} are not defined for ${distro.displayName}")
         if (dependencyExecutor == null) return EnqueueResult.NotInstallable("Installing distribution packages is not available in this build")
-        if (installed().none { it.component == distro }) return EnqueueResult.NotInstallable("Install ${distro.displayName} first")
+        val distroInstall = installed().firstOrNull { it.component == distro }
+            ?: return EnqueueResult.NotInstallable("Install ${distro.displayName} first")
         val all = jobs.loadAll()
         all.firstOrNull { it.component == distro && !it.phase.finished }?.let { return EnqueueResult.AlreadyRunning(it) }
         all.filter { it.isDependency && it.installKey == dependencyKey(distro, setId.id) && it.phase.finished }.forEach { jobs.delete(it.id) }
@@ -153,7 +154,7 @@ class InstallationManager(
             notificationId = nextNotificationId(all),
             component = distro,
             version = setId.id,
-            architecture = "arm64",
+            architecture = distroInstall.architecture,
             url = "apt:${set.packageNames.joinToString(",")}",
             format = null,
             checksum = null,

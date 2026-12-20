@@ -31,27 +31,33 @@ object DotnetProbe {
     fun bind(runtimeDir: File): Bind = Bind(runtimeDir.absolutePath, ProotCommandBuilder.DOTNET_GUEST_DIR)
 
     /**
-     * 25 % of RAM rounded down to 256 MiB, clamped to 512..3072 MiB (the rule tML Pocket Launcher
-     * uses for its server process), as the hex string .NET expects.
+     * 25 % of RAM rounded down to 256 MiB, clamped to 512..3072 MiB (or 512..1536 MiB on 32-bit
+     * ARM so it fits the 2 GiB user address space), as the hex string .NET expects.
      */
-    fun gcHeapHardLimit(totalRamBytes: Long?): String {
+    fun gcHeapHardLimit(totalRamBytes: Long?, is32Bit: Boolean = false): String {
         val mib = 1024L * 1024
+        val maxMib = if (is32Bit) MemoryAllocation.AUTO_MAX_32BIT_MB.toLong() else 3072L
         val quarter = (totalRamBytes ?: (4L * 1024 * mib)) / 4
         val rounded = (quarter / (256 * mib)) * 256 * mib
-        val clamped = rounded.coerceIn(512 * mib, 3072 * mib)
+        val clamped = rounded.coerceIn(512 * mib, maxMib * mib)
         return "0x" + java.lang.Long.toHexString(clamped)
     }
 
-    fun env(totalRamBytes: Long?): Map<String, String> = linkedMapOf(
+    fun env(totalRamBytes: Long?, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "DOTNET_ROOT" to ProotCommandBuilder.DOTNET_GUEST_DIR,
-        "DOTNET_GCHeapHardLimit" to gcHeapHardLimit(totalRamBytes),
+        "DOTNET_GCHeapHardLimit" to gcHeapHardLimit(totalRamBytes, is32Bit),
         "DOTNET_gcServer" to "0",
         "DOTNET_CLI_TELEMETRY_OPTOUT" to "1",
         "DOTNET_NOLOGO" to "1",
     )
 
-    fun probe(runner: GuestRunner, totalRamBytes: Long?, clock: () -> Long = System::currentTimeMillis): DotnetProbeResult {
-        val env = env(totalRamBytes)
+    fun probe(
+        runner: GuestRunner,
+        totalRamBytes: Long?,
+        is32Bit: Boolean = false,
+        clock: () -> Long = System::currentTimeMillis,
+    ): DotnetProbeResult {
+        val env = env(totalRamBytes, is32Bit)
         val list = runner.run(listOf(HOST, "--list-runtimes"), env, timeoutMillis = 120_000)
         val runtimes = parseListRuntimes(list.stdout)
         if (!list.ok) {
@@ -83,9 +89,10 @@ object DotnetProbe {
         distroId: String,
         dotnetVersion: String,
         checkAvailable: Boolean,
+        is32Bit: Boolean = false,
         clock: () -> Long = System::currentTimeMillis,
     ): RuntimeCheckRecord {
-        val env = env(totalRamBytes)
+        val env = env(totalRamBytes, is32Bit)
         val list = runner.run(listOf(HOST, "--list-runtimes"), env, timeoutMillis = 120_000)
         val runtimes = parseListRuntimes(list.stdout)
         val names = runtimes.map { "${it.framework} ${it.version}" }

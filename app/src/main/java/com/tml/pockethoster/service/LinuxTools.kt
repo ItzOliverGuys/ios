@@ -20,6 +20,7 @@ import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DistroLocks
 import com.tml.pockethoster.linux.DotnetProbe
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.GuestResult
 import com.tml.pockethoster.linux.GuestRunner
 import com.tml.pockethoster.linux.OutputStream
@@ -51,6 +52,9 @@ object LinuxTools {
         val list = if (android.os.Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
         return list.firstOrNull()
     }
+
+    /** Target Linux guest architecture for this device and app ABI, or null on non-ARM builds. */
+    fun targetArch(context: Context): GuestArch? = GuestArch.forAndroid(abis(), appAbi(context))
 
     fun totalRam(context: Context): Long? = runCatching {
         val info = ActivityManager.MemoryInfo()
@@ -85,10 +89,15 @@ object LinuxTools {
         return ProotRunner.availability(environment(context, ComponentId.DEBIAN_13), abis(), checkRootfs = false, appAbi = appAbi(context))
     }
 
-    /** The newest installed .NET 8.0 runtime, the only channel the app uses. */
-    fun dotnet8(installed: List<InstalledComponent>): InstalledComponent? =
-        installed.filter { it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == "8.0" }
+    /** The newest installed .NET 8.0 runtime matching [targetArch] (when known), the only channel the app uses. */
+    fun dotnet8(installed: List<InstalledComponent>, targetArch: GuestArch? = null): InstalledComponent? {
+        val candidates = installed.filter {
+            it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == "8.0"
+        }
+        val archMatched = if (targetArch != null) candidates.filter { it.architecture == targetArch.dpkgArch } else candidates
+        return (archMatched.ifEmpty { if (targetArch == null) candidates else emptyList() })
             .maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
+    }
 
     /** Copies the managed runtime check program from the APK assets, if this build has it. */
     fun runtimeCheckDir(context: Context): File? {
@@ -113,14 +122,16 @@ object LinuxTools {
      */
     fun checkRuntime(context: Context, distro: ComponentId, installed: List<InstalledComponent>): RuntimeCheckRecord? {
         val app = context.applicationContext
-        val dotnet = dotnet8(installed) ?: return null
+        val arch = targetArch(app)
+        val dotnet = dotnet8(installed, arch) ?: return null
         val dotnetDir = File(app.filesDir, dotnet.relativePath)
         val checkDir = runtimeCheckDir(app)
         val binds = listOfNotNull(DotnetProbe.bind(dotnetDir), checkDir?.let { Bind(it.absolutePath, DotnetProbe.CHECK_GUEST_DIR) })
         val runner = runner(app, environment(app, distro, binds))
         if (runner.availability() is ProotAvailability.Unavailable) return null
+        val is32Bit = arch?.is64Bit == false
         val record = DistroLocks.withLock(distro.id) {
-            DotnetProbe.runtimeCheck(runner, totalRam(app), distro.id, dotnet.version, checkDir != null)
+            DotnetProbe.runtimeCheck(runner, totalRam(app), distro.id, dotnet.version, checkDir != null, is32Bit = is32Bit)
         }
         ReadinessStore(app.filesDir).saveRuntimeCheck(record)
         return record
@@ -156,7 +167,14 @@ class ProotDependencyExecutor(private val context: Context) : DependencyExecutor
                 return runner.run(command, guestEnv, timeoutMillis, cancel, onLine)
             }
         }
-        val installer = AptDependencyInstaller(LinuxTools.rootfs(app, job.component), job.component.id, logging, log = log)
+        val targetArch = LinuxTools.targetArch(app) ?: GuestArch.ARM64
+        val installer = AptDependencyInstaller(
+            LinuxTools.rootfs(app, job.component),
+            job.component.id,
+            logging,
+            targetArch = targetArch,
+            log = log,
+        )
         val result = installer.install(set, cancel, onProgress, abort)
         if (setId == DependencySetId.DOTNET8) {
             val installed = InstallationsController.manager(app).installed()

@@ -95,6 +95,7 @@ class AptDependencyInstaller(
     private val clock: () -> Long = System::currentTimeMillis,
     private val indexMaxAgeMillis: Long = 24 * 60 * 60 * 1000L,
     private val log: (String) -> Unit = {},
+    private val targetArch: GuestArch = GuestArch.ARM64,
 ) {
     private val guest = GuestFs(rootfs)
 
@@ -147,7 +148,7 @@ class AptDependencyInstaller(
             }
             if (unavailable.isNotEmpty()) {
                 throw DependencyInstallException(
-                    "Not available for arm64 in this distribution: " + unavailable.entries.joinToString { "${it.key} (${it.value})" },
+                    "Not available for ${targetArch.dpkgArch} in this distribution: " + unavailable.entries.joinToString { "${it.key} (${it.value})" },
                 )
             }
             installPackages(missing, cancel, onProgress, updated)
@@ -185,7 +186,7 @@ class AptDependencyInstaller(
     private fun checkArchitecture(cancel: CancelSignal) {
         val r = runChecked(listOf("dpkg", "--print-architecture"), cancel, 60_000, "Could not read the distribution's architecture")
         val arch = r.stdout.trim()
-        if (arch != "arm64") throw DependencyInstallException("The distribution's dpkg architecture is '$arch', not arm64")
+        if (arch != targetArch.dpkgArch) throw DependencyInstallException("The distribution's dpkg architecture is '$arch', not ${targetArch.dpkgArch}")
     }
 
     private fun repairIfInterrupted(cancel: CancelSignal, onProgress: (DependencyProgress) -> Unit) {
@@ -232,7 +233,7 @@ class AptDependencyInstaller(
         return packages.mapNotNull { pkg ->
             val stanza = found[pkg] ?: return@mapNotNull pkg to "no installation candidate"
             val arch = stanza["Architecture"]
-            if (arch != "arm64" && arch != "all") pkg to "architecture $arch" else null
+            if (arch != targetArch.dpkgArch && arch != "all") pkg to "architecture $arch" else null
         }.toMap()
     }
 
@@ -296,11 +297,11 @@ class AptDependencyInstaller(
             }
             packages += pkg
             val arch = pkg.architecture
-            if (arch != "arm64" && arch != "all") {
-                items += VerificationItem(spec.name, false, "installed for $arch, not arm64")
+            if (arch != targetArch.dpkgArch && arch != "all") {
+                items += VerificationItem(spec.name, false, "installed for $arch, not ${targetArch.dpkgArch}")
                 return@forEach
             }
-            val path = spec.providesFile
+            val path = spec.providesFileFor(targetArch)
             if (path == null) {
                 items += VerificationItem(spec.name, true, "${pkg.version} ($arch)")
                 return@forEach
@@ -316,13 +317,13 @@ class AptDependencyInstaller(
         return DependencyVerification(items, packages, clock())
     }
 
-    /** Null when [path] exists in the guest and, if it is an ELF file, is AArch64. */
+    /** Null when [path] exists in the guest and, if it is an ELF file, matches [targetArch]. */
     private fun fileProblem(path: String): String? {
         val host = guest.resolve(path)
         if (host == null || !host.isFile) return "$path is missing"
         if (!ElfReader.isElf(host)) return null
         val elf = runCatching { ElfReader.read(host) }.getOrNull() ?: return "$path is not a readable ELF file"
-        return if (elf.isAarch64) null else "$path is built for ${elf.machine.label}, not AArch64"
+        return if (elf.matches(targetArch)) null else "$path is built for ${elf.machine.label}, not ${targetArch.archLabel}"
     }
 
     /** The set-specific proof that the installed files are usable inside the distribution. */
@@ -334,7 +335,7 @@ class AptDependencyInstaller(
             listOf(
                 VerificationItem(
                     "ICU $major loadable",
-                    r.ok && lines.any { it.contains("AArch64") || it.contains("aarch64") },
+                    r.ok && lines.any { targetArch.ldconfigMatches(it) },
                     if (r.ok) lines.firstOrNull()?.trim() ?: "libicuuc.so.$major is not in the dynamic linker cache" else r.describe(),
                 ),
             )

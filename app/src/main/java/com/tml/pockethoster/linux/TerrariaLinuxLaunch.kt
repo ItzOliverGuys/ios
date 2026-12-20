@@ -48,8 +48,8 @@ object TerrariaLinuxLaunch {
      * major collector (`marksweep-conc`), which can abort in `sgen-gc.c:2259`
      * (`!sgen_concurrent_collection_in_progress`) under PRoot during Terraria world generation.
      */
-    fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null): Map<String, String> = linkedMapOf(
-        "MONO_GC_PARAMS" to "major=marksweep,max-heap-size=${MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes)}m",
+    fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
+        "MONO_GC_PARAMS" to "major=marksweep,max-heap-size=${MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes, is32Bit)}m",
         // Output goes to a pipe, not a terminal: no colours or cursor movement.
         "TERM" to "dumb",
     )
@@ -60,8 +60,14 @@ object TerrariaLinuxLaunch {
     fun environment(base: ProotEnvironment, serverDir: File): ProotEnvironment =
         base.copy(extraBinds = base.extraBinds + binds(serverDir))
 
-    fun build(base: ProotEnvironment, serverDir: File, totalRamBytes: Long?, memoryLimitMb: Int? = null): ProotInvocation =
-        ProotCommandBuilder.build(environment(base, serverDir), guestCommand(), guestEnv(totalRamBytes, memoryLimitMb), workDir = SERVER_GUEST_DIR)
+    fun build(
+        base: ProotEnvironment,
+        serverDir: File,
+        totalRamBytes: Long?,
+        memoryLimitMb: Int? = null,
+        is32Bit: Boolean = false,
+    ): ProotInvocation =
+        ProotCommandBuilder.build(environment(base, serverDir), guestCommand(), guestEnv(totalRamBytes, memoryLimitMb, is32Bit), workDir = SERVER_GUEST_DIR)
 
     /**
      * True for the line vanilla Terraria prints once it listens: "Listening on port 7777"

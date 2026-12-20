@@ -37,18 +37,24 @@ class ProotAvailabilityTest {
     }
 
     @Test
-    fun armeabiV7aBuildOnArm64PhoneReportsTheAbi() {
-        val a = ProotRunner.availability(env, listOf("arm64-v8a", "armeabi-v7a", "armeabi"), appAbi = "armeabi-v7a")
+    fun armeabiV7aBuildIsAvailableOnArmDevices() {
+        assertEquals(ProotAvailability.Available, ProotRunner.availability(env, listOf("arm64-v8a", "armeabi-v7a", "armeabi"), appAbi = "armeabi-v7a"))
+        assertEquals(ProotAvailability.Available, ProotRunner.availability(env, listOf("armeabi-v7a", "armeabi"), appAbi = "armeabi-v7a"))
+    }
+
+    @Test
+    fun x86BuildReportsUnsupportedAbi() {
+        val a = ProotRunner.availability(env, listOf("x86_64", "x86"), appAbi = "x86")
         assertTrue(a is ProotAvailability.Unavailable)
         a as ProotAvailability.Unavailable
         assertTrue(a.unsupportedAbi)
         assertTrue(a.reason, a.reason.startsWith("PRoot not available on this ABI"))
-        assertTrue(a.reason.contains("armeabi-v7a"))
+        assertTrue(a.reason.contains("x86"))
     }
 
     @Test
     fun runnerOnUnsupportedAbiFailsToStartInsteadOfCrashing() {
-        val r = ProotRunner(env, listOf("arm64-v8a", "armeabi-v7a"), appAbi = "armeabi-v7a").run(listOf("id", "-u"))
+        val r = ProotRunner(env, listOf("x86_64", "arm64-v8a"), appAbi = "x86_64").run(listOf("id", "-u"))
         assertFalse(r.ok)
         assertNull(r.exitCode)
         assertTrue(r.startError!!.startsWith("PRoot not available on this ABI"))

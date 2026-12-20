@@ -147,6 +147,17 @@ class RecommendationEngineTest {
     }
 
     @Test
+    fun arm32DeviceSupportsTerrariaAndTmodloader() {
+        val arm32Device = DeviceProfile(listOf("arm64-v8a", "armeabi-v7a"), 4L * 1024 * 1024 * 1024, appAbi = "armeabi-v7a")
+        val tmlRes = engine.recommend(input(device = arm32Device))
+        assertEquals(CompatStatus.UNVERIFIED, tmlRes.architecture.status)
+        assertEquals(CompatStatus.UNVERIFIED, tmlRes.status)
+        val terrariaRes = engine.recommend(input(software = ServerSoftware.TERRARIA, device = arm32Device))
+        assertEquals(CompatStatus.UNVERIFIED, terrariaRes.architecture.status)
+        assertEquals(CompatStatus.UNVERIFIED, terrariaRes.status)
+    }
+
+    @Test
     fun nonArm64DeviceIsUnsupported() {
         val r = engine.recommend(input(device = x86))
         assertEquals(CompatStatus.UNSUPPORTED, r.architecture.status)

@@ -75,12 +75,13 @@ class WorkshopBridgeService : Service() {
             logLine("[WorkshopBridge] Starting under PRoot (Linux .NET 8) from PID ${Process.myPid()}...")
             val distro = LinuxSetup.DISTRO
             val environment = LinuxTools.environment(this, distro)
-            (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+            (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
                 throw IOException("${distro.displayName} is not ready: ${it.reason}")
             }
+            val targetArch = LinuxTools.targetArch(this) ?: com.tml.pockethoster.linux.GuestArch.ARM64
             val installed = ManifestStore(InstallLayout(filesDir)).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
-            val dotnet = LinuxTools.dotnet8(installed)
-                ?: throw IOException(".NET 8 (linux-arm64) is not installed. Install the Linux components to use Steam Workshop.")
+            val dotnet = LinuxTools.dotnet8(installed, targetArch)
+                ?: throw IOException(".NET 8 (${targetArch.dotnetRid}) is not installed. Install the Linux components to use Steam Workshop.")
             val bridgeDir = extractBundledWorkshopBridge()
             if (!File(bridgeDir, WorkshopBridgeLaunch.ENTRY_DLL).isFile) {
                 throw IOException("PocketHoster.Workshop.dll is not bundled in this build.")
@@ -95,6 +96,7 @@ class WorkshopBridgeService : Service() {
                 socketFile = socketFile,
                 secret = secret,
                 totalRamBytes = LinuxTools.totalRam(this),
+                is32Bit = !targetArch.is64Bit,
             )
             logLine("[WorkshopBridge] ${distro.displayName}, .NET ${dotnet.version}: ${invocation.guestCommand.take(2).joinToString(" ")}")
             environment.tmpDir.mkdirs()

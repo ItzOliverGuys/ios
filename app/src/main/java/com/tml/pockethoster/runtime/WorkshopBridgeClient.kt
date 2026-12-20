@@ -74,11 +74,14 @@ object WorkshopBridgeClient {
     fun linuxUnavailableReason(context: Context): String? {
         val app = context.applicationContext
         val env = LinuxTools.environment(app, LinuxSetup.DISTRO)
-        (ProotRunner.availability(env, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+        (ProotRunner.availability(env, LinuxTools.abis(), LinuxTools.appAbi(app)) as? ProotAvailability.Unavailable)?.let {
             return "Steam Workshop runs in the Linux environment: ${it.reason}"
         }
+        val targetArch = LinuxTools.targetArch(app)
         val installed = ManifestStore(InstallLayout(app.filesDir)).loadAll().filter { File(app.filesDir, it.relativePath).isDirectory }
-        if (LinuxTools.dotnet8(installed) == null) return "Steam Workshop needs .NET 8 (linux-arm64). Install the Linux components first."
+        if (LinuxTools.dotnet8(installed, targetArch) == null) {
+            return "Steam Workshop needs .NET 8 (${targetArch?.dotnetRid ?: "linux-arm"}). Install the Linux components first."
+        }
         return null
     }
 

@@ -14,6 +14,7 @@ import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DotnetNatives
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.GuestFs
 import com.tml.pockethoster.linux.NativeLibraryChecker
 import com.tml.pockethoster.linux.ProotAvailability
@@ -38,22 +39,25 @@ object ReadinessController {
         val linux = server.linuxEnvironment
         val distro = linux?.component
         val abis = Build.SUPPORTED_ABIS.toList()
+        val appAbi = LinuxTools.appAbi(app)
+        val targetArch = LinuxTools.targetArch(app) ?: GuestArch.ARM64
         val distroInstalled = distro?.let { d -> snapshot.installed.firstOrNull { it.component == d } }
         val rootfs = distro?.let { LinuxTools.rootfs(app, it) }
         val guest = if (distroInstalled != null && rootfs != null) GuestFs(rootfs) else null
-        val checker = NativeLibraryChecker(guest)
+        val checker = NativeLibraryChecker(guest, targetArch = targetArch)
 
         val softwareInstall = snapshot.installed.filter { it.component == server.software.component }
             .firstOrNull { it.version == server.version }
         val softwareNatives = if (server.software == ServerSoftware.TMODLOADER && softwareInstall != null && guest != null) {
             val dir = File(app.filesDir, softwareInstall.relativePath)
             runCatching {
-                checker.check(dir, TModLoaderNatives.filesToCheck(dir), listOf(File(dir, TModLoaderNatives.ARM64_DIR)), TModLoaderNatives.optional)
+                val searchDirs = if (targetArch == GuestArch.ARM64) listOf(File(dir, TModLoaderNatives.ARM64_DIR)) else emptyList()
+                checker.check(dir, TModLoaderNatives.filesToCheck(dir, targetArch), searchDirs, TModLoaderNatives.optional)
             }.getOrNull()
         } else {
             null
         }
-        val dotnet = LinuxTools.dotnet8(snapshot.installed)
+        val dotnet = LinuxTools.dotnet8(snapshot.installed, targetArch)
         val runtimeNatives = if (server.software == ServerSoftware.TMODLOADER && dotnet != null && guest != null) {
             val dir = File(app.filesDir, dotnet.relativePath)
             runCatching { checker.check(dir, DotnetNatives.filesToCheck(dir), DotnetNatives.searchDirs(dir), DotnetNatives.optional) }.getOrNull()
@@ -82,6 +86,7 @@ object ReadinessController {
                 compatReason = compatReason,
                 publicIpEnabled = server.publicIp.enabled,
                 nowMillis = System.currentTimeMillis(),
+                targetArch = targetArch,
             ),
         )
         runCatching { store.saveReport(report) }
@@ -95,7 +100,8 @@ object ReadinessController {
     fun canCheckRuntime(context: Context, server: ServerConfig, snapshot: InstallationsSnapshot): Boolean {
         val distro = server.linuxEnvironment?.component ?: return false
         if (server.software != ServerSoftware.TMODLOADER) return false
-        if (snapshot.installed.none { it.component == distro } || LinuxTools.dotnet8(snapshot.installed) == null) return false
+        val targetArch = LinuxTools.targetArch(context)
+        if (snapshot.installed.none { it.component == distro } || LinuxTools.dotnet8(snapshot.installed, targetArch) == null) return false
         val set = DependencySets.get(distro, DependencySetId.DOTNET8) ?: return false
         val db = snapshot.distroPackages[distro] ?: return false
         if (DependencySets.missing(set, db).isNotEmpty()) return false
@@ -123,7 +129,7 @@ object ReadinessController {
                     software = server.software,
                     selectedVersion = server.version,
                     selectedLinux = server.linuxEnvironment,
-                    device = DeviceProfile(abis, LinuxTools.totalRam(context)),
+                    device = DeviceProfile(abis, LinuxTools.totalRam(context), appAbi = LinuxTools.appAbi(context)),
                     installed = snapshot.installed,
                     jobs = snapshot.jobs,
                     catalog = null,

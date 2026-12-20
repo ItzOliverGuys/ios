@@ -56,13 +56,8 @@ class GuestFs(val rootfs: File) {
 
     companion object {
         /** Where the aarch64 dynamic loader and Debian/Ubuntu multiarch look for libraries. */
-        val LIBRARY_DIRS = listOf(
-            "/lib/aarch64-linux-gnu",
-            "/usr/lib/aarch64-linux-gnu",
-            "/lib",
-            "/usr/lib",
-            "/usr/local/lib",
-            "/lib64",
-        )
+        val LIBRARY_DIRS = GuestArch.ARM64.libraryDirs
+
+        fun libraryDirs(arch: GuestArch = GuestArch.ARM64): List<String> = arch.libraryDirs
     }
 }

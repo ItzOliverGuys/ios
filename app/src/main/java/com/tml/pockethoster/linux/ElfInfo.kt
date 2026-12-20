@@ -39,8 +39,10 @@ data class ElfInfo(
     val soname: String?,
 ) {
     val machine: ElfMachine get() = ElfMachine.of(machineCode)
-    val isAarch64: Boolean get() = machine == ElfMachine.AARCH64 && is64Bit
+    val isAarch64: Boolean get() = matches(GuestArch.ARM64)
     val classLabel: String get() = if (is64Bit) "ELF64" else "ELF32"
+
+    fun matches(arch: GuestArch): Boolean = machine == arch.elfMachine && is64Bit == arch.is64Bit
 }
 
 class ElfFormatException(message: String) : Exception(message)

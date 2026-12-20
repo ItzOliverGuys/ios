@@ -42,7 +42,7 @@ object OpenSourceNotices {
         OpenSourceNotice(
             name = "PRoot 5.1.107.105 (termux/proot)",
             license = "GPL-2.0-or-later",
-            usage = "Shipped as libproot.so and libproot-loader.so (arm64-v8a), built from source; runs Linux tools inside the installed distributions.",
+            usage = "Shipped as libproot.so and libproot-loader.so (arm64-v8a and armeabi-v7a), built from source; runs Linux tools inside the installed distributions.",
             source = "https://github.com/termux/proot/tree/313522956f1b189a231ae26e06b345c323eb8f44",
             licenseAsset = "licenses/proot-COPYING.txt",
         ),
