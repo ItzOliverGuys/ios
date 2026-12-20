@@ -95,6 +95,7 @@ class ServerHostService : Service() {
     @Volatile private var processPid: Int? = null
     @Volatile private var frpProcess: Process? = null
     @Volatile private var frpPid: Int? = null
+    @Volatile private var activeFrpConfigFile: File? = null
     @Volatile private var stdin: Writer? = null
     @Volatile private var currentState: ServerRunState = ServerRunState.STOPPED
     @Volatile private var activeServerId: String? = null
@@ -159,6 +160,8 @@ class ServerHostService : Service() {
     override fun onDestroy() {
         // The service is going away: never leave a server running without its host.
         killProcessTree()
+        runCatching { activeFrpConfigFile?.delete() }
+        activeFrpConfigFile = null
         releaseWakeLock()
         closeSessionWriter(lastExitCode, statusDetail)
         super.onDestroy()
@@ -701,9 +704,23 @@ class ServerHostService : Service() {
             return null
         }
         runCatching { RootfsPreparer.prepare(environment.rootfs) }
-        val configDir = File(filesDir, "linux/run/frp-${server.id}").apply { mkdirs() }
+        val configDir = File(filesDir, "linux/run/frp-${server.id}").apply {
+            mkdirs()
+            setReadable(false, false); setReadable(true, true)
+            setWritable(false, false); setWritable(true, true)
+            setExecutable(false, false); setExecutable(true, true)
+        }
         val configFile = File(configDir, FrpLinuxLaunch.CONFIG_FILE)
         configFile.writeText(FrpLinuxLaunch.buildConfigToml(server), Charsets.UTF_8)
+        configFile.setReadable(false, false); configFile.setReadable(true, true)
+        configFile.setWritable(false, false); configFile.setWritable(true, true)
+        activeFrpConfigFile = configFile
+        if (server.password.isBlank()) {
+            appendLine(
+                "$APP Security notice: Public IP is enabled with no join password. Anyone who finds this port can join — set a unique password in Server settings → Gameplay.",
+                isError = true,
+            )
+        }
         val invocation = FrpLinuxLaunch.build(environment, frpcBinary, configDir)
         publicAddress = endpoint
         tunnelState = TunnelState.CONNECTING
@@ -808,6 +825,8 @@ class ServerHostService : Service() {
         frpProcess = null
         frpPid = null
         frpPidFile().delete()
+        runCatching { activeFrpConfigFile?.delete() }
+        activeFrpConfigFile = null
         if (tunnelState != TunnelState.OFF) {
             tunnelState = TunnelState.OFF
             tunnelDetail = null

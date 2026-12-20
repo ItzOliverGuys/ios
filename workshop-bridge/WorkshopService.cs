@@ -296,6 +296,24 @@ internal static class WorkshopService
         };
     }
 
+    private static bool IsAllowedSteamDownloadUri(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+        var host = uri.Host.ToLowerInvariant();
+        return host == "steamusercontent.com"
+            || host.EndsWith(".steamusercontent.com", StringComparison.Ordinal)
+            || host == "steamstatic.com"
+            || host.EndsWith(".steamstatic.com", StringComparison.Ordinal)
+            || host == "steampowered.com"
+            || host.EndsWith(".steampowered.com", StringComparison.Ordinal)
+            || host == "steamcdn-a.akamaihd.net"
+            || host == "steamuserimages-a.akamaihd.net"
+            || host == "steamusercontent-a.akamaihd.net";
+    }
+
     private static async Task<long> DownloadDirectHttpAsync(
         string url,
         string destination,
@@ -303,27 +321,77 @@ internal static class WorkshopService
         Action<string, int> progress,
         CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-        using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-        var total = resp.Content.Headers.ContentLength ?? expectedSize;
-        await using var input = await resp.Content.ReadAsStreamAsync(ct);
-        await using var output = File.Create(destination);
-        var buffer = new byte[64 * 1024];
-        long received = 0;
-        while (true)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri) || !IsAllowedSteamDownloadUri(currentUri))
+            throw new InvalidDataException($"Refused Workshop download URL outside Steam HTTPS hosts: {url}");
+
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("tML-Pocket-Hoster/0.7");
+
+        HttpResponseMessage? resp = null;
+        try
         {
-            int read = await input.ReadAsync(buffer, ct);
-            if (read == 0) break;
-            await output.WriteAsync(buffer.AsMemory(0, read), ct);
-            received += read;
-            if (total > 0)
+            for (int hop = 0; hop <= 5; hop++)
             {
-                int pct = Math.Clamp((int)(10 + (received * 85L / total)), 10, 95);
-                progress($"Downloading... {received / (1024 * 1024.0):F1} / {total / (1024 * 1024.0):F1} MB", pct);
+                if (!IsAllowedSteamDownloadUri(currentUri))
+                    throw new InvalidDataException($"Refused redirect to non-Steam or insecure URL: {currentUri.Host}");
+
+                resp?.Dispose();
+                resp = await http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
+                int status = (int)resp.StatusCode;
+                if (status is 301 or 302 or 303 or 307 or 308)
+                {
+                    var location = resp.Headers.Location
+                        ?? throw new IOException("Workshop redirect missing Location header");
+                    currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    continue;
+                }
+                break;
             }
+
+            if (resp is null)
+                throw new IOException("Workshop download failed: no HTTP response");
+            if ((int)resp.StatusCode is 301 or 302 or 303 or 307 or 308)
+                throw new IOException("Too many redirects while downloading Workshop item");
+
+            resp.EnsureSuccessStatusCode();
+            var contentLen = resp.Content.Headers.ContentLength;
+            if (contentLen.HasValue && contentLen.Value > MaximumFileSize)
+                throw new InvalidDataException("Workshop download Content-Length exceeds 1 GB limit");
+
+            var total = contentLen ?? expectedSize;
+            await using var input = await resp.Content.ReadAsStreamAsync(ct);
+            long received = 0;
+            try
+            {
+                await using var output = File.Create(destination);
+                var buffer = new byte[64 * 1024];
+                while (true)
+                {
+                    int read = await input.ReadAsync(buffer, ct);
+                    if (read == 0) break;
+                    received += read;
+                    if (received > MaximumFileSize)
+                        throw new InvalidDataException("Workshop download stream exceeded 1 GB limit");
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                    if (total > 0)
+                    {
+                        int pct = Math.Clamp((int)(10 + (received * 85L / total)), 10, 95);
+                        progress($"Downloading... {received / (1024 * 1024.0):F1} / {total / (1024 * 1024.0):F1} MB", pct);
+                    }
+                }
+            }
+            catch
+            {
+                try { if (File.Exists(destination)) File.Delete(destination); } catch { /* ignore */ }
+                throw;
+            }
+            return received;
         }
-        return received;
+        finally
+        {
+            resp?.Dispose();
+        }
     }
 
     private static async Task<long> DownloadManifestContentAsync(

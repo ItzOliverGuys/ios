@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+. Same exclusions as backup_rules.xml for cloud backup and device transfer. -->
+<!-- Android 12+. Cloud backup excludes both large downloadable components and profiles/
+     (which contain plaintext join passwords and custom frps tokens). Local device-to-device
+     transfer keeps profiles while still excluding large downloadable runtimes and IPC folders. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="linux/" />
@@ -7,6 +9,10 @@
         <exclude domain="file" path="software/" />
         <exclude domain="file" path="downloads/" />
         <exclude domain="file" path="installations/" />
+        <exclude domain="file" path="mods-library/" />
+        <exclude domain="file" path="runtime/" />
+        <exclude domain="file" path="workshop-ipc/" />
+        <exclude domain="file" path="profiles/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="linux/" />
@@ -14,5 +20,8 @@
         <exclude domain="file" path="software/" />
         <exclude domain="file" path="downloads/" />
         <exclude domain="file" path="installations/" />
+        <exclude domain="file" path="mods-library/" />
+        <exclude domain="file" path="runtime/" />
+        <exclude domain="file" path="workshop-ipc/" />
     </device-transfer>
 </data-extraction-rules>

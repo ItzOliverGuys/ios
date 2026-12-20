@@ -4,15 +4,34 @@ using System.Text;
 using System.Text.Json.Nodes;
 using PocketHoster.Workshop;
 
-if (args.Length != 3)
+string downloadsRoot;
+string secret;
+string endpoint;
+
+if (args.Length == 2)
 {
-    Console.Error.WriteLine("Usage: PocketHoster.Workshop <downloadsDir> <secret> <unixSocketPath>");
+    downloadsRoot = Path.GetFullPath(args[0]);
+    endpoint = args[1];
+    secret = Environment.GetEnvironmentVariable("POCKETHOSTER_WORKSHOP_SECRET") ?? "";
+    Environment.SetEnvironmentVariable("POCKETHOSTER_WORKSHOP_SECRET", null);
+    if (string.IsNullOrEmpty(secret))
+    {
+        Console.Error.WriteLine("Missing POCKETHOSTER_WORKSHOP_SECRET environment variable.");
+        return 2;
+    }
+}
+else if (args.Length == 3)
+{
+    // Legacy invocation fallback
+    downloadsRoot = Path.GetFullPath(args[0]);
+    secret = args[1];
+    endpoint = args[2];
+}
+else
+{
+    Console.Error.WriteLine("Usage: PocketHoster.Workshop <downloadsDir> <unixSocketPath>");
     return 2;
 }
-
-var downloadsRoot = Path.GetFullPath(args[0]);
-var secret = args[1];
-var endpoint = args[2];
 Directory.CreateDirectory(downloadsRoot);
 
 var idleTimeout = TimeSpan.FromMinutes(3);

@@ -424,7 +424,7 @@ class ModRepository(
             FileOutputStream(tempFile).use { out ->
                 inputStream.copyTo(out, bufferSize = 64 * 1024)
             }
-            val metadata = TmodReader.read(tempFile, verifyHash = false)
+            val metadata = TmodReader.read(tempFile, verifyHash = true)
             val targetFile = File(storageDir, "${metadata.name}.tmod")
 
             storageDir.listFiles()

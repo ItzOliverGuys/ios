@@ -171,7 +171,12 @@ object WorkshopBridgeClient {
     private fun ensureBridgeReady(context: Context): LocalSocketAddress {
         val appCtx = context.applicationContext
         // The bridge runs under PRoot; this folder is bound into the guest at the same path.
-        val ipcDir = File(appCtx.filesDir, "workshop-ipc").apply { mkdirs() }
+        val ipcDir = File(appCtx.filesDir, "workshop-ipc").apply {
+            mkdirs()
+            setReadable(false, false); setReadable(true, true)
+            setWritable(false, false); setWritable(true, true)
+            setExecutable(false, false); setExecutable(true, true)
+        }
         val socketFile = File(ipcDir, "workshop.sock")
         val readyFile = File(ipcDir, "workshop.sock.ready")
         val errorFile = File(ipcDir, "workshop.sock.error")

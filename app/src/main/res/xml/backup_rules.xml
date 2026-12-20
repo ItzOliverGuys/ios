@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and lower. Installed distributions, runtimes and server software are large and can
-     be downloaded again; leaving them in would push the app past the 25 MB Auto Backup quota and
-     the whole backup (including server profiles) would be skipped. -->
+<!-- Android 11 and lower. Excludes large downloadable runtimes/mods (25 MB Auto Backup quota),
+     transient IPC/runtime folders, and profiles/ (which hold server join passwords and custom
+     frps auth tokens). -->
 <full-backup-content>
     <exclude domain="file" path="linux/" />
     <exclude domain="file" path="runtimes/" />
     <exclude domain="file" path="software/" />
     <exclude domain="file" path="downloads/" />
     <exclude domain="file" path="installations/" />
+    <exclude domain="file" path="mods-library/" />
+    <exclude domain="file" path="runtime/" />
+    <exclude domain="file" path="workshop-ipc/" />
+    <exclude domain="file" path="profiles/" />
 </full-backup-content>

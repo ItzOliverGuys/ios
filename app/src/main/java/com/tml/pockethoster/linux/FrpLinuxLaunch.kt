@@ -58,6 +58,7 @@ object FrpLinuxLaunch {
                 appendLine("auth.method = \"token\"")
                 appendLine("auth.token = \"${escapeToml(token)}\"")
             }
+            appendLine("transport.tls.enable = true")
             appendLine("loginFailExit = false")
             appendLine("log.disablePrintColor = true")
             appendLine()
@@ -86,7 +87,10 @@ object FrpLinuxLaunch {
     }
 
     private fun escapeToml(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"")
+        value
+            .filterNot { it.isISOControl() }
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
 }
 
 sealed class FrpLogEvent {

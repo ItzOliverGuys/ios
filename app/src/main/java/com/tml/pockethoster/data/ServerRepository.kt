@@ -442,11 +442,17 @@ class ServerRepository(
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
         val preset = FrpRelayPreset.fromStorageKey(properties.getProperty(KEY_PUBLIC_IP_PRESET))
-        val addr = properties.getProperty(KEY_PUBLIC_IP_ADDR) ?: preset.serverAddr
+        val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
+        val addr = rawAddr
+            ?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null }
+            ?: preset.serverAddr
         val controlPort = properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
             ?: preset.serverPort
-        val token = properties.getProperty(KEY_PUBLIC_IP_TOKEN) ?: preset.authToken
+        val rawToken = properties.getProperty(KEY_PUBLIC_IP_TOKEN)
+        val token = rawToken
+            ?.takeIf { ServerConfigValidator.validateFrpToken(it) == null }
+            ?: preset.authToken
         val remotePort = properties.getProperty(KEY_PUBLIC_IP_REMOTE_PORT)?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
         return PublicIpConfig(

@@ -26,8 +26,11 @@ class WorkshopBridgeLaunchTest {
         assertTrue("--bind=/cache/workshop-downloads" in inv.argv)
         assertTrue("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" in inv.argv)
         assertTrue(inv.argv.none { it.startsWith("LD_PRELOAD=") })
+        // Secret is passed via guest env var, never exposed in CLI guestCommand.
+        assertTrue("${WorkshopBridgeLaunch.SECRET_ENV_VAR}=s3cret" in inv.argv)
+        assertTrue("s3cret" !in inv.guestCommand)
         assertEquals(
-            listOf("/opt/dotnet/dotnet", "/opt/tml-pocket-hoster/workshop/PocketHoster.Workshop.dll", "/cache/workshop-downloads", "s3cret", "/files/workshop-ipc/workshop.sock"),
+            listOf("/opt/dotnet/dotnet", "/opt/tml-pocket-hoster/workshop/PocketHoster.Workshop.dll", "/cache/workshop-downloads", "/files/workshop-ipc/workshop.sock"),
             inv.guestCommand,
         )
     }
