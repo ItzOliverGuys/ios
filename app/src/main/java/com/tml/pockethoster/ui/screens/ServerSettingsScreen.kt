@@ -84,7 +84,6 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -120,7 +119,6 @@ import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
-import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes

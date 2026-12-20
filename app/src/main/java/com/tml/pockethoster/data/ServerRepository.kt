@@ -243,6 +243,25 @@ class ServerRepository(
         return updated
     }
 
+    /** Updates the server's reliability and automation settings (watchdog, auto-save, snapshots). */
+    fun setAutomation(id: String, automation: ServerAutomationConfig): ServerConfig {
+        val normalized = automation.copy(
+            autoSaveIntervalMinutes = ServerAutomationConfig.normalizeAutoSaveMinutes(automation.autoSaveIntervalMinutes),
+        )
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(automation = normalized)
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
     /**
      * Deletes the server's files and then its profile. When the files cannot all be removed
      * the profile is kept, so the server stays listed and the delete can be retried.
@@ -518,6 +537,6 @@ class ServerRepository(
         const val KEY_AUTO_RESTART_CRASH = "autoRestartOnCrash"
         const val KEY_AUTO_SAVE_MINUTES = "autoSaveIntervalMinutes"
         const val KEY_AUTO_SNAPSHOT_START = "autoSnapshotOnStart"
-        const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen" 
+        const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen"
     }
 }
