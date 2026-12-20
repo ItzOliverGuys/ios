@@ -215,4 +215,6 @@ A Terraria (vanilla) server runs `TerrariaServer.exe` from the official terraria
 
 ## License
 
-tML Pocket Hoster is licensed under the GNU General Public License v3.0, the same license as [tML Pocket Launcher](https://github.com/FireworkSky/tML-Pocket-Launcher). See [LICENSE](LICENSE).
+tML Pocket Hoster is licensed under the GNU General Public License v3.0, the same license as [tML Pocket Launcher](https://github.com/FireworkSky/tML-Pocket-Launcher). See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+tML Pocket Hoster is an unofficial, fan-made app, not affiliated with, endorsed or sponsored by Re-Logic, the tModLoader team, or Valve. Terraria is a trademark of Re-Logic; Steam is a trademark of Valve Corporation.

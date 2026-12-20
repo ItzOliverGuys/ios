@@ -507,8 +507,8 @@
     <string name="readiness_check_now">Check now</string>
 
     <!-- Open-source notices -->
-    <string name="oss_title">Open-source notices</string>
-    <string name="oss_entry_description">PRoot and libtalloc licenses and source code</string>
+    <string name="oss_title">Open source licenses and third-party notices</string>
+    <string name="oss_entry_description">The app\'s GPL-3.0 license, the libraries it includes and what it downloads</string>
     <string name="oss_view_license">View license</string>
     <string name="oss_close">Close</string>
     <!-- Files: text editor -->
