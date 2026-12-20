@@ -1396,10 +1396,17 @@ private fun NetworkPage(
     var showErrors by rememberSaveable { mutableStateOf(false) }
 
     val maxPlayers = maxPlayersText.trim().toIntOrNull()
-    val maxPlayersIssue = maxPlayers?.let(ServerConfigValidator::validateMaxPlayers)
-        ?: ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    val maxPlayersIssue = if (maxPlayers == null) {
+        ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validateMaxPlayers(maxPlayers)
+    }
     val port = portText.trim().toIntOrNull()
-    val portIssue = port?.let(ServerConfigValidator::validatePort) ?: ValidationIssue.PORT_OUT_OF_RANGE
+    val portIssue = if (port == null) {
+        ValidationIssue.PORT_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validatePort(port)
+    }
     val passwordIssue = ServerConfigValidator.validatePassword(password)
     val motdIssue = ServerConfigValidator.validateMotd(motd.trim())
 
@@ -1410,12 +1417,20 @@ private fun NetworkPage(
 
     val frpAddrIssue = if (publicIpEnabled) ServerConfigValidator.validateFrpServerAddr(effectiveAddr) else null
     val frpControlPortIssue = if (publicIpEnabled) {
-        relayControlPort?.let(ServerConfigValidator::validateFrpPort) ?: ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
+        if (relayControlPort == null) {
+            ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
+        } else {
+            ServerConfigValidator.validateFrpPort(relayControlPort)
+        }
     } else {
         null
     }
     val frpRemotePortIssue = if (publicIpEnabled) {
-        remotePort?.let(ServerConfigValidator::validateFrpRemotePort) ?: ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
+        if (remotePort == null) {
+            ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
+        } else {
+            ServerConfigValidator.validateFrpRemotePort(remotePort)
+        }
     } else {
         null
     }

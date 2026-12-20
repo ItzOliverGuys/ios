@@ -112,6 +112,11 @@ object FrpLogParser {
         return when {
             "start proxy success" in lower -> FrpLogEvent.ProxyStarted
             "login to server success" in lower -> FrpLogEvent.LoggedIn
+            "端口未授权" in line || "port not allowed" in lower || "port not authorized" in lower ->
+                FrpLogEvent.Error(
+                    "This relay requires authorization for that remote port. Switch to freefrp.com or a custom relay in Server settings → Network.",
+                    portConflict = true,
+                )
             "port already used" in lower || "port unavailable" in lower ->
                 FrpLogEvent.Error(
                     "Remote port is already in use on the relay. Pick another port in Server settings → Network.",
