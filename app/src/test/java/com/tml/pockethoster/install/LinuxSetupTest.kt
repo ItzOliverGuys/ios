@@ -264,4 +264,16 @@ class LinuxSetupTest {
         )
         assertEquals(null, withFrp)
     }
+
+    @Test
+    fun frpArtifactPrefersTheRelaysFrpsMinorOverNewerReleases() {
+        fun cat(vararg versions: String) = listOf(
+            CatalogEntry(ComponentId.FRP_CLIENT, versions.map { artifact(ComponentId.FRP_CLIENT, it, 13_000_000L) }),
+        )
+        // freefrp.com runs frps 0.68.0: the newest 0.68.x wins over 0.72.1.
+        assertEquals("0.68.1", LinuxSetup.frpArtifact(cat("0.72.1", "0.71.1", "0.68.1", "0.68.0", "0.67.0"))?.version)
+        // Without any 0.68.x in the catalog, the newest stable release is still offered.
+        assertEquals("0.72.1", LinuxSetup.frpArtifact(cat("0.72.1", "0.71.1"))?.version)
+        assertEquals(null, LinuxSetup.frpArtifact(emptyList()))
+    }
 }

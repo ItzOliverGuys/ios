@@ -1,5 +1,7 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.linux.FrpcVersion
 import com.tml.pockethoster.linux.GuestArch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -332,9 +334,20 @@ open class FrpCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : Catal
                     sourcePage = release.optString("html_url"),
                     publishedAt = release.optString("published_at").ifBlank { null },
                     prerelease = release.optBoolean("prerelease"),
-                    platformNote = "Static Linux ${arch.archLabel} frpc binary, run inside PRoot alongside Terraria or tModLoader.",
+                    platformNote = "Static Linux ${arch.archLabel} frpc binary, run inside PRoot alongside Terraria or tModLoader." +
+                        relayNote(release.getString("tag_name")),
                 )
             }
+    }
+
+    /** How this release compares with the frps freefrp.com runs (frpc should not be newer). */
+    private fun relayNote(tag: String): String {
+        val version = tag.removePrefix("v")
+        return when {
+            FrpcVersion.sameMinor(version) -> " Same version line as freefrp.com's frps ${FreeFrpRelay.FRPS_VERSION} (recommended)."
+            FrpcVersion.compare(version, FreeFrpRelay.FRPS_VERSION) > 0 -> " Newer than freefrp.com's frps ${FreeFrpRelay.FRPS_VERSION}."
+            else -> ""
+        }
     }
 
     companion object {

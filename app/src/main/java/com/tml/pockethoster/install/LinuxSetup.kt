@@ -1,5 +1,7 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.linux.FrpcVersion
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
@@ -97,12 +99,19 @@ object LinuxSetup {
             ?.filter { it.notInstallableReason == null && (it.channel ?: InstallationsOverview.channelOfVersion(it.version)) == CreateServerRequirements.RUNTIME_CHANNEL }
             ?.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
 
+    /**
+     * The frpc to install: the newest release of freefrp.com's own frps minor version
+     * ([FreeFrpRelay.FRPS_VERSION]), since frp asks that frpc is never newer than frps; the newest
+     * stable release when the catalog has none of that minor.
+     */
     fun frpArtifact(catalog: List<CatalogEntry>?): RemoteArtifact? {
         val list = catalog?.firstOrNull { it.component == ComponentId.FRP_CLIENT }?.artifacts
             ?.filter { it.notInstallableReason == null }
             .orEmpty()
-        return list.filter { !it.prerelease }.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
-            ?: list.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
+        val byVersion = Comparator<RemoteArtifact> { a, b -> VersionOrder.compare(a.version, b.version) }
+        return list.filter { !it.prerelease && FrpcVersion.sameMinor(it.version) }.maxWithOrNull(byVersion)
+            ?: list.filter { !it.prerelease }.maxWithOrNull(byVersion)
+            ?: list.maxWithOrNull(byVersion)
     }
 
     fun state(
