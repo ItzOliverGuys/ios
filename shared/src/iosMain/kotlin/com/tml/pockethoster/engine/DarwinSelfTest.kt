@@ -7,6 +7,7 @@ import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
 import kotlin.concurrent.AtomicReference
 import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSinceNow
 import platform.darwin.DISPATCH_TIME_FOREVER
 import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal

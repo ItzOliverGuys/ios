@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSinceNow
 import platform.Foundation.NSDateFormatter
 import platform.posix.FILE
 import platform.posix.fclose
