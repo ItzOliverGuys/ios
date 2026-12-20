@@ -1,5 +1,7 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.ServerSoftware
+
 /**
  * What happens right after the Create wizard saved a new server. Create never starts the server:
  * the world is generated on the first Start, so mods can be added before it exists.
@@ -9,7 +11,9 @@ enum class AfterCreate {
     COPY_TMODLOADER,
     /** No tModLoader package is installed: the existing "install tModLoader" message shows. */
     TMODLOADER_MISSING,
-    /** Not a tModLoader server: nothing to copy. */
+    /** Copy the installed Terraria server files into the new vanilla server's own folder. */
+    COPY_TERRARIA,
+    /** Nothing to copy. */
     NOTHING,
 }
 
@@ -22,5 +26,14 @@ object CreateLanding {
         !isTModLoaderServer -> AfterCreate.NOTHING
         !hasTModLoaderInstalled -> AfterCreate.TMODLOADER_MISSING
         else -> AfterCreate.COPY_TMODLOADER
+    }
+
+    /**
+     * A vanilla Terraria server gets the installed server files copied in when its version is
+     * installed (the wizard only offers installed versions); otherwise the first Start copies them.
+     */
+    fun decideFor(software: ServerSoftware, hasTModLoaderInstalled: Boolean, hasTerrariaInstalled: Boolean): AfterCreate = when (software) {
+        ServerSoftware.TMODLOADER -> decide(true, hasTModLoaderInstalled)
+        ServerSoftware.TERRARIA -> if (hasTerrariaInstalled) AfterCreate.COPY_TERRARIA else AfterCreate.NOTHING
     }
 }

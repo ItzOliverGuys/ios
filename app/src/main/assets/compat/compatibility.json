@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "researchedOn": "2026-12-19",
+  "researchedOn": "2026-12-20",
   "dateMeaning": "lastVerified dates in this file are the dates the sources were researched (read). Nothing here has been tested on an Android device, so no entry is Verified.",
   "runtimes": [
     {
@@ -33,7 +33,7 @@
       "supportPhase": null,
       "eolDate": null,
       "installableInApp": true,
-      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). The app installs it with apt inside the Linux environment (under PRoot) when the user confirms. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages. Installing Mono does not make Terraria's server installable: its Linux server files are x86-64.",
+      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). The app installs it with apt inside the Linux environment (under PRoot) while a vanilla Terraria server exists, to run TerrariaServer.exe. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages.",
       "sources": [
         "https://packages.debian.org/trixie/mono-runtime",
         "https://packages.ubuntu.com/noble/mono-runtime",
@@ -219,9 +219,9 @@
     {
       "id": "terraria-managed-exe-distro-mono",
       "softwareId": "terraria-server",
-      "versionMin": "1.4.4.9",
+      "versionMin": "1.4.2.3",
       "versionMax": "1.4.6.2",
-      "checkedVersions": ["1.4.4.9", "1.4.6.1", "1.4.6.2"],
+      "checkedVersions": ["1.4.2.3", "1.4.4.9", "1.4.6.1", "1.4.6.2"],
       "runtimeType": "mono",
       "runtimeVersion": "distribution mono-runtime",
       "runtimeDetail": "Linux/TerrariaServer.exe is a managed .NET Framework 4 assembly (CLR header ILONLY, no 32-bit requirement, metadata v4.0.30319).",
@@ -232,26 +232,26 @@
       "supportedArchs": ["arm64", "x86_64"],
       "nativeDependencies": [
         {
-          "name": "mono-runtime (distribution package)",
+          "name": "mono-runtime and Mono class library packages (distribution packages)",
           "archs": ["arm64"],
-          "note": "arm64 packages exist in Debian 13 and Ubuntu 24.04; the app has no way to install them yet."
+          "note": "mono-runtime, libmono-system-runtime-serialization4.0-cil, libmono-system-data4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libmono-system-windows-forms4.0-cil, libmono-windowsbase4.0-cil: arm64 packages in Debian 13 and Ubuntu 24.04, installed by the app with apt when a Terraria server exists."
         },
         {
           "name": "Linux/lib64 native libraries (libGNS_Wrapper, libSDL3, libFNA3D, libFAudio, libssl 1.1, ...)",
           "archs": ["x86_64"],
-          "note": "Only x86-64 copies ship; whether the server needs any of them at startup is unknown."
+          "note": "Only x86-64 copies ship and none is downloaded: with -nogns the dedicated server starts without libGNS_Wrapper, and it loads no other native library at startup (Debian 13 arm64, Mono 6.12, 1.4.2.3 and 1.4.6.2)."
         }
       ],
       "minMemoryMb": null,
       "status": "Unverified",
-      "reason": "The managed TerrariaServer.exe could in principle run under an arm64 Mono, but nobody has shown it works and its bundled native libraries are x86-64 only. Mono itself can be installed in the Linux environment, but the Terraria server files cannot be installed on ARM64 (the official Linux package is x86-64).",
+      "reason": "The managed TerrariaServer.exe, FNA.dll (and OpenNAT.dll in 1.4.6) from the official Linux package run under Debian 13's arm64 Mono 6.12 with -nogns: 1.4.2.3 and 1.4.6.2 created a world, listened on the port and saved on exit on a Debian 13 arm64 machine (not a phone, not under PRoot). Only those files are downloaded; the bundled Mono class libraries and x86-64 natives are left out. Not yet verified on a phone.",
       "sources": [
         "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
         "https://packages.debian.org/trixie/mono-runtime",
         "https://packages.ubuntu.com/noble/mono-runtime",
         "https://list.winehq.org/hyperkitty/list/wine-announce@list.winehq.org/message/EMABHOIJQFNXMMTM3YYI6UIN3AL5533P/"
       ],
-      "lastVerified": "2026-12-19"
+      "lastVerified": "2026-12-20"
     }
   ],
   "versionMatching": {

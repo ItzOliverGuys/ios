@@ -89,6 +89,8 @@ class ArchiveExtractor(
         return when (format) {
             ArchiveFormat.TAR_GZ -> extractTarGz(archive, root, control, onProgress)
             ArchiveFormat.ZIP -> extractZip(archive, root, control, onProgress)
+            // Fetched entry by entry with range requests, never as a whole archive.
+            ArchiveFormat.ZIP_ENTRIES -> throw IOException("Files from zip are not extracted from a downloaded archive")
         }
     }
 

@@ -144,9 +144,13 @@ object ReadinessEngine {
         val software = input.installed.filter { it.component == softwareComponent }
             .let { list -> input.softwareVersion?.let { v -> list.firstOrNull { it.version == v } } ?: list.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) } }
         checks += when {
+            input.software == ServerSoftware.TERRARIA && software != null -> ReadinessCheck(
+                "software", "Terraria ${software.version}", CheckStatus.PASSED,
+                "Server files installed (TerrariaServer.exe and FNA.dll from the official Linux package, run with Mono).",
+            )
             input.software == ServerSoftware.TERRARIA -> ReadinessCheck(
-                "software", "Terraria server", CheckStatus.UNSUPPORTED,
-                "terraria.org publishes the Linux server for x86-64 only (TerrariaServer.bin.x86_64 and x86-64 libraries), so it cannot be installed on ARM64.",
+                "software", "Terraria ${input.softwareVersion ?: ""}".trim(), CheckStatus.MISSING,
+                "Server files not installed. Install them in Profile → Installations.",
             )
             software != null -> ReadinessCheck("software", "tModLoader ${software.version}", CheckStatus.PASSED, "Installed (${software.architecture}).")
             else -> ReadinessCheck("software", "tModLoader ${input.softwareVersion ?: ""}".trim(), CheckStatus.MISSING, "Not installed. Install it in Profile → Installations.")

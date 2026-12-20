@@ -210,40 +210,50 @@ object TModLoaderSource : CatalogSource {
 }
 
 /**
- * Terraria dedicated server packages listed by terraria.org. The Linux folder of these packages
- * holds TerrariaServer.bin.x86_64 (a Mono bundle) and x86-64 libraries, so they are listed but
- * never offered for install on ARM64.
+ * Terraria dedicated server packages from terraria.org. terraria.org's own list names only the
+ * newest package, so the versions known to be served ([TerrariaServerPackage.KNOWN_VERSIONS])
+ * are offered too. Only the managed Linux files are downloaded, by range, and run with the
+ * distribution's Mono; the x86-64 launcher and libraries in the package are never used.
  */
 object TerrariaSource : CatalogSource {
     override val component = ComponentId.TERRARIA_SERVER
     const val NAMES = "https://terraria.org/api/get/dedicated-servers-names"
-    const val DOWNLOAD = "https://terraria.org/api/download/pc-dedicated-server/"
-    const val REASON =
-        "The official Linux server is TerrariaServer.bin.x86_64 (a Mono bundle for x86-64) with x86-64 libraries in lib64 " +
-            "(ELF machine x86-64, checked in 1.4.6.2). terraria.org publishes no ARM64 build, so it cannot run here."
+    const val PLATFORM_NOTE =
+        "Managed Linux files only (TerrariaServer.exe, FNA.dll and their configs, OpenNAT.dll when present), run with the " +
+            "distribution's Mono. The package's TerrariaServer.bin.x86_64 and lib64 are x86-64 and are not downloaded."
 
-    override fun fetch(http: HttpClient): List<RemoteArtifact> =
-        parseNames(http.getText(NAMES)).map { it.copy(sizeBytes = http.contentLength(it.url)) }
-
-    fun parseNames(json: String): List<RemoteArtifact> {
-        val names = JSONArray(json)
-        return (0 until names.length()).map { names.getString(it) }.distinct().mapNotNull { name ->
-            val digits = Regex("""^terraria-server-(\d{3,5})\.zip$""").matchEntire(name)?.groupValues?.get(1) ?: return@mapNotNull null
-            RemoteArtifact(
-                component = component,
-                version = digits.toCharArray().joinToString("."),
-                architecture = "x86-64",
-                url = DOWNLOAD + name,
-                sizeBytes = null,
-                checksum = null,
-                format = ArchiveFormat.ZIP,
-                sourceName = "terraria.org",
-                sourcePage = "https://terraria.org/",
-                platformNote = "Linux build: TerrariaServer.bin.x86_64 + lib64 (x86-64)",
-                notInstallableReason = REASON,
-            )
-        }.sortedWith { a, b -> VersionOrder.compare(b.version, a.version) }
+    override fun fetch(http: HttpClient): List<RemoteArtifact> {
+        // The live list is only a hint for versions newer than the known ones; it may fail.
+        val listed = runCatching { parseNames(http.getText(NAMES)) }.getOrDefault(emptyList())
+        return merge(listed)
     }
+
+    /** Versions named by terraria.org's list. */
+    fun parseNames(json: String): List<String> {
+        val names = JSONArray(json)
+        return (0 until names.length()).mapNotNull { TerrariaServerPackage.versionOfFileName(names.getString(it)) }.distinct()
+    }
+
+    /** Known versions plus any newer one the live list names, newest first. */
+    fun merge(listed: List<String>): List<RemoteArtifact> =
+        (TerrariaServerPackage.KNOWN_VERSIONS + listed).distinct()
+            .sortedWith { a, b -> VersionOrder.compare(b, a) }
+            .map(::artifact)
+
+    fun artifact(version: String): RemoteArtifact = RemoteArtifact(
+        component = component,
+        version = version,
+        architecture = "any (Mono)",
+        url = TerrariaServerPackage.url(version),
+        // The zip's size is not what is downloaded; the real total is read from its central
+        // directory when the install starts. Integrity: CRC-32 of every file from the zip.
+        sizeBytes = null,
+        checksum = null,
+        format = ArchiveFormat.ZIP_ENTRIES,
+        sourceName = "terraria.org",
+        sourcePage = "https://terraria.org/",
+        platformNote = PLATFORM_NOTE,
+    )
 }
 
 internal val GITHUB_HEADERS = mapOf("Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28")

@@ -90,10 +90,12 @@ class TestServer : AutoCloseable {
         val extra = LinkedHashMap<String, String>()
         res.etag?.let { extra["ETag"] = it }
         var start = 0L
+        var endExclusive = bytes.size.toLong()
         var status = 200
         if (res.supportsRange) {
             extra["Accept-Ranges"] = "bytes"
-            val m = range?.let { Regex("bytes=(\\d+)-").matchEntire(it) }
+            // "bytes=a-" (resume) and "bytes=a-b" (ranged zip reads).
+            val m = range?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
             if (m != null) {
                 start = m.groupValues[1].toLong()
                 if (start >= bytes.size) {
@@ -103,10 +105,11 @@ class TestServer : AutoCloseable {
                     return
                 }
                 status = 206
-                extra["Content-Range"] = "bytes $start-${bytes.size - 1}/${bytes.size}"
+                endExclusive = m.groupValues[2].toLongOrNull()?.let { minOf(it + 1, bytes.size.toLong()) } ?: bytes.size.toLong()
+                extra["Content-Range"] = "bytes $start-${endExclusive - 1}/${bytes.size}"
             }
         }
-        val length = bytes.size - start
+        val length = endExclusive - start
         respond(status, extra, length)
         if (method == "HEAD") {
             out.flush()
@@ -120,7 +123,7 @@ class TestServer : AutoCloseable {
                 null
             }
         }
-        val end = if (cut != null) minOf(bytes.size.toLong(), start + cut) else bytes.size.toLong()
+        val end = if (cut != null) minOf(endExclusive, start + cut) else endExclusive
         out.write(bytes, start.toInt(), (end - start).toInt())
         out.flush()
     }

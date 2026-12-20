@@ -56,6 +56,12 @@ data class Checksum(val algorithm: ChecksumAlgorithm, val hex: String) {
 enum class ArchiveFormat(val label: String) {
     TAR_GZ("tar.gz"),
     ZIP("zip"),
+
+    /**
+     * Selected files of a zip, fetched with HTTP range requests and checked against the CRC-32
+     * the zip lists (Terraria's server package, see [TerrariaServerPackage]).
+     */
+    ZIP_ENTRIES("files from zip"),
 }
 
 /** Why something can or cannot be installed, decided from real metadata and the device. */

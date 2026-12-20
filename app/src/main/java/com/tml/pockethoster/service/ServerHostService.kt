@@ -25,6 +25,7 @@ import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
@@ -35,6 +36,13 @@ import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.linux.ProotEnvironment
 import com.tml.pockethoster.linux.ProotRunner
 import com.tml.pockethoster.linux.TmlLinuxLaunch
+import com.tml.pockethoster.linux.TerrariaLinuxLaunch
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
+import com.tml.pockethoster.linux.DpkgDatabase
+import com.tml.pockethoster.install.ComponentId
+import com.tml.pockethoster.install.VersionOrder
+import com.tml.pockethoster.data.ServerCopySpec
 import com.tml.pockethoster.runtime.TmlPackageManager
 import java.io.File
 import java.io.FileWriter
@@ -86,6 +94,7 @@ class ServerHostService : Service() {
     @Volatile private var lastExitCode: Int? = null
     @Volatile private var hasRestartCommand: Boolean = false
     @Volatile private var activePort: Int = 0
+    @Volatile private var activeSoftware: ServerSoftware = ServerSoftware.TMODLOADER
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -231,10 +240,9 @@ class ServerHostService : Service() {
     private fun runOnce(serverId: String): Int? {
         val server = ServerRepository(filesDir).loadServer(serverId)
             ?: return fail("Server profile disappeared before launch.")
-        if (server.software != ServerSoftware.TMODLOADER) {
-            return fail("The Linux engine runs tModLoader servers. Vanilla Terraria servers cannot be started yet.")
-        }
         activePort = server.world.port
+        activeSoftware = server.software
+        if (server.software == ServerSoftware.TERRARIA) return runTerrariaOnce(server)
 
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
@@ -341,6 +349,121 @@ class ServerHostService : Service() {
     }
 
     /**
+     * Vanilla Terraria: the server's own copy of TerrariaServer.exe (and FNA.dll, configs,
+     * OpenNAT.dll) run by the distribution's Mono with -nogns. See [TerrariaLinuxLaunch].
+     */
+    private fun runTerrariaOnce(server: com.tml.pockethoster.domain.ServerConfig): Int? {
+        val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
+        val environment = LinuxTools.environment(this, distro)
+        (ProotRunner.availability(environment, LinuxTools.abis()) as? ProotAvailability.Unavailable)?.let {
+            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+        }
+        val monoSet = DependencySets.get(distro, DependencySetId.MONO)
+            ?: return fail("Mono packages are not defined for ${distro.displayName}.")
+        val dpkg = runCatching { DpkgDatabase.read(environment.rootfs) }.getOrNull()
+        val missingMono = dpkg?.let { DependencySets.missing(monoSet, it) } ?: monoSet.packageNames
+        if (missingMono.isNotEmpty()) {
+            return fail("Mono is not installed in ${distro.displayName} (missing: ${missingMono.joinToString()}). Install \"${monoSet.id.title}\" in Profile → Installations.")
+        }
+        val mono = dpkg?.get("mono-runtime")
+
+        val layout = InstallLayout(filesDir)
+        val installedTerraria = ManifestStore(layout).loadAll()
+            .filter { it.component == ComponentId.TERRARIA_SERVER && File(filesDir, it.relativePath).isDirectory }
+        val terraria = (server.version?.let { v -> installedTerraria.firstOrNull { it.version == v } }
+            ?: installedTerraria.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) })
+            ?: return fail(
+                "Terraria ${server.version ?: ""} server files are not installed. Install them in Profile → Installations.".replace("  ", " "),
+            )
+        if (server.version != null && terraria.version != server.version) {
+            appendLine("$APP Terraria ${server.version} is not installed; using the installed ${terraria.version}.", isError = true)
+        }
+
+        val copier = TmlServerCopier(filesDir, spec = ServerCopySpec.TERRARIA)
+        val marker = copier.readMarker(server.id)
+        if (!copier.isCopyPresent(server.id) || marker?.version != terraria.version) {
+            appendLine("$APP Copying the Terraria ${terraria.version} server files into this server's folder…", isError = false)
+            updateState(ServerRunState.STARTING, "Copying Terraria…")
+            try {
+                val copied = copier.copy(server.id, terraria.version, File(filesDir, terraria.relativePath), isCancelled = { forceStopped.get() }) { p ->
+                    updateState(ServerRunState.STARTING, "Copying Terraria · ${p.percent}%")
+                }
+                appendLine("$APP Copied ${copied.files} files (${copied.bytes / MIB} MB): ${copied.entries.joinToString(", ")}.", isError = false)
+            } catch (e: NotEnoughSpaceException) {
+                return fail(e.message ?: "Not enough free space")
+            } catch (e: com.tml.pockethoster.data.CopyCancelledException) {
+                return null
+            }
+            if (forceStopped.get()) return null
+        } else {
+            appendLine("$APP Using this server's own Terraria ${marker.version} files.", isError = false)
+        }
+
+        ServerRuntimePaths.worldsDir(filesDir, server.id).mkdirs()
+        ServerRuntimePaths.logsDir(filesDir, server.id).mkdirs()
+        val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TerrariaLinuxLaunch.SERVER_GUEST_DIR)
+        val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
+        val totalRam = LinuxTools.totalRam(this)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
+        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb)
+        appendLine(
+            "$APP ${distro.displayName} · Mono ${mono?.version ?: "?"} (${mono?.architecture ?: "?"}) · Terraria ${terraria.version} · ${environment.rootfs.name}",
+            isError = false,
+        )
+        appendLine(
+            "$APP RAM allocation: ${MemoryAllocation.label(memoryMb)} " +
+                "(${if (server.memoryLimitMb == null) "automatic" else "set in Server settings"}; Mono max-heap-size ${memoryMb}m)" +
+                (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
+            isError = false,
+        )
+        val worldExists = File(ServerRuntimePaths.worldsDir(filesDir, server.id), "${TerrariaServerConfigGenerator.worldFileName(server)}.wld").isFile
+        appendLine(
+            "$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}" +
+                if (worldExists) "" else " · not created yet, Terraria generates it now (this takes a while)",
+            isError = false,
+        )
+        appendLine("$APP Config: ${config.name}", isError = false)
+        appendLine("$APP Guest command: ${invocation.guestCommand.joinToString(" ")}", isError = false)
+        if (forceStopped.get()) return null
+
+        killLeftoverFromPidFile()
+        environment.tmpDir.mkdirs()
+        val builder = ProcessBuilder(invocation.argv).directory(environment.tmpDir)
+        builder.environment().clear()
+        builder.environment().putAll(invocation.processEnv)
+        val started = try {
+            builder.start()
+        } catch (e: Exception) {
+            return fail("Could not start PRoot: ${e.message ?: e.javaClass.simpleName}")
+        }
+        process = started
+        processPid = pidOf(started)
+        stdin = OutputStreamWriter(started.outputStream, Charsets.UTF_8)
+        writePidFile(processPid)
+        updateState(ServerRunState.STARTING, if (worldExists) "Starting Terraria…" else "Generating the world…")
+        updateNotification(server.name, "Starting · port ${server.world.port}")
+
+        val outPump = pump(started.inputStream, isError = false)
+        val errPump = pump(started.errorStream, isError = true)
+        val exit = started.waitFor()
+        outPump.join(3_000)
+        errPump.join(3_000)
+        killProcessTree()
+        process = null
+        processPid = null
+        runCatching { stdin?.close() }
+        stdin = null
+        pidFile().delete()
+        appendLine("$APP Server process exited with code $exit.", isError = exit != 0 && currentState != ServerRunState.STOPPING)
+        if (exit == 0 && currentState == ServerRunState.STARTING && !forceStopped.get() && !restartRequested.get()) {
+            // Terraria exits with 0 after "Server crash: …" too; never report that as a clean stop.
+            lastExitCode = exit
+            return fail("Terraria exited before it finished starting (see the lines above).")
+        }
+        return exit
+    }
+
+    /**
      * Runs [TmlLinuxLaunch.diagnosticScript] in the server's guest (same binds) and copies its
      * output to the console. A failure here never blocks the launch.
      */
@@ -402,7 +525,12 @@ class ServerHostService : Service() {
                     if (TmlLinuxLaunch.isPreloadFailure(line)) {
                         appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
                     }
-                    if (ConsoleOutput.isServerStartedLine(line) && currentState == ServerRunState.STARTING) {
+                    val ready = if (activeSoftware == ServerSoftware.TERRARIA) {
+                        TerrariaLinuxLaunch.isReadyLine(line) || ConsoleOutput.isServerStartedLine(line)
+                    } else {
+                        ConsoleOutput.isServerStartedLine(line)
+                    }
+                    if (ready && currentState == ServerRunState.STARTING) {
                         updateState(ServerRunState.RUNNING, "Running on port $activePort")
                         updateNotification(activeServerName ?: "Server", "Running · port $activePort")
                     }
@@ -619,7 +747,7 @@ class ServerHostService : Service() {
     private fun ensureNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(CHANNEL_ID, "Dedicated Server Hosting", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Keeps the tModLoader dedicated server (Linux engine) running in the background."
+            description = "Keeps the dedicated server (Linux engine) running in the background."
         }
         manager.createNotificationChannel(channel)
     }

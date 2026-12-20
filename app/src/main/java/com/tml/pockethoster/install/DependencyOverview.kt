@@ -59,12 +59,27 @@ object DependencyOverview {
         records: List<DependencyRecord>,
         jobs: List<InstallJob>,
         packageInstall: ProotAvailability,
+        /** True while a vanilla Terraria server exists (or is being created). */
+        hasVanillaServer: Boolean = true,
     ): List<DependencyLine> {
         val distros = installed.filter { it.component.category == ComponentCategory.LINUX_DISTRIBUTION }.map { it.component }.distinct()
         return distros.flatMap { distro ->
             val db = distroPackages[distro] ?: DpkgDatabase.EMPTY
-            DependencySets.forDistro(distro).map { set -> line(set, db, records, jobs, packageInstall) }
+            DependencySets.forDistro(distro)
+                .filter { set -> showSet(set, hasVanillaServer, db, jobs) }
+                .map { set -> line(set, db, records, jobs, packageInstall) }
         }
+    }
+
+    /**
+     * Mono is only for vanilla Terraria: its line shows while a Terraria server exists, or when
+     * some of its packages are installed or a job for it exists (so it can still be seen and
+     * retried). Every other set always shows.
+     */
+    fun showSet(set: DependencySet, hasVanillaServer: Boolean, db: DpkgDatabase, jobs: List<InstallJob>): Boolean {
+        if (set.id != com.tml.pockethoster.linux.DependencySetId.MONO || hasVanillaServer) return true
+        if (set.packageNames.any { db.isInstalled(it) }) return true
+        return jobs.any { it.isDependency && it.component == set.distro && it.dependencySet == set.id.id }
     }
 
     fun line(

@@ -136,9 +136,63 @@ class InstallationManagerTest {
         assertTrue(m.enqueue(debian(), Compatibility.Incompatible("no")) is EnqueueResult.NotInstallable)
         val unverifiable = debian().copy(checksum = null, sizeBytes = null)
         assertTrue(m.enqueue(unverifiable, Compatibility.Compatible) is EnqueueResult.NotInstallable)
-        val terraria = TerrariaSource.parseNames("""["terraria-server-1462.zip"]""").single()
-        assertTrue(m.enqueue(terraria, Compatibility.Compatible) is EnqueueResult.NotInstallable)
+        val noBuild = debian().copy(notInstallableReason = "no arm64 build")
+        assertTrue(m.enqueue(noBuild, Compatibility.Compatible) is EnqueueResult.NotInstallable)
         assertTrue(m.jobs().isEmpty())
+    }
+
+    private fun terrariaZip(): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            listOf(
+                "1462/Linux/FNA.dll" to ByteArray(40_000) { 2 },
+                "1462/Linux/FNA.dll.config" to "<configuration/>".toByteArray(),
+                "1462/Linux/System.dll" to ByteArray(30_000) { 4 },
+                "1462/Linux/TerrariaServer.exe" to ByteArray(300_000) { (it % 97).toByte() },
+                "1462/Windows/TerrariaServer.exe" to ByteArray(10) { 1 },
+            ).forEach { (name, bytes) ->
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun terrariaInstallsOnlyTheManagedFilesByRange() {
+        val m = manager()
+        val url = server.put("/terraria-server-1462.zip", terrariaZip())
+        val artifact = TerrariaSource.artifact("1.4.6.2").copy(url = url)
+        val job = (m.enqueue(artifact, CompatibilityChecker.evaluate(artifact, ARM64_DEVICE)) as EnqueueResult.Enqueued).job
+        assertEquals(true, job.rangeSupported)
+        val phases = mutableListOf<JobPhase>()
+        m.addListener { if (phases.lastOrNull() != it.phase) phases += it.phase }
+        val done = m.run(job.id)
+        assertEquals(JobPhase.COMPLETED, done.phase)
+        assertEquals(listOf(JobPhase.DOWNLOADING, JobPhase.VERIFYING, JobPhase.INSTALLING, JobPhase.COMPLETED), phases)
+        assertEquals(done.totalBytes, done.downloadedBytes)
+        val dir = layout.installDir(ComponentId.TERRARIA_SERVER, "1.4.6.2")
+        assertEquals(setOf("TerrariaServer.exe", "FNA.dll", "FNA.dll.config"), dir.list()!!.toSet())
+        assertEquals(300_000L, File(dir, "TerrariaServer.exe").length())
+        val installed = m.installed().single()
+        assertEquals(ComponentId.TERRARIA_SERVER, installed.component)
+        assertEquals("software/terraria/1.4.6.2", installed.relativePath)
+        assertTrue(temporaryFiles().isEmpty())
+        assertTrue(server.rangeHeaders.all { it != null })
+    }
+
+    @Test
+    fun terrariaPackageWithoutTheExeFailsCleanly() {
+        val m = manager()
+        val url = server.put("/bad.zip", Fixtures.zip("1462/Linux/FNA.dll" to ByteArray(10) { 1 }))
+        val artifact = TerrariaSource.artifact("1.4.6.2").copy(url = url)
+        val job = (m.enqueue(artifact, Compatibility.Compatible) as EnqueueResult.Enqueued).job
+        val done = m.run(job.id)
+        assertEquals(JobPhase.FAILED, done.phase)
+        assertTrue(done.error!!, done.error!!.contains("Linux/TerrariaServer.exe"))
+        assertTrue(m.installed().isEmpty())
+        assertTrue(temporaryFiles().isEmpty())
     }
 
     @Test

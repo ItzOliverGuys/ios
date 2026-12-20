@@ -1032,6 +1032,7 @@ private fun NetworkPage(
     var maxPlayersText by rememberSaveable(server.id) { mutableStateOf(server.world.maxPlayers.toString()) }
     var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
     var password by rememberSaveable(server.id) { mutableStateOf(server.password) }
+    var motd by rememberSaveable(server.id) { mutableStateOf(server.motd) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     val maxPlayers = maxPlayersText.trim().toIntOrNull()
@@ -1040,18 +1041,20 @@ private fun NetworkPage(
     val port = portText.trim().toIntOrNull()
     val portIssue = port?.let(ServerConfigValidator::validatePort) ?: ValidationIssue.PORT_OUT_OF_RANGE
     val passwordIssue = ServerConfigValidator.validatePassword(password)
+    val motdIssue = ServerConfigValidator.validateMotd(motd.trim())
     SettingsSubPage(
         title = stringResource(R.string.ss_row_network),
         onBack = onBack,
         saving = saver.saving,
         saveFailed = saver.failed,
         onSave = {
-            if (maxPlayers == null || port == null || maxPlayersIssue != null || portIssue != null || passwordIssue != null) {
+            if (maxPlayers == null || port == null || maxPlayersIssue != null || portIssue != null || passwordIssue != null || motdIssue != null) {
                 showErrors = true
             } else {
                 saver.save {
                     repository.updateServer(server.id, server.toDraft(maxPlayers = maxPlayers, port = port))
                     repository.setPassword(server.id, password)
+                    repository.setMotd(server.id, motd)
                 }
             }
         },
@@ -1119,6 +1122,23 @@ private fun NetworkPage(
                 { ValidationMessage(issueMessage(passwordIssue)) }
             } else {
                 { Text(stringResource(R.string.ss_password_hint)) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = motd,
+            onValueChange = {
+                motd = it
+                showErrors = false
+            },
+            label = { Text(stringResource(R.string.ss_motd_label)) },
+            singleLine = true,
+            enabled = !saver.saving,
+            isError = showErrors && motdIssue != null,
+            supportingText = if (showErrors && motdIssue != null) {
+                { ValidationMessage(issueMessage(motdIssue)) }
+            } else {
+                { Text(stringResource(R.string.ss_motd_hint)) }
             },
             modifier = Modifier.fillMaxWidth(),
         )

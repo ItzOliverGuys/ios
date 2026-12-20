@@ -27,7 +27,7 @@ class InstallationsOverviewTest {
         CatalogEntry(ComponentId.DEBIAN_13, listOf(artifact(ComponentId.DEBIAN_13, "13.9+20261201"))),
         CatalogEntry(ComponentId.UBUNTU_24_04, emptyList(), error = "HTTP 503 from cdimage.ubuntu.com"),
         CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(artifact(ComponentId.DOTNET_RUNTIME, "8.0.34", "8.0", eol = true))),
-        CatalogEntry(ComponentId.TERRARIA_SERVER, TerrariaSource.parseNames("""["terraria-server-1462.zip"]""")),
+        CatalogEntry(ComponentId.TERRARIA_SERVER, TerrariaSource.merge(emptyList())),
         CatalogEntry(
             ComponentId.TMODLOADER_SERVER,
             listOf(artifact(ComponentId.TMODLOADER_SERVER, "2026.11.2.1", prerelease = true), artifact(ComponentId.TMODLOADER_SERVER, "2026.10.3.1")),
@@ -85,12 +85,14 @@ class InstallationsOverviewTest {
     }
 
     @Test
-    fun terrariaIsListedButNeverInstallable() {
+    fun terrariaIsInstallableAndUnverified() {
         val terraria = lines()["terraria"]!!
-        assertEquals(LineStatus.NOT_COMPATIBLE, terraria.status)
-        assertEquals("Not compatible with ARM64", terraria.statusText)
-        assertTrue(terraria.actions.isEmpty())
+        assertEquals(LineStatus.NOT_INSTALLED, terraria.status)
+        assertEquals(setOf(LineAction.INSTALL), terraria.actions)
         assertEquals("1.4.6.2", terraria.displayVersion)
+        assertEquals("1.4.6.2", terraria.latest!!.version)
+        assertTrue(terraria.compatibility is Compatibility.Unverified)
+        assertEquals(TerrariaServerPackage.KNOWN_VERSIONS, terraria.versions.map { it.version })
     }
 
     @Test

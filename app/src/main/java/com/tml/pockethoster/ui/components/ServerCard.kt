@@ -101,6 +101,7 @@ fun ServerCard(
     modifier: Modifier = Modifier,
 ) {
     val isTml = server.software == ServerSoftware.TMODLOADER
+    val hostable = server.software.hostable
     val copying = copyState as? ServerCopyUi.Copying
     val status = ServerCardStatus.of(runState)
     val statusDotColor = when {
@@ -113,10 +114,11 @@ fun ServerCard(
     val readinessHint: String? = when {
         runState == ServerRunState.ERROR -> stringResource(R.string.status_error)
         status != ServerCardStatus.OFFLINE -> null
-        copying != null -> stringResource(R.string.server_copying_tml, copying.percent)
-        !isTml -> stringResource(R.string.runtime_unavailable)
+        copying != null -> stringResource(if (isTml) R.string.server_copying_tml else R.string.server_copying_terraria, copying.percent)
+        !hostable -> stringResource(R.string.runtime_unavailable)
         !linuxReady -> stringResource(R.string.runtime_linux_needed)
-        copyState == ServerCopyUi.Present || hasTmlInstalled -> null
+        // Vanilla Terraria's server files are copied in on the first Start when missing.
+        !isTml || copyState == ServerCopyUi.Present || hasTmlInstalled -> null
         else -> stringResource(R.string.runtime_tml_needed)
     }
     val controls = RunControls.of(runState, isThisServer = true)
@@ -175,7 +177,7 @@ fun ServerCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                if (isTml && status != ServerCardStatus.OFFLINE) {
+                if (hostable && status != ServerCardStatus.OFFLINE) {
                     Surface(
                         onClick = onOpenConsole,
                         shape = RoundedCornerShape(50),
@@ -205,7 +207,7 @@ fun ServerCard(
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                 }
-                if (isTml && controls.showForceStop) {
+                if (hostable && controls.showForceStop) {
                     ForceStopPill(onClick = { confirmForce = true })
                 }
             }
@@ -240,7 +242,7 @@ fun ServerCard(
                     }
                 }
             }
-            if (isTml && controls.showProgress) {
+            if (hostable && controls.showProgress) {
                 Spacer(modifier = Modifier.height(8.dp))
                 RunProgressLine(runState)
             }
@@ -279,7 +281,7 @@ fun ServerCard(
                     }
                     controls.showStart -> Button(
                         onClick = onStart,
-                        enabled = isTml && startEnabled && copying == null,
+                        enabled = hostable && startEnabled && copying == null,
                         modifier = Modifier.weight(1f).height(40.dp),
                         contentPadding = compact,
                         colors = ButtonDefaults.buttonColors(
@@ -301,7 +303,7 @@ fun ServerCard(
                         Text(stringResource(R.string.status_stopping), maxLines = 1)
                     }
                 }
-                if (isTml) {
+                if (hostable) {
                     CardIconButton(Icons.Outlined.Terminal, stringResource(R.string.action_console), onOpenConsole)
                 }
                 CardIconButton(Icons.Outlined.FolderOpen, stringResource(R.string.files_shortcut), onOpenFiles)

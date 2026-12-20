@@ -7,8 +7,8 @@ enum class DependencySetId(val id: String, val title: String) {
     /** Libraries .NET 8 needs (ICU, OpenSSL, zlib, C/C++ runtime, CA certificates, time zones). */
     DOTNET8("dotnet8-deps", ".NET 8 dependencies"),
 
-    /** The Mono runtime, only for investigating Terraria's managed TerrariaServer.exe. */
-    MONO("mono-runtime", "Mono runtime"),
+    /** The Mono runtime and class libraries that vanilla Terraria's TerrariaServer.exe needs. */
+    MONO("mono-runtime", "Mono runtime for Terraria"),
     ;
 
     companion object {
@@ -72,6 +72,22 @@ object DependencySets {
         PackageSpec("zlib1g", "zlib compression", "/usr/lib/aarch64-linux-gnu/libz.so.1"),
     )
 
+    /**
+     * What TerrariaServer.exe references (mscorlib, System, System.Core, System.Xml,
+     * System.Runtime.Serialization, System.Data via Newtonsoft.Json, System.Xml.Linq,
+     * System.Drawing, System.Windows.Forms, WindowsBase); mono-runtime brings the core ones.
+     * System.Windows.Forms pulls in libgdiplus.
+     */
+    private fun monoPackages(version: String) = listOf(
+        PackageSpec("mono-runtime", "Mono $version runtime", "/usr/bin/mono"),
+        PackageSpec("libmono-system-runtime-serialization4.0-cil", "System.Runtime.Serialization (Newtonsoft.Json, favorites.json)"),
+        PackageSpec("libmono-system-data4.0-cil", "System.Data (Newtonsoft.Json)"),
+        PackageSpec("libmono-system-xml-linq4.0-cil", "System.Xml.Linq"),
+        PackageSpec("libmono-system-drawing4.0-cil", "System.Drawing (referenced by TerrariaServer.exe)"),
+        PackageSpec("libmono-system-windows-forms4.0-cil", "System.Windows.Forms (referenced by TerrariaServer.exe)"),
+        PackageSpec("libmono-windowsbase4.0-cil", "WindowsBase (world loading)"),
+    )
+
     val ALL: List<DependencySet> = listOf(
         DependencySet(
             DependencySetId.DOTNET8, ComponentId.DEBIAN_13, dotnetPackages("libicu76", 76),
@@ -84,16 +100,17 @@ object DependencySets {
             "Microsoft's Ubuntu 24.04 list, with tzdata and ca-certificates added.",
         ),
         DependencySet(
-            DependencySetId.MONO, ComponentId.DEBIAN_13,
-            listOf(PackageSpec("mono-runtime", "Mono 6.12 runtime (for the Terraria investigation only)", "/usr/bin/mono")),
-            listOf("https://packages.debian.org/trixie/mono-runtime"),
-            "mono-runtime 6.12.0.199+dfsg-6 is built for arm64 in Debian 13. Terraria's server still cannot be installed (x86-64 only).",
+            DependencySetId.MONO, ComponentId.DEBIAN_13, monoPackages("6.12"),
+            listOf("https://packages.debian.org/trixie/mono-runtime", "https://packages.debian.org/trixie/libmono-system-windows-forms4.0-cil"),
+            "Mono 6.12.0.199 (arm64) from Debian 13. TerrariaServer.exe 1.4.2.3 and 1.4.6.2 ran with exactly these packages " +
+                "(apt --no-install-recommends) on Debian 13 arm64; fewer was not enough (World loading needs WindowsBase, " +
+                "favorites and localization need System.Runtime.Serialization and System.Data).",
         ),
         DependencySet(
-            DependencySetId.MONO, ComponentId.UBUNTU_24_04,
-            listOf(PackageSpec("mono-runtime", "Mono 6.8 runtime (for the Terraria investigation only)", "/usr/bin/mono")),
+            DependencySetId.MONO, ComponentId.UBUNTU_24_04, monoPackages("6.8"),
             listOf("https://packages.ubuntu.com/noble/mono-runtime"),
-            "mono-runtime 6.8.0.105 is in Ubuntu 24.04's universe component for arm64. Terraria's server still cannot be installed (x86-64 only).",
+            "Mono 6.8.0.105 (arm64) from Ubuntu 24.04's universe component, same package names as Debian. Not run with Terraria " +
+                "on Ubuntu yet; new servers use Debian 13.",
         ),
     )
 

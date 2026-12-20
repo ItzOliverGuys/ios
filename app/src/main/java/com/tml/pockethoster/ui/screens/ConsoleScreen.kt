@@ -261,7 +261,7 @@ fun ConsoleScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Controls bar for THIS server only
-            if (server.software == ServerSoftware.TMODLOADER) {
+            if (server.software.hostable) {
                 ServerRunButtons(
                     state = runStatus.state,
                     isThisServer = isThisServerActive,

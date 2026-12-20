@@ -18,7 +18,12 @@ class AptDependencyInstallerTest {
     private lateinit var root: File
     private val commands = mutableListOf<List<String>>()
 
-    private val mono = DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.MONO)!!
+    // A one-package set, so apt's output is easy to fake; the real Mono set lists seven packages.
+    private val mono = DependencySet(
+        DependencySetId.MONO, ComponentId.DEBIAN_13,
+        listOf(PackageSpec("mono-runtime", "Mono runtime", "/usr/bin/mono")),
+        emptyList(), "test set",
+    )
 
     private fun stanza(name: String, state: String, arch: String = "arm64", flag: String = "ok") =
         "Package: $name\nStatus: install $flag $state\nArchitecture: $arch\nVersion: 1.0\nInstalled-Size: 10\n"

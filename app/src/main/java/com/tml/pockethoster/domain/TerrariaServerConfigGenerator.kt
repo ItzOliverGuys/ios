@@ -4,14 +4,21 @@ import java.io.File
 
 /**
  * Generates standard Terraria / tModLoader `serverconfig.txt` files from Oliver's [ServerConfig].
+ * Vanilla Terraria and tModLoader read the same keys (tModLoader adds `modpath`). With
+ * `world` naming a file that does not exist yet and `autocreate` set, the first Start generates
+ * the world with the saved name, size, difficulty and seed.
  */
 object TerrariaServerConfigGenerator {
+    /** The world's file name without ".wld": its name with characters files cannot hold replaced. */
+    fun worldFileName(server: ServerConfig): String =
+        server.world.worldName.trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+
     fun buildConfigText(
         server: ServerConfig,
         worldsDir: File,
         modsDir: File,
     ): String {
-        val safeWorldFileName = server.world.worldName.trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+        val safeWorldFileName = worldFileName(server)
         val worldFile = File(worldsDir, "$safeWorldFileName.wld")
         val autoCreateId = when (server.world.worldSize) {
             WorldSize.SMALL -> 1
@@ -38,6 +45,9 @@ object TerrariaServerConfigGenerator {
             appendLine("maxplayers=${server.world.maxPlayers}")
             appendLine("port=${server.world.port}")
             appendLine("password=${server.password}")
+            if (server.motd.isNotBlank()) {
+                appendLine("motd=${server.motd.trim()}")
+            }
             if (server.software == ServerSoftware.TMODLOADER) {
                 appendLine("modpath=${modsDir.absolutePath}")
             }
