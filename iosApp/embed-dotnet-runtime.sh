@@ -3,7 +3,13 @@
 #  - Frameworks/: libmonosgen-2.0, its components and the System.*.Native libraries (from the Mono
 #    runtime pack that :shared downloads from nuget.org at build time; never committed).
 #  - dotnet/: the base class library assemblies from the same pack, plus PocketHost.Bootstrap.dll
-#    (the app's own managed entry point, built from iosApp/Bootstrap).
+#    (the app's own managed entry point, built from iosApp/Bootstrap) and the Microsoft packages it
+#    references (System.Security.Permissions, System.Windows.Extensions), which .NET Framework code
+#    such as Terraria's embedded Newtonsoft.Json needs and the base class library lacks.
+# Globalization data: none to copy. The .NET 10 iOS runtime packs ship no ICU data file (no
+#    icudt*.dat); on iOS CoreLib uses Apple's globalization (libSystem.Globalization.Native links
+#    the system libicucore), and the app runs invariant mode with PredefinedCulturesOnly=false by
+#    default (see tph_mono_init). This holds for both iossimulator-arm64 and ios-arm64.
 # Nothing from Terraria is bundled: the server files are downloaded from terraria.org in the app.
 set -eu
 
@@ -15,7 +21,8 @@ esac
 
 PACK="${SRCROOT}/../shared/build/mono-runtime/${RID}/runtimes/${RID}"
 APP="${TARGET_BUILD_DIR}/${WRAPPER_NAME}"
-BOOTSTRAP="${SRCROOT}/Bootstrap/bin/Release/net10.0/PocketHost.Bootstrap.dll"
+BOOTSTRAP_DIR="${SRCROOT}/Bootstrap/bin/Release/net10.0"
+BOOTSTRAP="${BOOTSTRAP_DIR}/PocketHost.Bootstrap.dll"
 
 if [ ! -d "${PACK}/native" ]; then
   echo "error: Mono runtime pack not found at ${PACK}. Run ./gradlew :shared:downloadMonoRuntimeIosSimulatorArm64 (or IosArm64)."
@@ -40,6 +47,19 @@ done
 cp -f "${PACK}"/lib/net10.0/*.dll "${APP}/dotnet/"
 cp -f "${PACK}"/native/System.Private.CoreLib.dll "${APP}/dotnet/"
 cp -f "${BOOTSTRAP}" "${APP}/dotnet/"
+# The bootstrap's package dependencies (Microsoft's, MIT). Only top-level managed assemblies of the
+# bootstrap's own build output; the runtimes/win folder (Windows-only implementations) is skipped.
+for dep in "${BOOTSTRAP_DIR}"/*.dll; do
+  case "$(basename "${dep}")" in
+    PocketHost.Bootstrap.dll) ;;
+    Terraria*|FNA*|ReLogic*) echo "error: ${dep} must not be bundled"; exit 1 ;;
+    *) cp -f "${dep}" "${APP}/dotnet/" ;;
+  esac
+done
+if [ ! -f "${APP}/dotnet/System.Security.Permissions.dll" ]; then
+  echo "error: System.Security.Permissions.dll missing from ${BOOTSTRAP_DIR} (restore/build iosApp/Bootstrap)"
+  exit 1
+fi
 
 # --- System.Private.CoreLib AOT image for the interpreter -----------------------------------
 # On Apple silicon (simulator and device) this Mono build cannot map writable+executable memory,

@@ -89,7 +89,7 @@ static void tph_mono_set_probe_dir(const char *dir) {
 
 /**
  * Starts the Mono runtime once per process in interpreter mode (no JIT; see the execution-mode note below), with invariant
- * globalization. [bcl_dir] holds System.Private.CoreLib.dll and the rest of the base class library;
+ * globalization and PredefinedCulturesOnly=false (see the globalization note below). [bcl_dir] holds System.Private.CoreLib.dll and the rest of the base class library;
  * [native_dirs] is where the System.*.Native libraries are (NATIVE_DLL_SEARCH_DIRECTORIES).
  * Returns 0 on success, -1 on failure (see tph_last_error). Safe to call again: later calls do nothing.
  */
@@ -111,9 +111,31 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
 
     /* A write to a console pipe whose reader is gone must not kill the app. */
     signal(SIGPIPE, SIG_IGN);
-    setenv("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1", 1);
 
-    const char *keys[] = { "RUNTIME_IDENTIFIER", "APP_CONTEXT_BASE_DIRECTORY", "NATIVE_DLL_SEARCH_DIRECTORIES" };
+    /*
+     * Globalization. The .NET 10 iOS runtime pack ships no ICU data file (no icudt*.dat): on iOS,
+     * System.Private.CoreLib always runs "hybrid" globalization through Apple's own APIs
+     * (libSystem.Globalization.Native references the system libicucore and NSLocale), so there is no
+     * ICU_DAT_FILE_PATH to set. The default here is invariant mode, which a dedicated server needs
+     * nothing beyond, with PredefinedCulturesOnly=false: Terraria's GameCulture static constructor
+     * creates CultureInfo("en-US"), ("zh-Hans"), ... and in invariant mode that throws
+     * CultureNotFoundException unless PredefinedCulturesOnly is false (its default follows
+     * Invariant since .NET 8). That exception surfaced as the TypeInitializationException for
+     * Terraria.Localization.LanguageManager. Setting TPH_GLOBALIZATION=native (for a CI experiment,
+     * SIMCTL_CHILD_TPH_GLOBALIZATION=native) runs Apple's hybrid globalization instead.
+     * Both the runtime properties and the environment variables are set; CoreLib reads either.
+     */
+    const char *glob_mode = getenv("TPH_GLOBALIZATION");
+    int invariant = !(glob_mode != NULL && strcmp(glob_mode, "native") == 0);
+    setenv("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", invariant ? "1" : "0", 1);
+    setenv("DOTNET_SYSTEM_GLOBALIZATION_PREDEFINED_CULTURES_ONLY", "0", 1);
+    fprintf(stderr, "[tph-mono] globalization: %s, PredefinedCulturesOnly=false\n",
+            invariant ? "invariant" : "native (Apple hybrid)");
+
+    const char *keys[] = {
+        "RUNTIME_IDENTIFIER", "APP_CONTEXT_BASE_DIRECTORY", "NATIVE_DLL_SEARCH_DIRECTORIES",
+        "System.Globalization.Invariant", "System.Globalization.PredefinedCulturesOnly",
+    };
     const char *values[] = {
 #if TARGET_OS_SIMULATOR
         "iossimulator-arm64",
@@ -122,8 +144,10 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
 #endif
         app_base_dir,
         native_dirs,
+        invariant ? "true" : "false",
+        "false",
     };
-    monovm_initialize(3, keys, values);
+    monovm_initialize((int)(sizeof(keys) / sizeof(keys[0])), keys, values);
 
     /*
      * Execution mode. MONO_AOT_MODE_INTERP_ONLY makes the runtime generate its trampolines at run

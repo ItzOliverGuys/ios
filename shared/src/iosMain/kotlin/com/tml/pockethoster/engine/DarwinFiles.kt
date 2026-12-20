@@ -35,6 +35,9 @@ class DarwinPaths(
     fun worldsDir(serverId: String): String = "$dataDir/worlds/$serverId"
     fun configFile(serverId: String): String = "$dataDir/config/$serverId.txt"
 
+    /** Terraria's own save folder (-savedirectory): favorites.json and the like. */
+    val terrariaSaveDir: String get() = "$dataDir/terraria-save"
+
     companion object {
         fun default(): DarwinPaths {
             val bundle = NSBundle.mainBundle

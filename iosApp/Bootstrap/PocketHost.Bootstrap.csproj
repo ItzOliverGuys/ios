@@ -10,9 +10,26 @@
     <TargetFramework>net10.0</TargetFramework>
     <UseAppHost>false</UseAppHost>
     <Nullable>enable</Nullable>
+    <!--
+      Only used when this assembly runs under a .NET host (local checks). On iOS the app passes the
+      same settings to the embedded runtime itself (tph_mono_init in shared/src/nativeInterop/cinterop/mono.def).
+      PredefinedCulturesOnly=false: Terraria creates CultureInfo("en-US"), ("zh-Hans") etc. in static
+      constructors, which throw in invariant mode unless this is false (the default is true since .NET 8).
+    -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <AssemblyName>PocketHost.Bootstrap</AssemblyName>
     <RootNamespace>PocketHost.Bootstrap</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <!--
+      .NET Framework code (Terraria's embedded Newtonsoft.Json 10) uses Code Access Security types
+      that mscorlib forwards to System.Security.Permissions, which is not part of the base class
+      library. Without it Newtonsoft fails (FileNotFoundException) and Terraria's language files
+      never load. Its output (with System.Windows.Extensions, its dependency) is copied next to
+      PocketHost.Bootstrap.dll and bundled by embed-dotnet-runtime.sh. Microsoft's MIT-licensed package.
+    -->
+    <PackageReference Include="System.Security.Permissions" Version="10.0.16" />
+  </ItemGroup>
 </Project>

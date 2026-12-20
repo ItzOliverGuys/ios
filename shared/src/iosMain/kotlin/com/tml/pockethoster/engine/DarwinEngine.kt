@@ -134,6 +134,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                         output.writeFd.toString(), input.readFd.toString(), "run",
                         "${paths.terrariaDir(version)}/${TerrariaServerPackageSpec.ENTRY_EXE}",
                         "-nogns", "-config", configPath,
+                        // Terraria's own files (favorites.json, logs); otherwise $HOME/.local/share/Terraria.
+                        "-savedirectory", paths.terrariaSaveDir,
                     ),
                     probeDir = paths.terrariaDir(version),
                 )
