@@ -1,5 +1,8 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.LinuxEnvironment
+import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
@@ -261,6 +264,38 @@ object LinuxSetup {
         !allInstalled -> LinuxStartGate.INSTALL_COMPONENTS
         isTModLoaderServer && !hasTModLoaderInstalled -> LinuxStartGate.INSTALL_TMODLOADER
         else -> LinuxStartGate.START
+    }
+
+    /**
+     * Checks server-specific components installed on demand from Profile → Installations (Mono for
+     * vanilla Terraria, Terraria server files, frpc for Public IP) without re-triggering the
+     * first-launch popup. Returns a (title, body) message when something is missing, else null.
+     */
+    fun missingServerRequirement(
+        server: ServerConfig,
+        installed: List<InstalledComponent>,
+        distroPackages: Map<ComponentId, DpkgDatabase>,
+    ): Pair<String, String>? {
+        val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
+        if (server.software == ServerSoftware.TERRARIA) {
+            val hasTerraria = installed.any { it.component == ComponentId.TERRARIA_SERVER }
+            val monoSet = DependencySets.get(distro, DependencySetId.MONO)
+            val db = distroPackages[distro] ?: DpkgDatabase.EMPTY
+            val missingMono = monoSet?.let { DependencySets.missing(it, db) }.orEmpty()
+            if (!hasTerraria || missingMono.isNotEmpty()) {
+                val parts = buildList {
+                    if (!hasTerraria) add("Terraria Dedicated Server")
+                    if (missingMono.isNotEmpty()) add("Mono runtime for Terraria")
+                }.joinToString(" and ")
+                return "Terraria setup incomplete" to
+                    "This server needs $parts installed first. Install them in Profile → Installations, then press Start again."
+            }
+        }
+        if (server.publicIp.enabled && installed.none { it.component == ComponentId.FRP_CLIENT }) {
+            return "frpc isn't installed" to
+                "Public IP hosting is enabled for this server, so it needs frp Tunnel Client (frpc). Install it in Profile → Installations, then press Start again."
+        }
+        return null
     }
 
     /** "1.2 GB" / "84 MB" for a byte count. */

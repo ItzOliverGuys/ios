@@ -31,17 +31,17 @@ class TerrariaLinuxLaunchTest {
         assertTrue("--cwd=/srv/server" in a)
         assertTrue("--bind=${serverDir.absolutePath}:/srv/server" in a)
         assertFalse(a.any { it.contains("/opt/dotnet") || it.contains("hide_android") || it.startsWith("LD_PRELOAD=") })
-        assertTrue("MONO_GC_PARAMS=max-heap-size=1536m" in a)
+        assertTrue("MONO_GC_PARAMS=major=marksweep,max-heap-size=1536m" in a)
         assertTrue("TERM=dumb" in a)
         assertEquals(TerrariaLinuxLaunch.guestCommand(), a.takeLast(TerrariaLinuxLaunch.guestCommand().size))
         // Guest variables come after env -i so nothing from Android leaks in.
-        assertTrue(a.indexOf("-i") < a.indexOf("MONO_GC_PARAMS=max-heap-size=1536m"))
+        assertTrue(a.indexOf("-i") < a.indexOf("MONO_GC_PARAMS=major=marksweep,max-heap-size=1536m"))
     }
 
     @Test
     fun automaticMemoryFollowsTheSharedRule() {
         val env = TerrariaLinuxLaunch.guestEnv(8 * gib, null)
-        assertEquals("max-heap-size=${MemoryAllocation.effectiveMb(null, 8 * gib)}m", env["MONO_GC_PARAMS"])
+        assertEquals("major=marksweep,max-heap-size=${MemoryAllocation.effectiveMb(null, 8 * gib)}m", env["MONO_GC_PARAMS"])
     }
 
     @Test

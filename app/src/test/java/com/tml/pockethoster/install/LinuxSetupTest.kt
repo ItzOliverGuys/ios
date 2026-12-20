@@ -1,5 +1,11 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.WorldDifficulty
+import com.tml.pockethoster.domain.WorldSettings
+import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
@@ -218,5 +224,43 @@ class LinuxSetupTest {
             includeFrp = true,
         )
         assertTrue(ready.allInstalled)
+    }
+
+    @Test
+    fun missingServerRequirementDetectsTerrariaMonoAndFrpc() {
+        val world = WorldSettings("W", WorldSize.SMALL, WorldDifficulty.NORMAL, "", 8, 7777)
+        val terrariaServer = ServerConfig("s1", "Vanilla", ServerSoftware.TERRARIA, "1.4.6.2", world, 1L)
+        val missingBoth = LinuxSetup.missingServerRequirement(terrariaServer, listOf(debian, dotnet8), emptyMap())
+        assertTrue(missingBoth!!.second.contains("Terraria Dedicated Server"))
+        assertTrue(missingBoth.second.contains("Mono runtime for Terraria"))
+
+        val withTerrariaOnly = LinuxSetup.missingServerRequirement(
+            terrariaServer,
+            listOf(debian, dotnet8, installed(ComponentId.TERRARIA_SERVER, "1.4.6.2")),
+            mapOf(ComponentId.DEBIAN_13 to withPackages(DependencySetId.DOTNET8)),
+        )
+        assertTrue(withTerrariaOnly!!.second.contains("Mono runtime for Terraria"))
+        assertFalse(withTerrariaOnly.second.contains("Terraria Dedicated Server"))
+
+        val terrariaReady = LinuxSetup.missingServerRequirement(
+            terrariaServer,
+            listOf(debian, dotnet8, installed(ComponentId.TERRARIA_SERVER, "1.4.6.2")),
+            mapOf(ComponentId.DEBIAN_13 to withPackages(DependencySetId.DOTNET8, DependencySetId.MONO)),
+        )
+        assertEquals(null, terrariaReady)
+
+        val publicTml = ServerConfig(
+            "s2", "Modded", ServerSoftware.TMODLOADER, "2026.10.3.1", world, 1L,
+            publicIp = PublicIpConfig(enabled = true, remotePort = 42713),
+        )
+        val missingFrp = LinuxSetup.missingServerRequirement(publicTml, listOf(debian, dotnet8), emptyMap())
+        assertEquals("frpc isn't installed", missingFrp!!.first)
+
+        val withFrp = LinuxSetup.missingServerRequirement(
+            publicTml,
+            listOf(debian, dotnet8, installed(ComponentId.FRP_CLIENT, "0.72.1")),
+            emptyMap(),
+        )
+        assertEquals(null, withFrp)
     }
 }

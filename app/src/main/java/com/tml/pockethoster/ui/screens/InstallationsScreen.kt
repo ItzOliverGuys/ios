@@ -63,8 +63,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
-import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.install.Bytes
 import com.tml.pockethoster.install.Compatibility
 import com.tml.pockethoster.install.DependencyLine
@@ -138,15 +136,10 @@ fun InstallationsScreen(
         action()
     }
 
-    // The Mono packages are listed only while a vanilla Terraria server exists.
-    var hasVanillaServer by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        hasVanillaServer = withContext(Dispatchers.IO) {
-            runCatching { ServerRepository(context.filesDir).loadServers().any { it.software == ServerSoftware.TERRARIA } }.getOrDefault(false)
-        }
-    }
-    val dependencyLines = remember(snapshot, hasVanillaServer) {
-        DependencyOverview.build(snapshot.installed, snapshot.distroPackages, snapshot.dependencyRecords, snapshot.jobs, snapshot.packageInstall, hasVanillaServer)
+    // Always list Mono alongside .NET 8 dependencies when a distribution is installed so
+    // users sent here from Create (before any Terraria server exists) can install Mono directly.
+    val dependencyLines = remember(snapshot) {
+        DependencyOverview.build(snapshot.installed, snapshot.distroPackages, snapshot.dependencyRecords, snapshot.jobs, snapshot.packageInstall, hasVanillaServer = true)
     }
 
     // Opening from a notification shows that job's details.

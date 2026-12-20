@@ -172,8 +172,8 @@ fun MainScreen(
     // Set once the user pressed Install in the required-components dialog: from then on, a step
     // that becomes installable (the .NET 8 dependencies once Debian 13 lands) is queued too.
     var linuxSetupRequested by rememberSaveable { mutableStateOf(false) }
-    // Shown when Start is pressed for a tModLoader server with no tModLoader package installed.
-    var showTmlMissing by remember { mutableStateOf(false) }
+    // Shown when Start is pressed for a server whose software, Mono/.NET 8 runtime, or frpc is missing.
+    var missingSetupPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
     // The "Server created" message on Home after Create; cleared when dismissed or that server starts.
     var createdNotice by remember { mutableStateOf<CreatedNotice?>(null) }
 
@@ -222,10 +222,9 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    // Mono for vanilla Terraria is required only while a Terraria server exists; frpc only while a server enables Public IP.
-    val hasVanillaServer = servers.orEmpty().any { it.software == ServerSoftware.TERRARIA }
-    val hasPublicIpServer = servers.orEmpty().any { it.publicIp.enabled }
-    val linuxSetup = remember(installs, catalog.entries, hasVanillaServer, hasPublicIpServer) {
+    // First launch only sets up Debian 13 and what Linux + Steam Workshop need (.NET 8 + deps).
+    // Mono for Terraria and frpc for Public IP are added in Installations with no second popup.
+    val linuxSetup = remember(installs, catalog.entries) {
         LinuxSetup.state(
             installed = installs.installed,
             jobs = installs.jobs,
@@ -233,8 +232,6 @@ fun MainScreen(
             records = installs.dependencyRecords,
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
-            includeMono = hasVanillaServer,
-            includeFrp = hasPublicIpServer,
         )
     }
 
@@ -309,11 +306,24 @@ fun MainScreen(
                 hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
             )
         ) {
-            LinuxStartGate.START -> withDependencyCheck(server, restart = false) { notice ->
-                executeServerLaunch(server, notice)
+            LinuxStartGate.START -> {
+                val missing = if (installs.loaded) {
+                    LinuxSetup.missingServerRequirement(server, installs.installed, installs.distroPackages)
+                } else {
+                    null
+                }
+                if (missing != null) {
+                    missingSetupPrompt = missing
+                    return
+                }
+                withDependencyCheck(server, restart = false) { notice ->
+                    executeServerLaunch(server, notice)
+                }
             }
             LinuxStartGate.INSTALL_COMPONENTS -> InstallationsController.refresh(context)
-            LinuxStartGate.INSTALL_TMODLOADER -> showTmlMissing = true
+            LinuxStartGate.INSTALL_TMODLOADER -> {
+                missingSetupPrompt = context.getString(R.string.tml_missing_title) to context.getString(R.string.tml_missing_body)
+            }
         }
     }
 
@@ -425,11 +435,11 @@ fun MainScreen(
         }
     }
 
-    // Launch-time "Install required components" dialog for the Linux engine: Debian 13, the
-    // .NET 8 linux-arm64 runtime and the .NET 8 dependencies for Debian. It cannot be dismissed
-    // while any of them is missing and is never shown while a server is running. Emitted before
-    // the overlays so it shows above every screen.
-    if (LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)) {
+    // Launch-time "Install required components" dialog for Debian 13 and what Linux + Workshop
+    // need (.NET 8 runtime and dependencies). It never re-pops for Mono or frpc.
+    val linuxDialogShowing = !showInstallations &&
+        LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)
+    if (linuxDialogShowing) {
         LinuxSetupDialog(
             state = linuxSetup,
             catalogLoading = catalog.loading,
@@ -450,10 +460,9 @@ fun MainScreen(
     var batteryAsked by remember { mutableStateOf(BackgroundAccessPolicy.batteryAskedThisRun) }
     // True while Android's notification dialog is up: the battery explainer waits for its answer.
     var notificationDialogUp by remember { mutableStateOf(false) }
-    val linuxDialogShowing = LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)
     val launchPrompt = BackgroundAccessPolicy.nextLaunchPrompt(
         state = backgroundAccess,
-        otherDialogShowing = linuxDialogShowing || showTmlMissing || deleteServerId != null || depPrompt != null ||
+        otherDialogShowing = linuxDialogShowing || missingSetupPrompt != null || deleteServerId != null || depPrompt != null ||
             pendingLaunchServer != null || notificationDialogUp,
         notificationsAskedThisRun = notificationsAsked,
         batteryAskedThisRun = batteryAsked,
@@ -483,19 +492,19 @@ fun MainScreen(
         )
     }
 
-    if (showTmlMissing) {
+    missingSetupPrompt?.let { (title, body) ->
         AlertDialog(
-            onDismissRequest = { showTmlMissing = false },
-            title = { Text(stringResource(R.string.tml_missing_title)) },
-            text = { Text(stringResource(R.string.tml_missing_body)) },
+            onDismissRequest = { missingSetupPrompt = null },
+            title = { Text(title) },
+            text = { Text(body) },
             confirmButton = {
                 Button(onClick = {
-                    showTmlMissing = false
+                    missingSetupPrompt = null
                     showInstallations = true
                 }) { Text(stringResource(R.string.tml_missing_open)) }
             },
             dismissButton = {
-                TextButton(onClick = { showTmlMissing = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { missingSetupPrompt = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -678,7 +687,9 @@ fun MainScreen(
                                 )
                                 when (after) {
                                     AfterCreate.COPY_TMODLOADER, AfterCreate.COPY_TERRARIA -> ServerCopyController.start(context, created)
-                                    AfterCreate.TMODLOADER_MISSING -> showTmlMissing = true
+                                    AfterCreate.TMODLOADER_MISSING -> {
+                                        missingSetupPrompt = context.getString(R.string.tml_missing_title) to context.getString(R.string.tml_missing_body)
+                                    }
                                     AfterCreate.NOTHING -> Unit
                                 }
                                 stateHolder.removeState(CREATE_STATE_KEY)

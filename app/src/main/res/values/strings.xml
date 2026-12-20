@@ -428,7 +428,7 @@
     <string name="mods_workshop_entry_title">Mods &amp; Steam Workshop</string>
     <string name="mods_workshop_entry_description">Manage .tmod files, Mod Packs, Steam Mods, and Steam Plugins per server.</string>
     <string name="linux_setup_title">Install required components</string>
-    <string name="linux_setup_body">Servers run inside a Linux environment on your phone. Before the app can host anything it needs to download and install:</string>
+    <string name="linux_setup_body">Servers and Steam Workshop run inside a Linux environment on your phone. Before getting started, the app needs to download and install:</string>
     <string name="linux_setup_size_known">Download size: %1$s.</string>
     <string name="linux_setup_size_known_plus_apt">Download size: %1$s, plus the Debian packages apt downloads (their size is only known once apt runs).</string>
     <string name="linux_setup_size_unknown">Download size unknown until the download sources have been checked.</string>

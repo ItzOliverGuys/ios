@@ -84,9 +84,13 @@ import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.install.CreateServerGate
 import com.tml.pockethoster.install.CreateServerRequirements
 import com.tml.pockethoster.install.EnqueueResult
+import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.DependencySetId
+import com.tml.pockethoster.linux.DependencySets
+import com.tml.pockethoster.linux.DpkgDatabase
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
@@ -788,12 +792,26 @@ private fun BasicInfoStep(
         } else {
             CreateServerRequirements.state(option.component, installs.installed, installs.jobs)
         }
+        val runtimeMissing = when (option) {
+            ServerSoftware.TERRARIA -> {
+                val monoSet = DependencySets.get(LinuxSetup.DISTRO, DependencySetId.MONO)
+                val db = installs.distroPackages[LinuxSetup.DISTRO] ?: DpkgDatabase.EMPTY
+                monoSet != null && DependencySets.missing(monoSet, db).isNotEmpty()
+            }
+            ServerSoftware.TMODLOADER -> !CreateServerRequirements.runtimeState(installs.installed, installs.jobs).ready
+        }
+        val runtimeHint = when {
+            !installsLoaded || !runtimeMissing -> null
+            option == ServerSoftware.TERRARIA -> "Mono runtime not installed"
+            else -> ".NET 8 runtime not installed"
+        }
         RequirementOptionCard(
             icon = option.icon(),
             title = stringResource(option.labelRes()),
             description = stringResource(option.descriptionRes()),
             selected = selected,
             state = state,
+            runtimeHint = runtimeHint,
             installsLoaded = installsLoaded,
             onSelect = { onSoftwareChange(option) },
             onOpenInstallations = onOpenInstallations,
@@ -822,6 +840,7 @@ private fun RequirementOptionCard(
     description: String,
     selected: Boolean,
     state: RequirementState,
+    runtimeHint: String?,
     installsLoaded: Boolean,
     onSelect: () -> Unit,
     onOpenInstallations: () -> Unit,
@@ -887,20 +906,26 @@ private fun RequirementOptionCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val statusLine = when {
+                    !installsLoaded -> stringResource(R.string.create_checking_installations)
+                    runtimeHint != null && state.ready -> runtimeHint
+                    runtimeHint != null -> "${state.statusText} · $runtimeHint"
+                    else -> state.statusText
+                }
                 Text(
-                    text = if (installsLoaded) state.statusText else stringResource(R.string.create_checking_installations),
+                    text = statusLine,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = when {
                         !installsLoaded -> MaterialTheme.colorScheme.onSurfaceVariant
-                        state.ready -> MaterialTheme.colorScheme.primary
+                        state.ready && runtimeHint == null -> MaterialTheme.colorScheme.primary
                         state.status == RequirementStatus.FAILED ||
                             state.status == RequirementStatus.NOT_AVAILABLE_ARM64 -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.weight(1f),
                 )
-                if (installsLoaded && state.installable) {
+                if (installsLoaded && (state.installable || runtimeHint != null)) {
                     TextButton(onClick = onOpenInstallations) {
                         Text(stringResource(R.string.create_open_installations))
                     }

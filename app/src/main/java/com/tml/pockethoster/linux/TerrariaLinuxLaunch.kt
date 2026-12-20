@@ -44,10 +44,12 @@ object TerrariaLinuxLaunch {
     /**
      * Variables for the server process inside the guest (added to the builder's base ones).
      * [memoryLimitMb] is the server's RAM allocation (null = automatic, see [MemoryAllocation]);
-     * it becomes the Mono SGen GC's `max-heap-size`.
+     * it becomes the Mono SGen GC's `max-heap-size`. `major=marksweep` disables the concurrent
+     * major collector (`marksweep-conc`), which can abort in `sgen-gc.c:2259`
+     * (`!sgen_concurrent_collection_in_progress`) under PRoot during Terraria world generation.
      */
     fun guestEnv(totalRamBytes: Long?, memoryLimitMb: Int? = null): Map<String, String> = linkedMapOf(
-        "MONO_GC_PARAMS" to "max-heap-size=${MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes)}m",
+        "MONO_GC_PARAMS" to "major=marksweep,max-heap-size=${MemoryAllocation.effectiveMb(memoryLimitMb, totalRamBytes)}m",
         // Output goes to a pipe, not a terminal: no colours or cursor movement.
         "TERM" to "dumb",
     )
