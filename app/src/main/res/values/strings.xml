@@ -25,6 +25,10 @@
     <string name="community">Community</string>
     <string name="community_discord">Discord</string>
     <string name="community_qq">QQ group</string>
+    <string name="support_us_title">Support us</string>
+    <string name="support_us_description">Like the app? Help keep it going.</string>
+    <string name="support_us_patreon">Patreon</string>
+    <string name="support_us_afdian">Afdian</string>
     <string name="coming_soon">Coming soon</string>
 
     <string name="servers_section">Servers</string>
