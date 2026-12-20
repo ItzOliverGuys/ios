@@ -108,6 +108,8 @@ class ServerHostService : Service() {
     @Volatile private var publicAddress: String? = null
     @Volatile private var tunnelState: TunnelState = TunnelState.OFF
     @Volatile private var tunnelDetail: String? = null
+    /** Set when Public IP is enabled but frpc is missing, so the server runs locally only. */
+    @Volatile private var frpSkipped: Boolean = false
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -322,8 +324,9 @@ class ServerHostService : Service() {
         val totalRam = LinuxTools.totalRam(this)
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
         val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installed)
-        if (server.publicIp.enabled && frpSetup == null) return null
+        if (server.publicIp.enabled && frpSetup == null && !frpSkipped) return null
         appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
         appendLine(
             "$APP RAM allocation: ${MemoryAllocation.label(memoryMb)} " +
@@ -434,8 +437,9 @@ class ServerHostService : Service() {
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
         val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
+        frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installedAll)
-        if (server.publicIp.enabled && frpSetup == null) return null
+        if (server.publicIp.enabled && frpSetup == null && !frpSkipped) return null
         appendLine(
             "$APP ${distro.displayName} · Mono ${mono?.version ?: "?"} (${mono?.architecture ?: "?"}) · Terraria ${terraria.version} · ${environment.rootfs.name}",
             isError = false,
@@ -572,7 +576,7 @@ class ServerHostService : Service() {
                         val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
                             "Running · $publicAddress"
                         } else {
-                            "Running on port $activePort"
+                            "Running · ${LocalNetwork.lanEndpoint(activePort)}"
                         }
                         updateState(ServerRunState.RUNNING, runningDetail)
                         updateNotification(activeServerName ?: "Server", runningDetail)
@@ -686,12 +690,12 @@ class ServerHostService : Service() {
                 (targetArch == null || it.architecture == targetArch.dpkgArch || it.architecture == "arm")
         } ?: installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
         if (frpInstall == null) {
-            fail("frp tunnel client (frpc) is not installed. Install it in Profile → Installations or Server settings → Network.")
+            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Profile → Installations.")
             return null
         }
         val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))
         if (frpcBinary == null) {
-            fail("frpc binary was not found in the installed frp folder. Reinstall frpc in Profile → Installations.")
+            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Profile → Installations.")
             return null
         }
         runCatching { RootfsPreparer.prepare(environment.rootfs) }
@@ -703,6 +707,15 @@ class ServerHostService : Service() {
         tunnelState = TunnelState.CONNECTING
         tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
         return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
+    }
+
+    /** Public IP is enabled but cannot run: say so and host locally instead of refusing to start. */
+    private fun skipTunnel(message: String) {
+        publicAddress = null
+        tunnelState = TunnelState.OFF
+        tunnelDetail = null
+        frpSkipped = true
+        appendLine("$APP $message", isError = true)
     }
 
     private fun startFrpTunnel(prepared: PreparedFrpTunnel) {
@@ -774,15 +787,17 @@ class ServerHostService : Service() {
      * once the server is ready, where players and hosts actually look.
      */
     private fun announcePublicIpWhenReady() {
-        val address = publicAddress ?: return
-        when (tunnelState) {
-            TunnelState.CONNECTED ->
-                appendLine("$APP Server ready. Players can join via Public IP: $address", isError = false)
-            TunnelState.CONNECTING ->
-                appendLine("$APP Server ready on port $activePort. Public IP $address works once the tunnel connects.", isError = false)
-            TunnelState.ERROR ->
-                appendLine("$APP Server ready on port $activePort, but the Public IP tunnel failed: ${tunnelDetail ?: "see [frpc] lines above"}", isError = true)
-            TunnelState.OFF -> Unit
+        val local = LocalNetwork.lanEndpoint(activePort)
+        val address = publicAddress
+        when {
+            address == null || tunnelState == TunnelState.OFF ->
+                appendLine("$APP Server ready. Players on the same Wi-Fi can join via IP: $local", isError = false)
+            tunnelState == TunnelState.CONNECTED ->
+                appendLine("$APP Server ready. Players can join via Public IP: $address (same Wi-Fi: $local)", isError = false)
+            tunnelState == TunnelState.CONNECTING ->
+                appendLine("$APP Server ready. Same Wi-Fi: $local. Public IP $address works once the tunnel connects.", isError = false)
+            else ->
+                appendLine("$APP Server ready. Same Wi-Fi: $local. The Public IP tunnel failed: ${tunnelDetail ?: "see [frpc] lines above"}", isError = true)
         }
     }
 

@@ -253,8 +253,9 @@ class LinuxSetupTest {
             "s2", "Modded", ServerSoftware.TMODLOADER, "2026.10.3.1", world, 1L,
             publicIp = PublicIpConfig(enabled = true, remotePort = 42713),
         )
+        // Without frpc the server still starts and is reachable on the local network.
         val missingFrp = LinuxSetup.missingServerRequirement(publicTml, listOf(debian, dotnet8), emptyMap())
-        assertEquals("frpc isn't installed", missingFrp!!.first)
+        assertEquals(null, missingFrp)
 
         val withFrp = LinuxSetup.missingServerRequirement(
             publicTml,

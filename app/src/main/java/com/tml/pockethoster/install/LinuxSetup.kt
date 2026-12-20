@@ -300,10 +300,7 @@ object LinuxSetup {
             return ".NET 8 isn't installed" to
                 "tModLoader servers run on the .NET 8 runtime. Install it in Profile → Installations, then press Start again."
         }
-        if (server.publicIp.enabled && installed.none { it.component == ComponentId.FRP_CLIENT }) {
-            return "frpc isn't installed" to
-                "Public IP hosting is enabled for this server, so it needs frp Tunnel Client (frpc). Install it in Profile → Installations, then press Start again."
-        }
+        // Public IP without frpc does not block Start: the server runs locally and shows its LAN address.
         return null
     }
 

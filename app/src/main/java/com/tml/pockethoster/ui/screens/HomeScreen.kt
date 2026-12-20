@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -198,7 +199,11 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
     val context = LocalContext.current
     val activeServer = runStatus.activeServerId?.let { id -> servers.firstOrNull { it.id == id } }
     val isActive = activeServer != null && runStatus.state in ACTIVE_STATES
-    val copyAddress = runStatus.publicAddress?.takeIf { isActive && runStatus.tunnelState == TunnelState.CONNECTED }
+    val tunnelReady = isActive && runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null
+    val localAddress = remember(isActive, runStatus.activeServerId) {
+        if (isActive && activeServer != null) com.tml.pockethoster.service.LocalNetwork.lanEndpoint(activeServer.world.port) else null
+    }
+    val copyAddress = if (tunnelReady) runStatus.publicAddress else localAddress
     val subtitle = when {
         !isActive -> stringResource(R.string.connection_placeholder)
         runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null ->
@@ -208,7 +213,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
         runStatus.tunnelState == TunnelState.ERROR ->
             stringResource(R.string.connection_tunnel_error, activeServer!!.name, activeServer.world.port)
         else ->
-            stringResource(R.string.connection_local_only, activeServer!!.world.port)
+            stringResource(R.string.connection_local_only, localAddress ?: "127.0.0.1:${activeServer!!.world.port}")
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -227,7 +232,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (copyAddress != null) Icons.Outlined.Public else Icons.Outlined.Link,
+                        imageVector = if (tunnelReady) Icons.Outlined.Public else Icons.Outlined.Link,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -252,7 +257,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
                 IconButton(
                     onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Public IP", copyAddress))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Server IP", copyAddress))
                         Toast.makeText(
                             context,
                             context.getString(R.string.ss_public_ip_copied, copyAddress),

@@ -12,10 +12,10 @@
 
     <string name="connection_label">CONNECTION</string>
     <string name="connection_placeholder">Start a server to host locally or via Public IP (frp)</string>
-    <string name="connection_local_only">Local LAN · port %1$d (enable Public IP in Server settings → Network)</string>
+    <string name="connection_local_only">Same Wi-Fi: %1$s (enable Public IP in Server settings → Network to play over the internet)</string>
     <string name="connection_tunnel_connecting">%1$s · Connecting Public IP (%2$s)…</string>
     <string name="connection_tunnel_ready">%1$s · Public IP: %2$s</string>
-    <string name="connection_tunnel_error">%1$s · Tunnel error (port %2$d local still open)</string>
+    <string name="connection_tunnel_error">%1$s · Tunnel error (same Wi-Fi still works on port %2$d)</string>
     <string name="public_ip_card_label">Public: %1$s</string>
     <string name="public_ip_details_label">Public IP</string>
     <string name="public_ip_disabled">Disabled (local network only)</string>
