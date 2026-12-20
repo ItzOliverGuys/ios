@@ -26,5 +26,6 @@
     <string name="platform_no_output">No console output for %1$s yet. Tap Start to launch.</string>
     <string name="platform_world_section">World</string>
     <string name="platform_open_console">Console</string>
+    <string name="platform_latest_version">Latest</string>
     <string name="platform_details">Server details</string>
 </resources>

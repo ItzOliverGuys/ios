@@ -5,7 +5,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +41,10 @@ import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.LocalHasRootBackdrop
 import com.tml.pockethoster.ui.navigation.FloatingBottomNav
 import com.tml.pockethoster.ui.navigation.MainTab
+import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The app shell driven by an [Engine]: the same bottom navigation, Home, Create wizard, Console,
@@ -62,11 +69,23 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
             }
         }
 
+        // The root is not inside a Surface (the grid backdrop shows through), so nothing provides a
+        // content color: Text and Icon without an explicit color would fall back to black, which is
+        // nearly invisible on the dark theme. Provide the theme's onBackground for the whole app.
         Box(modifier = modifier.fillMaxSize()) {
             GridBackground(modifier = Modifier.fillMaxSize(), isRoot = true)
-            CompositionLocalProvider(LocalHasRootBackdrop provides true) {
+            CompositionLocalProvider(
+                LocalHasRootBackdrop provides true,
+                LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+            ) {
                 val consoleServer = state.consoleServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
+                val editorFile = state.editorFile
                 when {
+                    editorFile != null -> FileEditorScreen(
+                        state = state,
+                        file = editorFile,
+                        onClose = { state.editorFile = null },
+                    )
                     state.showInstallations -> InstallationsScreen(
                         state = state,
                         onBack = { state.showInstallations = false },
@@ -82,10 +101,11 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
                         platform = platform,
                         onCancel = { state.showCreate = false },
                         onCreated = { server ->
-                            state.servers.add(0, server)
-                            state.showCreate = false
-                            state.selectedTab = MainTab.Home
-                            state.createdNotice = server.id to server.name
+                            if (state.addServer(server)) {
+                                state.showCreate = false
+                                state.selectedTab = MainTab.Home
+                                state.createdNotice = server.id to server.name
+                            }
                         },
                     )
                     else -> MainTabs(state = state, runStatus = runStatus, appearance = appearance, onAppearanceChange = { appearance = it })
@@ -95,12 +115,20 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
                         DeleteServerConfirm(
                             server = server,
                             onConfirm = {
-                                state.servers.removeAll { it.id == id }
                                 state.deleteServerId = null
+                                state.deleteServer(id)
                             },
                             onDismiss = { state.deleteServerId = null },
                         )
                     } ?: run { state.deleteServerId = null }
+                }
+                state.storageError?.let { error ->
+                    AlertDialog(
+                        onDismissRequest = { state.storageError = null },
+                        title = { Text(stringResource(Res.string.files_operation_error)) },
+                        text = { Text(error) },
+                        confirmButton = { TextButton(onClick = { state.storageError = null }) { Text(stringResource(Res.string.create_landed_dismiss)) } },
+                    )
                 }
             }
         }
@@ -152,9 +180,19 @@ private fun MainTabs(
     }
 }
 
-/** UI state of the shell; server profiles live here (in memory) until the platform persists them. */
+/** UI state of the shell. Server profiles are loaded from and saved through the [platform]. */
 internal class AppState(val engine: Engine, val platform: AppPlatform) {
-    val servers = mutableStateListOf<ServerConfig>()
+    val servers = mutableStateListOf<ServerConfig>().apply { addAll(platform.loadServers()) }
+    /** The folder open in Files, below the server's own folder ([filesServerId]). */
+    var filesPath by mutableStateOf<List<String>>(emptyList())
+    /** Bumped after a file operation so Files lists the folder again. */
+    var filesRevision by mutableIntStateOf(0)
+    /** The last file operation's error, shown in Files. */
+    var filesMessage by mutableStateOf<String?>(null)
+    /** The file open in the text editor. */
+    var editorFile by mutableStateOf<ServerFileRef?>(null)
+    /** A profile that could not be saved or deleted. */
+    var storageError by mutableStateOf<String?>(null)
     var selectedTab by mutableStateOf(MainTab.Home)
     var showCreate by mutableStateOf(false)
     var showInstallations by mutableStateOf(false)
@@ -173,6 +211,40 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
     val installErrors = mutableStateMapOf<String, String>()
     /** Bumped when an install finishes, so installed checks run again. */
     var installRevision by mutableIntStateOf(0)
+
+    /** Saves a new server; false (with [storageError] set) when it could not be saved. */
+    fun addServer(server: ServerConfig): Boolean {
+        val error = platform.saveServer(server)
+        if (error != null) {
+            storageError = error
+            return false
+        }
+        servers.add(0, server)
+        return true
+    }
+
+    /** Deletes a stopped server's files and profile, as on Android. */
+    fun deleteServer(id: String) {
+        val engineState = engine.currentState
+        if (engineState.serverId == id && engineState.runState.toServerRunState() in ACTIVE_RUN_STATES) {
+            storageError = "Stop the server before deleting it."
+            return
+        }
+        val error = platform.deleteServer(id)
+        if (error != null) {
+            storageError = error
+            return
+        }
+        servers.removeAll { it.id == id }
+        if (filesServerId == id) {
+            filesServerId = null
+            filesPath = emptyList()
+        }
+        if (editorFile?.serverId == id) editorFile = null
+        if (consoleServerId == id) consoleServerId = null
+        if (detailsServerId == id) detailsServerId = null
+        if (createdNotice?.first == id) createdNotice = null
+    }
 
     fun request(version: String) = RuntimeInstallRequest(RuntimeComponents.TERRARIA_SERVER, version)
 

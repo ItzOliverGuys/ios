@@ -56,4 +56,12 @@ open iosApp/iosApp.xcodeproj
 - If managed code calls `Environment.Exit`, the whole app exits (it is the same process).
 - Mono starts once per process and cannot be restarted; a second server run in one session is
   untested.
-- Server profiles are kept in memory only (not saved across launches yet).
+- Storage (same layout and profile format as Android): each server's files are in
+  `Documents/tML Pocket Hoster/servers/<uuid>/` (`serverconfig.txt`, `SaveData/Worlds`,
+  `logs/latest.log`), shown by the Files app under On My iPhone > Pocket Hoster
+  (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`). Profiles are
+  `server.properties` files (Android's keys and format) in Application Support
+  `PocketHoster/profiles/<uuid>/`, out of Files. Downloaded Terraria server files stay in
+  Application Support. Files from earlier builds' `worlds/` and `terraria-save/` folders are
+  moved to `tML Pocket Hoster/Recovered/` on first launch. The Files app shows the folder
+  names on disk (including the server ids); the in-app Files tab shows servers by name.

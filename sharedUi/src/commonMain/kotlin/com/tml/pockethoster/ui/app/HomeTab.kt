@@ -531,6 +531,7 @@ private fun EngineServerCard(server: ServerConfig, state: AppState, runState: Se
                 }
                 CardIconButton(Icons.Outlined.Terminal, stringResource(Res.string.action_console)) { state.consoleServerId = server.id }
                 CardIconButton(Icons.Outlined.FolderOpen, stringResource(Res.string.files_shortcut)) {
+                    state.filesPath = emptyList()
                     state.filesServerId = server.id
                     state.selectedTab = com.tml.pockethoster.ui.navigation.MainTab.Files
                 }

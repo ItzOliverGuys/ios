@@ -91,84 +91,6 @@ internal fun ModsTab(platform: AppPlatform) {
     }
 }
 
-/**
- * Files, scoped to servers: the root lists servers by name, and a server shows its own folder.
- * App-internal paths (the data folder, server ids) are never shown.
- */
-@Composable
-internal fun FilesTab(state: AppState) {
-    val server = state.filesServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        if (server == null) {
-            ScreenHeader(title = stringResource(Res.string.nav_files), subtitle = stringResource(Res.string.platform_files_root))
-            Spacer(Modifier.height(12.dp))
-            if (state.servers.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Outlined.Folder,
-                    title = stringResource(Res.string.servers_empty_title),
-                    description = stringResource(Res.string.servers_empty_description),
-                )
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(state.servers, key = { it.id }) { s ->
-                        ListRow(
-                            leading = { ServerInitialsTile(s.name, size = 40) },
-                            title = s.name,
-                            subtitle = cardSubtitle(s),
-                            onClick = { state.filesServerId = s.id },
-                        )
-                    }
-                }
-            }
-        } else {
-            val entries = state.platform.serverFolderEntries(server.id)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { state.filesServerId = null }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(server.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(stringResource(Res.string.platform_files_root) + " / " + server.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (!state.platform.fileOperationsSupported) {
-                NoteCard(Icons.Outlined.Info, stringResource(Res.string.platform_files_note, state.platform.displayName))
-                Spacer(Modifier.height(10.dp))
-            }
-            if (entries.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Outlined.Folder,
-                    title = stringResource(Res.string.files_empty_title),
-                    description = stringResource(Res.string.platform_files_empty),
-                )
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(entries) { entry ->
-                        Column {
-                            ListRow(
-                                leading = { Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary) },
-                                title = entry.name,
-                                subtitle = if (entry.isDirectory) "${entry.children.size} item(s)" else entry.sizeBytes?.let(::sizeLabel).orEmpty(),
-                                onClick = null,
-                            )
-                            entry.children.forEach { child ->
-                                ListRow(
-                                    leading = { Icon(if (child.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                    title = child.name,
-                                    subtitle = child.sizeBytes?.let(::sizeLabel).orEmpty(),
-                                    onClick = null,
-                                    modifier = Modifier.padding(start = 28.dp, top = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /** Profile & Settings: appearance and Installations, like the Android tab. */
 @Composable
 internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppearanceChange: (AppAppearanceConfig) -> Unit) {
@@ -219,9 +141,9 @@ internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppe
 internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back)) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface) }
             Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(Res.string.installations_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(stringResource(Res.string.installations_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Text(stringResource(Res.string.platform_installations_description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -249,7 +171,7 @@ internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
                         Icon(Icons.Outlined.VideogameAsset, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Terraria $version", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("Terraria $version", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                             val progress = state.installing[version]
                             Text(
                                 when {
@@ -347,7 +269,7 @@ private fun SettingsCard(icon: ImageVector, title: String, content: @Composable 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             }
             content()
         }
@@ -355,7 +277,7 @@ private fun SettingsCard(icon: ImageVector, title: String, content: @Composable 
 }
 
 @Composable
-private fun ListRow(
+internal fun ListRow(
     leading: @Composable () -> Unit,
     title: String,
     subtitle: String,

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Memory
@@ -169,13 +170,16 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                     }
                     1 -> {
                         StepHeading(Res.string.step_version_title, stringResource(Res.string.step_version_description, stringResource(Res.string.card_software_terraria)))
-                        TerrariaServerPackageSpec.KNOWN_VERSIONS.forEach { v ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = version == v, onClick = { version = v })
-                                Text("Terraria $v", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        // The same selectable cards as Android's Version step (no 48 dp radio rows):
+                        // explicit text colors, compact 14 dp padding, and a check on the chosen one.
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TerrariaServerPackageSpec.KNOWN_VERSIONS.forEachIndexed { index, v ->
+                                VersionOption(
+                                    title = "Terraria $v",
+                                    subtitle = if (index == 0) stringResource(Res.string.platform_latest_version) else null,
+                                    selected = version == v,
+                                    onClick = { version = v },
+                                )
                             }
                         }
                     }
@@ -273,6 +277,38 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(Res.string.create_server)) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionOption(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    val textColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = textColor,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = textColor)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (selected) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

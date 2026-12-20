@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package com.tml.pockethoster.engine
 
 import com.tml.pockethoster.domain.ServerConfig
@@ -5,13 +7,22 @@ import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.TerrariaConsoleText
 import com.tml.pockethoster.domain.TerrariaServerConfigText
 import com.tml.pockethoster.install.TerrariaServerPackageSpec
+import com.tml.pockethoster.storage.ServerStorageLayout
+import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicReference
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
+import platform.posix.FILE
+import platform.posix.fclose
+import platform.posix.fflush
+import platform.posix.fopen
+import platform.posix.fputs
 
 /**
  * The iOS hosting engine. iOS allows an app no second process (no fork/exec) and no JIT on
@@ -39,6 +50,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     private val _state = MutableStateFlow(EngineState())
     private val _console = MutableStateFlow<List<EngineConsoleLine>>(emptyList())
     private val stdin = AtomicReference<Pipe?>(null)
+    private val log = AtomicReference<CPointer<FILE>?>(null)
+    private val logLock = AtomicInt(0)
 
     override val currentState: EngineState get() = _state.value
     override val state: StateFlow<EngineState> = _state.asStateFlow()
@@ -90,16 +103,19 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         if (_state.value.runState in ACTIVE) return EngineResult.Failed("A server is already running.")
         if (!installer.isInstalled(version)) return EngineResult.Failed("Install Terraria $version first.")
 
+        // The server's own folder in Documents (Android's layout): SaveData/Worlds, serverconfig.txt, logs.
         val worlds = paths.worldsDir(server.id)
         if (!DarwinFs.mkdirs(worlds)) return EngineResult.Failed("Could not create the worlds folder.")
+        DarwinFs.mkdirs(paths.logsDir(server.id))
         val configPath = paths.configFile(server.id)
         val configText = TerrariaServerConfigText.build(
             server = server,
             worldFilePath = "$worlds/${TerrariaServerConfigText.worldFileName(server)}.wld",
             worldsDirPath = worlds,
-            modsDirPath = "$worlds/Mods",
+            modsDirPath = ServerStorageLayout.modsDir(paths.serversRoot, server.id),
         )
         if (!DarwinFs.write(configPath, configText.encodeToByteArray())) return EngineResult.Failed("Could not write serverconfig.txt.")
+        openLog(paths.latestLogFile(server.id))
 
         val output = Pipe.open() ?: return EngineResult.Failed("Could not open the console pipe.")
         val input = Pipe.open() ?: run {
@@ -134,8 +150,9 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                         output.writeFd.toString(), input.readFd.toString(), "run",
                         "${paths.terrariaDir(version)}/${TerrariaServerPackageSpec.ENTRY_EXE}",
                         "-nogns", "-config", configPath,
-                        // Terraria's own files (favorites.json, logs); otherwise $HOME/.local/share/Terraria.
-                        "-savedirectory", paths.terrariaSaveDir,
+                        // Terraria's own files (favorites.json, config.json) go into the server's SaveData,
+                        // like tModLoader's -tmlsavedirectory on Android; otherwise $HOME/.local/share/Terraria.
+                        "-savedirectory", paths.saveDataDir(server.id),
                     ),
                     probeDir = paths.terrariaDir(version),
                 )
@@ -154,6 +171,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                     lastExitCode = code,
                 )
             }
+            closeLog()
         }
         return EngineResult.Accepted("Starting ${server.name}")
     }
@@ -187,6 +205,32 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     private fun appendLine(line: EngineConsoleLine) {
         _console.update { (it + line).takeLast(MAX_LINES) }
+        withLogLock {
+            log.value?.let { file ->
+                fputs("${line.timestamp} ${line.text}\n", file)
+                fflush(file)
+            }
+        }
+    }
+
+    /** The console and server threads both write lines; closing must not race a write. */
+    private inline fun <T> withLogLock(block: () -> T): T {
+        while (!logLock.compareAndSet(0, 1)) Unit
+        try {
+            return block()
+        } finally {
+            logLock.value = 0
+        }
+    }
+
+    /** logs/latest.log of the server being run: its console, as on Android. Replaced at each start. */
+    private fun openLog(path: String) = withLogLock {
+        log.getAndSet(null)?.let { fclose(it) }
+        log.value = fopen(path, "w")
+    }
+
+    private fun closeLog() = withLogLock {
+        log.getAndSet(null)?.let { fclose(it) }
     }
 
     private fun now(): String {

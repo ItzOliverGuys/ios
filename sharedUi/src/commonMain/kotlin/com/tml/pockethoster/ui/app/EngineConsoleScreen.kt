@@ -133,10 +133,10 @@ internal fun EngineConsoleScreen(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(server.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(server.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         text = runStatus.statusDetail?.takeIf { isThisServerActive } ?: stringResource(Res.string.console_subtitle),
                         style = MaterialTheme.typography.bodySmall,
@@ -190,7 +190,11 @@ internal fun EngineConsoleScreen(
                     },
                     enabled = displayLines.isNotEmpty(),
                 ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(Res.string.console_copy))
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(Res.string.console_copy),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (displayLines.isNotEmpty()) 1f else 0.38f),
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -288,6 +292,7 @@ internal fun InstallCard(state: AppState, version: String) {
                 stringResource(Res.string.platform_needs_install, version),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Button(onClick = { state.install(version) }, enabled = !installing && version.isNotEmpty()) {
                 Icon(Icons.Outlined.Download, contentDescription = null)
