@@ -100,10 +100,12 @@ class SecurityHardeningTest {
             ),
         )
         val toml = FrpLinuxLaunch.buildConfigToml(server)
-        assertTrue(toml.contains("transport.tls.enable = true"))
-        assertFalse(toml.contains("admin = true"))
-        // Only one [[proxies]] table exists (injected newline stripped)
-        assertEquals(1, Regex("""\[\[proxies]]""").findAll(toml).count())
+        val lines = toml.lines().map { it.trim() }
+        assertTrue("transport.tls.enable = true" in lines)
+        // Newlines were stripped and quotes escaped, so neither injected key nor extra table header exists
+        assertTrue(lines.none { it.startsWith("admin") })
+        assertEquals(1, lines.count { it == "[[proxies]]" })
+        assertTrue(lines.any { it.startsWith("auth.token = \"tok\\\"en") })
     }
 
     @Test
