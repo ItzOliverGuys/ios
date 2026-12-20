@@ -1,5 +1,6 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.storage.ServerStorageLayout
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -830,8 +831,8 @@ class SharedStorageRepository(
     }
 
     companion object {
-        const val APP_DIR_NAME = "tML Pocket Hoster"
-        const val SERVERS_DIR_NAME = "servers"
+        const val APP_DIR_NAME = ServerStorageLayout.APP_DIR_NAME
+        const val SERVERS_DIR_NAME = ServerStorageLayout.SERVERS_DIR_NAME
         const val DEFAULT_ARCHIVE_NAME = "Archive"
         private const val MAX_IMPORT_DEPTH = 64
 

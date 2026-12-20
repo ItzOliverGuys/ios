@@ -129,6 +129,11 @@ jobs:
         run: |
           xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-terraria-trial 1.4.4.9 2>&1 | tee trial.log
           grep -q 'ready=true' trial.log
+          # The trial server's files are in the user-visible Documents folder (what the Files app shows).
+          DATA=$(xcrun simctl get_app_container "$UDID" com.tml.pockethoster.ios data)
+          find "$DATA/Documents/tML Pocket Hoster" -maxdepth 5 | head -50
+          test -f "$DATA/Documents/tML Pocket Hoster/servers/ci-trial/serverconfig.txt"
+          ls "$DATA/Documents/tML Pocket Hoster/servers/ci-trial/SaveData/Worlds" | grep -q '\.wld$'
 
       - name: Upload simulator logs
         if: always()
@@ -161,6 +166,9 @@ jobs:
           cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
           # Compose Multiplatform aborts at launch without this key; make sure the plist survived generation.
           /usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          # Servers live in Documents/tML Pocket Hoster; the Files app shows it only with these keys.
+          /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
           ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa

@@ -12,6 +12,7 @@ import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.linux.MemoryAllocation
+import com.tml.pockethoster.storage.ServerStorageLayout
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -521,7 +522,7 @@ class ServerRepository(
         value?.let { runCatching { enumValueOf<T>(it) }.getOrNull() }
 
     private companion object {
-        const val CONFIG_FILE_NAME = "server.properties"
+        const val CONFIG_FILE_NAME = ServerStorageLayout.PROFILE_FILE_NAME
         const val KEY_ID = "id"
         const val KEY_NAME = "name"
         const val KEY_SOFTWARE = "software"

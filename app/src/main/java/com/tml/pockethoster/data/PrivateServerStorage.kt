@@ -1,5 +1,6 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.storage.ServerStorageLayout
 import java.io.File
 
 /**
@@ -18,7 +19,7 @@ import java.io.File
  */
 object PrivateServerStorage {
     const val SERVERS_DIR_NAME = SharedStorageRepository.SERVERS_DIR_NAME
-    const val PROFILES_DIR_NAME = "profiles"
+    const val PROFILES_DIR_NAME = ServerStorageLayout.PROFILES_DIR_NAME
     const val MIGRATION_DIR_NAME = "migration"
 
     fun serversDir(filesDir: File): File = File(filesDir, SERVERS_DIR_NAME)

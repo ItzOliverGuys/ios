@@ -2,6 +2,7 @@ package com.tml.pockethoster.data
 
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.storage.ServerStorageLayout
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -38,25 +39,25 @@ object ServerRuntimePaths {
         File(PrivateServerStorage.serversDir(filesDir), serverId)
 
     fun saveDataDir(filesDir: File, serverId: String): File =
-        File(serverDir(filesDir, serverId), "SaveData")
+        File(serverDir(filesDir, serverId), ServerStorageLayout.SAVE_DATA_DIR_NAME)
 
     fun worldsDir(filesDir: File, serverId: String): File =
-        File(saveDataDir(filesDir, serverId), "Worlds")
+        File(saveDataDir(filesDir, serverId), ServerStorageLayout.WORLDS_DIR_NAME)
 
     fun modsDir(filesDir: File, serverId: String): File =
-        File(saveDataDir(filesDir, serverId), "Mods")
+        File(saveDataDir(filesDir, serverId), ServerStorageLayout.MODS_DIR_NAME)
 
     fun pluginsDir(filesDir: File, serverId: String): File =
-        File(saveDataDir(filesDir, serverId), "Plugins")
+        File(saveDataDir(filesDir, serverId), ServerStorageLayout.PLUGINS_DIR_NAME)
 
     fun resourcePacksDir(filesDir: File, serverId: String): File =
-        File(saveDataDir(filesDir, serverId), "ResourcePacks")
+        File(saveDataDir(filesDir, serverId), ServerStorageLayout.RESOURCE_PACKS_DIR_NAME)
 
     fun logsDir(filesDir: File, serverId: String): File =
-        File(serverDir(filesDir, serverId), "logs")
+        File(serverDir(filesDir, serverId), ServerStorageLayout.LOGS_DIR_NAME)
 
     fun serverConfigTxtFile(filesDir: File, serverId: String): File =
-        File(serverDir(filesDir, serverId), "serverconfig.txt")
+        File(serverDir(filesDir, serverId), ServerStorageLayout.SERVER_CONFIG_FILE_NAME)
 
     fun ensureSubdirectories(filesDir: File, serverId: String) {
         worldsDir(filesDir, serverId).mkdirs()
