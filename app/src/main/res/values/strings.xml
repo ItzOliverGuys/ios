@@ -23,6 +23,8 @@
     <string name="create_public_ip_toggle">Host on a Public IP (frp tunnel)</string>
     <string name="create_public_ip_hint">Lets players join from anywhere behind CGNAT via a free public relay. You can configure or change it later in Server settings → Network.</string>
     <string name="community">Community</string>
+    <string name="community_discord">Discord</string>
+    <string name="community_qq">QQ group</string>
     <string name="coming_soon">Coming soon</string>
 
     <string name="servers_section">Servers</string>
