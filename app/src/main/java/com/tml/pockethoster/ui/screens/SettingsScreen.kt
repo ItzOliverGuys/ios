@@ -1,5 +1,10 @@
 package com.tml.pockethoster.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalContext
 import com.tml.pockethoster.ui.components.BackgroundAccessCard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -91,6 +96,9 @@ fun SettingsScreen(
 
             // Battery optimization, notifications and (Xiaomi) Autostart, each with a fix.
             item { BackgroundAccessCard() }
+
+            // Support us: Patreon and Afdian (ifdian.net), opened in the browser or their app.
+            item { SupportUsCard() }
 
             // Open-source licenses for PRoot/libtalloc shipped in the APK
             item {
@@ -300,6 +308,48 @@ fun SettingsScreen(
             }
         }
         if (showNotices) OpenSourceNoticesDialog(onDismiss = { showNotices = false })
+    }
+}
+
+private const val SUPPORT_PATREON_URL = "https://www.patreon.com/cw/tMLPocketLauncher"
+private const val SUPPORT_AFDIAN_URL = "https://ifdian.net/a/FireworkSky"
+
+@Composable
+private fun SupportUsCard() {
+    val context = LocalContext.current
+    fun open(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { Toast.makeText(context, url, Toast.LENGTH_LONG).show() }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.support_us_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.support_us_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { open(SUPPORT_PATREON_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.support_us_patreon))
+                }
+                OutlinedButton(onClick = { open(SUPPORT_AFDIAN_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.support_us_afdian))
+                }
+            }
+        }
     }
 }
 

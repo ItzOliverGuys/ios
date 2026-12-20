@@ -116,6 +116,11 @@ object LinuxSetup {
         includeMono: Boolean = false,
         /** True while any server enables Public IP hosting: frpc becomes a step too. */
         includeFrp: Boolean = false,
+        /**
+         * The .NET 8 runtime as a step. The first-launch dialog leaves it out: it is installed in
+         * Installations when a tModLoader server is picked (Create sends the user there).
+         */
+        includeRuntime: Boolean = true,
     ): LinuxSetupState {
         val distro = archiveStep(
             LinuxSetupStepId.DISTRO,
@@ -123,7 +128,7 @@ object LinuxSetup {
             jobs.filter { it.isArchive && it.component == DISTRO },
             distroArtifact(catalog)?.sizeBytes,
         )
-        val runtime = archiveStep(
+        val runtime = if (!includeRuntime) null else archiveStep(
             LinuxSetupStepId.RUNTIME,
             CreateServerRequirements.runtimeState(installed, jobs),
             jobs.filter {
@@ -150,7 +155,7 @@ object LinuxSetup {
         }
         val errorComponents = buildSet {
             add(DISTRO)
-            add(ComponentId.DOTNET_RUNTIME)
+            if (includeRuntime) add(ComponentId.DOTNET_RUNTIME)
             if (includeFrp) add(ComponentId.FRP_CLIENT)
         }
         val catalogError = catalog?.filter { it.component in errorComponents }
@@ -241,7 +246,7 @@ object LinuxSetup {
             }
         }
         archive(state.step(LinuxSetupStepId.DISTRO), distroArtifact(catalog))
-        archive(state.step(LinuxSetupStepId.RUNTIME), runtimeArtifact(catalog))
+        state.steps.firstOrNull { it.id == LinuxSetupStepId.RUNTIME }?.let { archive(it, runtimeArtifact(catalog)) }
         state.steps.firstOrNull { it.id == LinuxSetupStepId.FRP_CLIENT }?.let { archive(it, frpArtifact(catalog)) }
         fun packages(step: LinuxSetupStep?, install: LinuxSetupAction) {
             when (step?.status) {
@@ -291,12 +296,17 @@ object LinuxSetup {
                     "This server needs $parts installed first. Install them in Profile → Installations, then press Start again."
             }
         }
-        if (server.publicIp.enabled && installed.none { it.component == ComponentId.FRP_CLIENT }) {
-            return "frpc isn't installed" to
-                "Public IP hosting is enabled for this server, so it needs frp Tunnel Client (frpc). Install it in Profile → Installations, then press Start again."
+        if (server.software == ServerSoftware.TMODLOADER && !hasDotnet8(installed)) {
+            return ".NET 8 isn't installed" to
+                "tModLoader servers run on the .NET 8 runtime. Install it in Profile → Installations, then press Start again."
         }
+        // Public IP without frpc does not block Start: the server runs locally and shows its LAN address.
         return null
     }
+
+    /** True when a .NET 8 runtime is installed (the catalog only offers this device's architecture). */
+    fun hasDotnet8(installed: List<InstalledComponent>): Boolean =
+        installed.any { it.component == ComponentId.DOTNET_RUNTIME && InstallationsOverview.channelOf(it) == CreateServerRequirements.RUNTIME_CHANNEL }
 
     /** "1.2 GB" / "84 MB" for a byte count. */
     fun formatBytes(bytes: Long): String {

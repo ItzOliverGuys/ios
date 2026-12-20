@@ -2,6 +2,8 @@ package com.tml.pockethoster.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -34,9 +36,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -92,7 +96,7 @@ fun HomeScreen(
         ) {
             item { BrandHeader() }
             item { ConnectionStatusCard(runStatus = runStatus, servers = servers.orEmpty()) }
-            item { CommunityButtonPlaceholder() }
+            item { CommunityCard() }
             notice?.let { text -> item(key = "created-notice") { CreatedNoticeCard(text, onDismissNotice) } }
             item { ServersSectionHeader(count = servers?.size ?: 0) }
             when {
@@ -195,7 +199,11 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
     val context = LocalContext.current
     val activeServer = runStatus.activeServerId?.let { id -> servers.firstOrNull { it.id == id } }
     val isActive = activeServer != null && runStatus.state in ACTIVE_STATES
-    val copyAddress = runStatus.publicAddress?.takeIf { isActive && runStatus.tunnelState == TunnelState.CONNECTED }
+    val tunnelReady = isActive && runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null
+    val localAddress = remember(isActive, runStatus.activeServerId) {
+        if (isActive && activeServer != null) com.tml.pockethoster.service.LocalNetwork.lanEndpoint(activeServer.world.port) else null
+    }
+    val copyAddress = if (tunnelReady) runStatus.publicAddress else localAddress
     val subtitle = when {
         !isActive -> stringResource(R.string.connection_placeholder)
         runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null ->
@@ -205,7 +213,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
         runStatus.tunnelState == TunnelState.ERROR ->
             stringResource(R.string.connection_tunnel_error, activeServer!!.name, activeServer.world.port)
         else ->
-            stringResource(R.string.connection_local_only, activeServer!!.world.port)
+            stringResource(R.string.connection_local_only, localAddress ?: "127.0.0.1:${activeServer!!.world.port}")
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -224,7 +232,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (copyAddress != null) Icons.Outlined.Public else Icons.Outlined.Link,
+                        imageVector = if (tunnelReady) Icons.Outlined.Public else Icons.Outlined.Link,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -249,7 +257,7 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
                 IconButton(
                     onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Public IP", copyAddress))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Server IP", copyAddress))
                         Toast.makeText(
                             context,
                             context.getString(R.string.ss_public_ip_copied, copyAddress),
@@ -268,37 +276,50 @@ private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<Serve
     }
 }
 
+private const val COMMUNITY_DISCORD_URL = "https://discord.gg/96U5MwkqQG"
+private const val COMMUNITY_QQ_URL = "https://qm.qq.com/q/260HNI4rsU"
+
+/** Community links: the Discord server and the QQ group, opened in the browser or their app. */
 @Composable
-private fun CommunityButtonPlaceholder() {
+private fun CommunityCard() {
+    val context = LocalContext.current
+    fun open(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { Toast.makeText(context, url, Toast.LENGTH_LONG).show() }
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Groups,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = stringResource(R.string.community),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = stringResource(R.string.coming_soon),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Groups,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.community),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { open(COMMUNITY_DISCORD_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.community_discord))
+                }
+                OutlinedButton(onClick = { open(COMMUNITY_QQ_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.community_qq))
+                }
+            }
         }
     }
 }

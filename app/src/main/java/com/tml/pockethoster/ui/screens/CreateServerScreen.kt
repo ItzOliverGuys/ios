@@ -87,6 +87,7 @@ import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
+import com.tml.pockethoster.install.VersionOrder
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
@@ -175,7 +176,49 @@ fun CreateServerScreen(
     }
     val installedVersions = gate.software.installedVersions
     val version = pickedVersion?.takeIf { it in installedVersions } ?: installedVersions.firstOrNull()
-    val basicsReady = installs.loaded && gate.canContinue
+    // Continue is allowed while the server software or its runtime is missing: Next installs them.
+    val basicsReady = installs.loaded && gate.software.status != RequirementStatus.NOT_AVAILABLE_ARM64
+    val requirementsStarter = rememberInstallStarter()
+
+    /**
+     * Next on the first step installs what the picked server needs and is still missing: its
+     * server files (newest stable release) and its runtime, Mono for Terraria or .NET 8 for
+     * tModLoader. The catalog only offers this device's architecture (arm64 or armhf).
+     */
+    fun installRequirements() {
+        val entries = catalog.entries
+        if (entries == null) {
+            InstallationsController.loadCatalog(force = true)
+        }
+        val actions = mutableListOf<() -> Unit>()
+        val softwareState = gate.software
+        if (!softwareState.ready && softwareState.status != RequirementStatus.INSTALLING &&
+            softwareState.status != RequirementStatus.UPDATING
+        ) {
+            entries?.firstOrNull { it.component == software.component }?.artifacts
+                ?.filter { it.notInstallableReason == null }
+                ?.let { list -> list.filter { !it.prerelease }.ifEmpty { list } }
+                ?.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
+                ?.let { artifact -> actions += { InstallationsController.install(context, artifact) { } } }
+        }
+        when (software) {
+            ServerSoftware.TERRARIA -> {
+                val monoSet = DependencySets.get(LinuxSetup.DISTRO, DependencySetId.MONO)
+                val db = installs.distroPackages[LinuxSetup.DISTRO] ?: DpkgDatabase.EMPTY
+                val monoBusy = installs.jobs.any { it.isDependency && it.component == LinuxSetup.DISTRO && it.dependencySet == DependencySetId.MONO.id && it.phase.active }
+                if (monoSet != null && DependencySets.missing(monoSet, db).isNotEmpty() && !monoBusy) {
+                    actions += { InstallationsController.installDependencies(context, LinuxSetup.DISTRO, DependencySetId.MONO) { } }
+                }
+            }
+            ServerSoftware.TMODLOADER -> {
+                val runtime = CreateServerRequirements.runtimeState(installs.installed, installs.jobs)
+                if (!runtime.ready && runtime.status != RequirementStatus.INSTALLING && runtime.status != RequirementStatus.UPDATING) {
+                    LinuxSetup.runtimeArtifact(entries)?.let { artifact -> actions += { InstallationsController.install(context, artifact) { } } }
+                }
+            }
+        }
+        if (actions.isNotEmpty()) requirementsStarter.start { actions.forEach { it() } }
+    }
     // The newest installed .NET 8.0 runtime (from the launch dialog) is saved with the profile, when present.
     val dotnetRuntime = remember(installs) { CreateServerRequirements.newServerDotnet(installs.installed, installs.jobs) }
 
@@ -266,6 +309,7 @@ fun CreateServerScreen(
             return
         }
         showErrors = false
+        if (step == 0) installRequirements()
         if (step < STEP_COUNT - 1) step += 1
     }
 
@@ -340,6 +384,7 @@ fun CreateServerScreen(
                     1 -> {
                         VersionStep(
                             software = software,
+                            installingText = gate.software.takeIf { !it.ready && installs.loaded }?.statusText,
                             versions = installedVersions,
                             selected = version,
                             onSelect = { pickedVersion = it },
@@ -938,6 +983,8 @@ private fun RequirementOptionCard(
 @Composable
 private fun VersionStep(
     software: ServerSoftware,
+    /** The server files' install status while they are still being installed after Next. */
+    installingText: String?,
     versions: List<String>,
     selected: String?,
     onSelect: (String) -> Unit,
@@ -947,6 +994,14 @@ private fun VersionStep(
         title = stringResource(R.string.step_version_title),
         description = stringResource(R.string.step_version_description, softwareName),
     )
+    if (versions.isEmpty() && installingText != null) {
+        Text(
+            text = "$softwareName: $installingText",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
     if (versions.isEmpty()) {
         Text(
             text = stringResource(R.string.version_none_installed, softwareName),

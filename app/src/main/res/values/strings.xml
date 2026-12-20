@@ -12,10 +12,10 @@
 
     <string name="connection_label">CONNECTION</string>
     <string name="connection_placeholder">Start a server to host locally or via Public IP (frp)</string>
-    <string name="connection_local_only">Local LAN · port %1$d (enable Public IP in Server settings → Network)</string>
+    <string name="connection_local_only">Same Wi-Fi: %1$s (enable Public IP in Server settings → Network to play over the internet)</string>
     <string name="connection_tunnel_connecting">%1$s · Connecting Public IP (%2$s)…</string>
     <string name="connection_tunnel_ready">%1$s · Public IP: %2$s</string>
-    <string name="connection_tunnel_error">%1$s · Tunnel error (port %2$d local still open)</string>
+    <string name="connection_tunnel_error">%1$s · Tunnel error (same Wi-Fi still works on port %2$d)</string>
     <string name="public_ip_card_label">Public: %1$s</string>
     <string name="public_ip_details_label">Public IP</string>
     <string name="public_ip_disabled">Disabled (local network only)</string>
@@ -23,6 +23,12 @@
     <string name="create_public_ip_toggle">Host on a Public IP (frp tunnel)</string>
     <string name="create_public_ip_hint">Lets players join from anywhere behind CGNAT via a free public relay. You can configure or change it later in Server settings → Network.</string>
     <string name="community">Community</string>
+    <string name="community_discord">Discord</string>
+    <string name="community_qq">QQ group</string>
+    <string name="support_us_title">Support us</string>
+    <string name="support_us_description">Like the app? Help keep it going.</string>
+    <string name="support_us_patreon">Patreon</string>
+    <string name="support_us_afdian">Afdian</string>
     <string name="coming_soon">Coming soon</string>
 
     <string name="servers_section">Servers</string>
@@ -501,8 +507,8 @@
     <string name="readiness_check_now">Check now</string>
 
     <!-- Open-source notices -->
-    <string name="oss_title">Open-source notices</string>
-    <string name="oss_entry_description">PRoot and libtalloc licenses and source code</string>
+    <string name="oss_title">Open source licenses and third-party notices</string>
+    <string name="oss_entry_description">The app\'s GPL-3.0 license, the libraries it includes and what it downloads</string>
     <string name="oss_view_license">View license</string>
     <string name="oss_close">Close</string>
     <!-- Files: text editor -->

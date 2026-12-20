@@ -127,7 +127,11 @@ fun InstallationsScreen(
     }
 
     val sections = remember(catalog.entries, catalog.loading, snapshot, device) {
-        device?.let { InstallationsOverview.build(catalog.entries, snapshot.installed, snapshot.jobs, it) }
+        // Debian 13 is set up by the first-launch dialog, so Linux distributions are not listed here.
+        device?.let { d ->
+            InstallationsOverview.build(catalog.entries, snapshot.installed, snapshot.jobs, d)
+                .filter { it.category != ComponentCategory.LINUX_DISTRIBUTION }
+        }
     }
 
     /** Asks for the notification permission once per app run (shared with the Create wizard). */
