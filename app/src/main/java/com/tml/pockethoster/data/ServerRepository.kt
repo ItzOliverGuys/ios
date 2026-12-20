@@ -1,6 +1,6 @@
 package com.tml.pockethoster.data
 
-import com.tml.pockethoster.domain.FrpRelayPreset
+import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.UnifiedPort
@@ -63,14 +63,34 @@ class ServerRepository(
     fun loadServer(id: String): ServerConfig? {
         migrateProfilesOutOfServerFolders()
         val profileDir = resolveChildDir(profilesDir, id) ?: return null
-        return runCatching { readConfig(profileDir) }.getOrNull()
+        val server = runCatching { readConfig(profileDir) }.getOrNull() ?: return null
+        persistRelayMigration(profileDir, server)
+        return server
+    }
+
+    /**
+     * Rewrites a profile saved with a relay earlier builds offered (frp.wo25.net, freefrp.net, a
+     * custom relay) or with the old relay keys, so the file itself says freefrp.com and the port
+     * [readConfig] already moved into its range. A failed write is harmless: every load migrates.
+     */
+    private fun persistRelayMigration(profileDir: File, server: ServerConfig) {
+        val file = File(profileDir, CONFIG_FILE_NAME)
+        val properties = runCatching { Properties().apply { FileInputStream(file).use { load(it) } } }.getOrNull() ?: return
+        val legacy = FreeFrpRelay.isLegacyStorageKey(properties.getProperty(KEY_PUBLIC_IP_PRESET)) ||
+            properties.getProperty(KEY_PUBLIC_IP_ADDR) != null ||
+            properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT) != null ||
+            properties.getProperty(KEY_PUBLIC_IP_TOKEN) != null
+        val portMoved = properties.getProperty(KEY_PORT)?.toIntOrNull() != server.world.port
+        if (legacy || (server.publicIp.enabled && portMoved)) {
+            runCatching { writeConfig(profileDir, server) }
+        }
     }
 
     /** The folder holding [id]'s server files, or null for an unsafe ID. Never creates it. */
     fun serverFilesDir(id: String): File? = resolveChildDir(serversDir, id)
 
     fun createServer(draft: ServerDraft): ServerConfig {
-        val issues = ServerConfigValidator.validate(draft.copy(publicIp = draft.publicIp.normalizedCustom()))
+        val issues = ServerConfigValidator.validate(draft)
         if (issues.isNotEmpty()) {
             throw IllegalArgumentException("Invalid server configuration: ${issues.joinToString()}")
         }
@@ -102,7 +122,7 @@ class ServerRepository(
                 dotnetRuntime = draft.dotnetRuntime?.trim()?.takeIf { it.isNotEmpty() },
                 memoryLimitMb = draft.memoryLimitMb?.let(MemoryAllocation::clamp),
                 // One port: the relay's public port is always the game port.
-                publicIp = draft.publicIp.normalizedCustom().let { if (it.enabled) it.withPort(draft.port) else it },
+                publicIp = draft.publicIp.let { if (it.enabled) it.withPort(draft.port) else it },
             )
             writeConfig(profileDir, server)
             // The server's own files folder starts empty; nothing is created inside it.
@@ -227,7 +247,7 @@ class ServerRepository(
 
     /**
      * Updates the server's Public IP (`frpc`) reverse tunnel configuration.
-     * @throws IllegalArgumentException when enabled with invalid relay host, port, or token.
+     * @throws IllegalArgumentException when enabled with a port freefrp.com does not open.
      */
     fun setPublicIp(id: String, publicIp: PublicIpConfig): ServerConfig {
         migrateProfilesOutOfServerFolders()
@@ -235,8 +255,7 @@ class ServerRepository(
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         // One port: the relay's public port is the server's game port, whatever remotePort says.
-        val cleaned = publicIp.normalizedCustom()
-        val normalized = if (cleaned.enabled) cleaned.withPort(existing.world.port) else cleaned
+        val normalized = if (publicIp.enabled) publicIp.withPort(existing.world.port) else publicIp
         val issues = ServerConfigValidator.validatePublicIp(normalized)
         require(issues.isEmpty()) { "Invalid Public IP configuration: ${issues.joinToString()}" }
         val updated = existing.copy(publicIp = normalized)
@@ -359,10 +378,9 @@ class ServerRepository(
             server.motd.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_MOTD, it) }
             if (server.publicIp != PublicIpConfig()) {
                 setProperty(KEY_PUBLIC_IP_ENABLED, server.publicIp.enabled.toString())
-                setProperty(KEY_PUBLIC_IP_PRESET, server.publicIp.preset.storageKey)
-                setProperty(KEY_PUBLIC_IP_ADDR, server.publicIp.serverAddr)
-                setProperty(KEY_PUBLIC_IP_CONTROL_PORT, server.publicIp.serverPort.toString())
-                setProperty(KEY_PUBLIC_IP_TOKEN, server.publicIp.authToken)
+                // Only freefrp.com remains; its address, control port and token are built in, so
+                // the old relay keys (address, control port, token) are no longer written.
+                setProperty(KEY_PUBLIC_IP_PRESET, FreeFrpRelay.STORAGE_KEY)
                 server.publicIp.remotePort?.let { setProperty(KEY_PUBLIC_IP_REMOTE_PORT, it.toString()) }
             }
             if (server.automation != ServerAutomationConfig()) {
@@ -481,40 +499,13 @@ class ServerRepository(
 
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
-        val rawPresetKey = properties.getProperty(KEY_PUBLIC_IP_PRESET)
-        // A retired preset (frp.wo25.net, which only serves ports its owner authorizes) loads as
-        // freefrp.com with that relay's own address, control port and token, not the old ones.
-        val legacyAuthorizedRelay = FrpRelayPreset.isRetired(rawPresetKey)
-        val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
-        val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
-        val addr = if (legacyAuthorizedRelay) {
-            preset.serverAddr
-        } else {
-            rawAddr?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null } ?: preset.serverAddr
-        }
-        val controlPort = if (legacyAuthorizedRelay) {
-            preset.serverPort
-        } else {
-            properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
-                ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
-                ?: preset.serverPort
-        }
-        val rawToken = properties.getProperty(KEY_PUBLIC_IP_TOKEN)
-        val token = if (legacyAuthorizedRelay) {
-            preset.authToken
-        } else {
-            rawToken?.takeIf { ServerConfigValidator.validateFrpToken(it) == null } ?: preset.authToken
-        }
+        // Only freefrp.com remains. Profiles saved with frp.wo25.net, freefrp.net or a custom
+        // relay (FreeFrpRelay.LEGACY_STORAGE_KEYS) load as freefrp.com: their stored address,
+        // control port and token are ignored, and UnifiedPort.reconcile moves a port freefrp.com
+        // does not open into 10000–60000.
         val remotePort = properties.getProperty(KEY_PUBLIC_IP_REMOTE_PORT)?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
-        return PublicIpConfig(
-            enabled = enabled,
-            preset = preset,
-            serverAddr = addr,
-            serverPort = controlPort,
-            authToken = token,
-            remotePort = remotePort,
-        )
+        return PublicIpConfig(enabled = enabled, remotePort = remotePort)
     }
 
     private fun readAutomation(properties: Properties): ServerAutomationConfig {
@@ -554,6 +545,7 @@ class ServerRepository(
         const val KEY_MOTD = "motd"
         const val KEY_PUBLIC_IP_ENABLED = "publicIpEnabled"
         const val KEY_PUBLIC_IP_PRESET = "publicIpPreset"
+        // Written by builds that offered several relays; no longer read or written (see readPublicIp).
         const val KEY_PUBLIC_IP_ADDR = "publicIpAddr"
         const val KEY_PUBLIC_IP_CONTROL_PORT = "publicIpControlPort"
         const val KEY_PUBLIC_IP_TOKEN = "publicIpToken"

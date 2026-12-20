@@ -39,11 +39,10 @@ import com.tml.pockethoster.data.WorldSnapshotStore
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import com.tml.pockethoster.linux.MemoryAllocation
-import com.tml.pockethoster.domain.FrpRelayPreset
+import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.domain.PortInput
-import com.tml.pockethoster.domain.RelayAddress
 import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.LinuxSetup
@@ -1391,10 +1390,6 @@ private fun NetworkPage(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     var publicIpEnabled by rememberSaveable(server.id) { mutableStateOf(server.publicIp.enabled) }
-    var relayPreset by rememberSaveable(server.id) { mutableStateOf(server.publicIp.preset) }
-    var relayAddr by rememberSaveable(server.id) { mutableStateOf(server.publicIp.serverAddr) }
-    var relayControlPortText by rememberSaveable(server.id) { mutableStateOf(server.publicIp.serverPort.toString()) }
-    var relayToken by rememberSaveable(server.id) { mutableStateOf(server.publicIp.authToken) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
 
     val maxPlayers = PortInput.parse(maxPlayersText)
@@ -1406,38 +1401,19 @@ private fun NetworkPage(
     val passwordIssue = ServerConfigValidator.validatePassword(password)
     val motdIssue = ServerConfigValidator.validateMotd(motd.trim())
 
-    val relayControlPort = PortInput.parse(relayControlPortText)
-    // What Save writes, cleaned the way the repository and frpc read it (host:port split, token trim).
-    val draftPublicIp = PublicIpConfig(
-        enabled = publicIpEnabled,
-        preset = relayPreset,
-        serverAddr = if (relayPreset == FrpRelayPreset.CUSTOM) relayAddr.trim() else relayAddr.trim().ifEmpty { relayPreset.serverAddr },
-        serverPort = relayControlPort ?: relayPreset.serverPort,
-        authToken = if (relayPreset == FrpRelayPreset.CUSTOM) relayToken else relayToken.ifEmpty { relayPreset.authToken },
-    ).normalizedCustom()
+    // What Save writes: Public IP always uses freefrp.com, so only the toggle is the user's.
+    val draftPublicIp = PublicIpConfig(enabled = publicIpEnabled)
 
     // One port: the game listens on it and, with Public IP on, the relay opens the same number.
     val port = PortInput.parse(portText)
     val portIssue = UnifiedPort.issue(portText, draftPublicIp)
     val portRange = UnifiedPort.allowedRange(draftPublicIp)
 
-    val frpAddrIssue = if (publicIpEnabled) ServerConfigValidator.validateFrpServerAddr(draftPublicIp.effectiveAddr()) else null
-    val frpControlPortIssue = if (publicIpEnabled && relayPreset == FrpRelayPreset.CUSTOM) {
-        if (relayControlPort == null && RelayAddress.parse(relayAddr).port == null) {
-            ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
-        } else {
-            ServerConfigValidator.validateFrpPort(draftPublicIp.serverPort)
-        }
-    } else {
-        null
-    }
-    val frpTokenIssue = if (publicIpEnabled) ServerConfigValidator.validateFrpToken(draftPublicIp.effectiveToken()) else null
-
     val frpInstalled = installs.installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
     val frpJob = installs.jobs.firstOrNull { it.isArchive && it.component == ComponentId.FRP_CLIENT && it.phase.active }
     val frpArtifact = remember(catalog.entries) { LinuxSetup.frpArtifact(catalog.entries) }
 
-    val previewEndpoint = if (publicIpEnabled && port != null && portIssue == null && frpAddrIssue == null) {
+    val previewEndpoint = if (publicIpEnabled && port != null && portIssue == null) {
         draftPublicIp.publicEndpoint(port)
     } else {
         null
@@ -1461,10 +1437,7 @@ private fun NetworkPage(
                 maxPlayersIssue != null ||
                 portIssue != null ||
                 passwordIssue != null ||
-                motdIssue != null ||
-                frpAddrIssue != null ||
-                frpControlPortIssue != null ||
-                frpTokenIssue != null
+                motdIssue != null
             ) {
                 showErrors = true
             } else {
@@ -1508,14 +1481,7 @@ private fun NetworkPage(
                 onCheckedChange = { checked ->
                     publicIpEnabled = checked
                     showErrors = false
-                    if (checked) {
-                        if (relayAddr.isBlank() && relayPreset != FrpRelayPreset.CUSTOM) {
-                            relayAddr = relayPreset.serverAddr
-                            relayControlPortText = relayPreset.serverPort.toString()
-                            relayToken = relayPreset.authToken
-                        }
-                        fitPortTo(draftPublicIp.copy(enabled = true))
-                    }
+                    if (checked) fitPortTo(draftPublicIp.copy(enabled = true))
                 },
                 enabled = !saver.saving,
             )
@@ -1568,95 +1534,10 @@ private fun NetworkPage(
             }
 
             Text(
-                text = stringResource(R.string.ss_public_ip_preset_label),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                text = stringResource(R.string.ss_public_ip_relay_fixed, FreeFrpRelay.LABEL, FreeFrpRelay.HOST, FreeFrpRelay.CONTROL_PORT),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FrpRelayPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = relayPreset == preset,
-                        onClick = {
-                            showErrors = false
-                            if (preset != relayPreset) {
-                                if (preset == FrpRelayPreset.CUSTOM) {
-                                    // Never carry a shared relay's address or token over to the
-                                    // user's own relay: its token would be rejected by their frps.
-                                    val saved = server.publicIp.takeIf { it.preset == FrpRelayPreset.CUSTOM }
-                                    relayAddr = saved?.serverAddr.orEmpty()
-                                    relayControlPortText = (saved?.serverPort ?: preset.serverPort).toString()
-                                    relayToken = saved?.authToken.orEmpty()
-                                } else {
-                                    relayAddr = preset.serverAddr
-                                    relayControlPortText = preset.serverPort.toString()
-                                    relayToken = preset.authToken
-                                }
-                                relayPreset = preset
-                                fitPortTo(PublicIpConfig(enabled = true, preset = preset))
-                            }
-                        },
-                        enabled = !saver.saving,
-                        label = { Text(preset.label) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            if (relayPreset == FrpRelayPreset.CUSTOM) {
-                OutlinedTextField(
-                    value = relayAddr,
-                    onValueChange = {
-                        relayAddr = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_addr_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    isError = showErrors && frpAddrIssue != null,
-                    supportingText = if (showErrors && frpAddrIssue != null) {
-                        { ValidationMessage(issueMessage(frpAddrIssue)) }
-                    } else {
-                        { Text(stringResource(R.string.ss_public_ip_addr_hint)) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = relayControlPortText,
-                    onValueChange = {
-                        relayControlPortText = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_control_port_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = showErrors && frpControlPortIssue != null,
-                    supportingText = if (showErrors && frpControlPortIssue != null) {
-                        { ValidationMessage(issueMessage(frpControlPortIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = relayToken,
-                    onValueChange = {
-                        relayToken = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_token_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    isError = showErrors && frpTokenIssue != null,
-                    supportingText = if (showErrors && frpTokenIssue != null) {
-                        { ValidationMessage(issueMessage(frpTokenIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
 
             SinglePortField(
                 portText = portText,
@@ -1744,6 +1625,11 @@ private fun NetworkPage(
 
             Text(
                 text = stringResource(R.string.ss_public_ip_plaintext_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.ss_public_ip_lan_test_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1845,7 +1731,6 @@ private fun SinglePortField(
     publicIp: PublicIpConfig,
     enabled: Boolean,
 ) {
-    val sharedRelay = publicIp.enabled && publicIp.preset.isShared
     OutlinedTextField(
         value = portText,
         onValueChange = onPortTextChange,
@@ -1857,8 +1742,7 @@ private fun SinglePortField(
             {
                 IconButton(
                     onClick = {
-                        val pickFrom = if (sharedRelay) range else FrpRelayPreset.CUSTOM.portRange
-                        onPortTextChange(PublicIpPorts.pickNonRoundPort(pickFrom).toString())
+                        onPortTextChange(PublicIpPorts.pickNonRoundPort(FreeFrpRelay.PORT_RANGE).toString())
                     },
                     enabled = enabled,
                 ) {
@@ -1879,11 +1763,8 @@ private fun SinglePortField(
             issue != null -> {
                 { ValidationMessage(issueMessage(issue)) }
             }
-            sharedRelay -> {
-                { Text(stringResource(R.string.ss_port_hint_shared_relay, range.first, range.last)) }
-            }
             publicIp.enabled -> {
-                { Text(stringResource(R.string.ss_port_hint_custom_relay)) }
+                { Text(stringResource(R.string.ss_port_hint_shared_relay, range.first, range.last)) }
             }
             else -> null
         },

@@ -70,7 +70,6 @@ import com.tml.pockethoster.compat.RecommendationEngine
 import com.tml.pockethoster.compat.RecommendationInput
 import com.tml.pockethoster.compat.RequiredComponent
 import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.PortInput
@@ -135,7 +134,6 @@ fun CreateServerScreen(
     var maxPlayersText by rememberSaveable { mutableStateOf("8") }
     var portText by rememberSaveable { mutableStateOf("7777") }
     var publicIpEnabled by rememberSaveable { mutableStateOf(false) }
-    var publicIpPreset by rememberSaveable { mutableStateOf(FrpRelayPreset.FREEFRP) }
     // RAM allocation: Automatic (nothing saved) until the user turns it off and picks a value.
     var memoryAutomatic by rememberSaveable { mutableStateOf(true) }
     var memoryChosenMb by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -262,10 +260,6 @@ fun CreateServerScreen(
 
     fun currentPublicIpConfig(): PublicIpConfig = PublicIpConfig(
         enabled = publicIpEnabled,
-        preset = publicIpPreset,
-        serverAddr = publicIpPreset.serverAddr,
-        serverPort = publicIpPreset.serverPort,
-        authToken = publicIpPreset.authToken,
         // One port: the relay's public port is the server's port.
         remotePort = PortInput.parse(portText),
     )
@@ -437,16 +431,9 @@ fun CreateServerScreen(
                             if (enabled) {
                                 // The one port must be one the relay opens.
                                 val current = PortInput.parse(portText)
-                                val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true, preset = publicIpPreset))
+                                val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true))
                                 if (fitted != current) portText = fitted.toString()
                             }
-                        },
-                        publicIpPreset = publicIpPreset,
-                        onPublicIpPresetChange = { preset ->
-                            publicIpPreset = preset
-                            val current = PortInput.parse(portText)
-                            val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true, preset = preset))
-                            if (fitted != current) portText = fitted.toString()
                         },
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         showErrors = showErrors,
@@ -793,13 +780,8 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MAX_MOTD_LENGTH,
     )
     ValidationIssue.MOTD_INVALID -> stringResource(R.string.error_motd_invalid)
-    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(R.string.error_frp_addr_required)
-    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(R.string.error_frp_addr_invalid)
-    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
-    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
-    -> stringResource(R.string.error_frp_port)
+    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE -> stringResource(R.string.error_frp_port)
     ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> stringResource(R.string.error_port_relay_range_generic)
-    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(R.string.error_frp_token_invalid)
 }
 
 @Composable
@@ -1123,8 +1105,6 @@ private fun WorldStep(
     onPortChange: (String) -> Unit,
     publicIpEnabled: Boolean,
     onPublicIpEnabledChange: (Boolean) -> Unit,
-    publicIpPreset: FrpRelayPreset,
-    onPublicIpPresetChange: (FrpRelayPreset) -> Unit,
     publicIpEndpoint: String?,
     showErrors: Boolean,
 ) {
@@ -1136,7 +1116,7 @@ private fun WorldStep(
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val wizardPublicIp = PublicIpConfig(enabled = publicIpEnabled, preset = publicIpPreset)
+    val wizardPublicIp = PublicIpConfig(enabled = publicIpEnabled)
     val portRange = UnifiedPort.allowedRange(wizardPublicIp)
     val portIssue = UnifiedPort.issue(portText, wizardPublicIp)
 
@@ -1275,19 +1255,6 @@ private fun WorldStep(
                 )
             }
             if (publicIpEnabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.FREEFRP_NET).forEach { preset ->
-                        FilterChip(
-                            selected = publicIpPreset == preset,
-                            onClick = { onPublicIpPresetChange(preset) },
-                            label = {
-                                Text(
-                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "freefrp.net",
-                                )
-                            },
-                        )
-                    }
-                }
                 publicIpEndpoint?.let { endpoint ->
                     Text(
                         text = stringResource(R.string.public_ip_enabled_value, endpoint),
