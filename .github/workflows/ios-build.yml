@@ -163,14 +163,57 @@ jobs:
             latest.log
           if-no-files-found: warn
 
+  ios-device:
+    # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
+    name: iPhone IPA (Release, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup .NET 10 SDK (managed bootstrap)
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts') }}
+
+      - name: Build PocketHost.Bootstrap.dll
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_NOLOGO: '1'
+        run: |
+          dotnet build -c Release iosApp/Bootstrap/PocketHost.Bootstrap.csproj
+          ls -la iosApp/Bootstrap/bin/Release/net10.0/
+
       # Unsigned device IPA for sideloading (AltStore, Sideloadly, TrollStore re-sign it).
       # Uploaded unzipped (archive: false) so the download is the .ipa itself.
       - name: Download the Mono runtime pack for iPhone (ios-arm64)
-        if: ${{ !cancelled() }}
-        run: ./gradlew :shared:downloadMonoRuntimeIosArm64
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:downloadMonoRuntimeIosArm64
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          cd iosApp && xcodegen generate
 
       - name: Build the app for iPhone (Release, no signing)
-        if: ${{ !cancelled() }}
         run: |
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
@@ -178,7 +221,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 
       - name: Package unsigned IPA
-        if: ${{ !cancelled() }}
         run: |
           rm -rf ipa && mkdir -p ipa/Payload
           cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
@@ -196,7 +238,6 @@ jobs:
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa
 
       - name: Upload unsigned IPA (not zipped)
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           path: tML-Pocket-Hoster-ios-unsigned.ipa
