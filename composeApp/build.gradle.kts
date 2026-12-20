@@ -4,12 +4,13 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("org.jetbrains.kotlin.plugin.compose")
+    // Packages :sharedUi's Compose resources (strings, logo) into the iOS framework.
+    id("org.jetbrains.compose")
 }
 
-// The iOS app's Compose Multiplatform UI. iOS targets only for now, so the Android app's own
-// Compose (androidx BOM) is untouched; an Android target can join later.
+// The iOS app: its framework, entry points and launch-argument hooks. The UI itself is the shared
+// Compose Multiplatform UI in :sharedUi (also used by the Android app).
 val composeVersion = "1.10.3"
-val composeMaterial3Version = "1.10.0-alpha05"
 
 val monoRids = mapOf("iosArm64" to "ios-arm64", "iosSimulatorArm64" to "iossimulator-arm64")
 
@@ -27,10 +28,10 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":shared"))
+            implementation(project(":sharedUi"))
             implementation("org.jetbrains.compose.runtime:runtime:$composeVersion")
             implementation("org.jetbrains.compose.foundation:foundation:$composeVersion")
             implementation("org.jetbrains.compose.ui:ui:$composeVersion")
-            implementation("org.jetbrains.compose.material3:material3:$composeMaterial3Version")
         }
     }
 }

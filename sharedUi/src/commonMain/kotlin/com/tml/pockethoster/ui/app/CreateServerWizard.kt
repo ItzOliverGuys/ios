@@ -1,0 +1,374 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalUuidApi::class, ExperimentalTime::class)
+
+package com.tml.pockethoster.ui.app
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.VideogameAsset
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigValidator
+import com.tml.pockethoster.domain.ServerDraft
+import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.ValidationIssue
+import com.tml.pockethoster.domain.WorldDifficulty
+import com.tml.pockethoster.domain.WorldSettings
+import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.install.TerrariaServerPackageSpec
+import com.tml.pockethoster.ui.res.*
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+
+private const val STEP_COUNT = 5
+
+/**
+ * The Create wizard with the Android app's steps: Basics (name, software) · Version · Memory ·
+ * World · Review. Software and memory the platform cannot host are shown disabled with a note.
+ */
+@Composable
+internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onCreated: (ServerConfig) -> Unit) {
+    var step by remember { mutableStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    var version by remember { mutableStateOf(TerrariaServerPackageSpec.KNOWN_VERSIONS.first()) }
+    var worldName by remember { mutableStateOf("Pocket World") }
+    var seed by remember { mutableStateOf("") }
+    var worldSize by remember { mutableStateOf(WorldSize.SMALL) }
+    var difficulty by remember { mutableStateOf(WorldDifficulty.NORMAL) }
+    var maxPlayers by remember { mutableStateOf("8") }
+    var port by remember { mutableStateOf("7777") }
+    var showErrors by remember { mutableStateOf(false) }
+
+    fun draft() = ServerDraft(
+        name = name, software = ServerSoftware.TERRARIA, version = version, worldName = worldName,
+        worldSize = worldSize, difficulty = difficulty, seed = seed,
+        maxPlayers = maxPlayers.toIntOrNull() ?: 0, port = port.toIntOrNull() ?: 0,
+    )
+
+    fun stepIssues(current: Int): List<ValidationIssue> = when (current) {
+        0 -> listOfNotNull(ServerConfigValidator.validateName(name))
+        3 -> listOfNotNull(
+            ServerConfigValidator.validateWorldName(worldName),
+            ServerConfigValidator.validateSeed(seed),
+            ServerConfigValidator.validateMaxPlayers(maxPlayers.toIntOrNull() ?: 0),
+            ServerConfigValidator.validatePort(port.toIntOrNull() ?: 0),
+        )
+        else -> emptyList()
+    }
+
+    fun goBack() {
+        showErrors = false
+        if (step == 0) onCancel() else step -= 1
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { goBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.create_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(Res.string.step_of, step + 1, STEP_COUNT), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(STEP_COUNT) { index ->
+                    Surface(
+                        modifier = Modifier.weight(1f).height(4.dp),
+                        shape = RoundedCornerShape(50),
+                        color = if (index <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        content = {},
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                val issues = if (showErrors) stepIssues(step) else emptyList()
+                when (step) {
+                    0 -> {
+                        StepHeading(Res.string.step_basics_title, stringResource(Res.string.step_basics_description))
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text(stringResource(Res.string.field_server_name)) },
+                            supportingText = { Text(stringResource(Res.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SectionLabel(stringResource(Res.string.software_section))
+                        SoftwareOption(
+                            icon = Icons.Outlined.VideogameAsset,
+                            title = stringResource(Res.string.server_type_terraria),
+                            description = stringResource(Res.string.server_type_terraria_description),
+                            selected = true,
+                            enabled = true,
+                        )
+                        SoftwareOption(
+                            icon = Icons.Outlined.Extension,
+                            title = stringResource(Res.string.server_type_tmodloader),
+                            description = if (platform.tModLoaderSupported) {
+                                stringResource(Res.string.server_type_tmodloader_description)
+                            } else {
+                                stringResource(Res.string.platform_tmodloader_cannot_run, platform.displayName)
+                            },
+                            selected = false,
+                            enabled = platform.tModLoaderSupported,
+                        )
+                    }
+                    1 -> {
+                        StepHeading(Res.string.step_version_title, stringResource(Res.string.step_version_description, stringResource(Res.string.card_software_terraria)))
+                        TerrariaServerPackageSpec.KNOWN_VERSIONS.forEach { v ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = version == v, onClick = { version = v })
+                                Text("Terraria $v", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    2 -> {
+                        StepHeading(Res.string.step_memory_title, stringResource(Res.string.step_memory_description))
+                        if (!platform.memoryAllocationSupported) {
+                            NoteCard(Icons.Outlined.Memory, stringResource(Res.string.platform_memory_note, platform.displayName))
+                        }
+                    }
+                    3 -> {
+                        StepHeading(Res.string.step_world_title, stringResource(Res.string.step_world_description))
+                        OutlinedTextField(worldName, { worldName = it }, label = { Text(stringResource(Res.string.field_world_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(seed, { seed = it }, label = { Text(stringResource(Res.string.field_seed)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        SectionLabel(stringResource(Res.string.world_size_label))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorldSize.entries.forEach { size ->
+                                FilterChip(selected = worldSize == size, onClick = { worldSize = size }, label = { Text(stringResource(size.label())) })
+                            }
+                        }
+                        SectionLabel(stringResource(Res.string.difficulty_label))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorldDifficulty.entries.forEach { d ->
+                                FilterChip(selected = difficulty == d, onClick = { difficulty = d }, label = { Text(stringResource(d.label())) })
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedTextField(
+                                maxPlayers, { maxPlayers = it.filter(Char::isDigit).take(3) },
+                                label = { Text(stringResource(Res.string.max_players_label)) }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                port, { port = it.filter(Char::isDigit).take(5) },
+                                label = { Text(stringResource(Res.string.port_label)) }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    else -> {
+                        StepHeading(Res.string.step_review_title, stringResource(Res.string.step_review_description))
+                        ReviewRow(stringResource(Res.string.field_server_name), name.trim())
+                        ReviewRow(stringResource(Res.string.review_software), stringResource(Res.string.server_type_terraria))
+                        ReviewRow(stringResource(Res.string.review_version), version)
+                        ReviewRow(stringResource(Res.string.field_world_name), worldName.trim())
+                        ReviewRow(stringResource(Res.string.field_seed_short), seed.trim().ifEmpty { stringResource(Res.string.review_random_seed) })
+                        ReviewRow(stringResource(Res.string.world_size_label), stringResource(worldSize.label()))
+                        ReviewRow(stringResource(Res.string.difficulty_label), stringResource(difficulty.label()))
+                        ReviewRow(stringResource(Res.string.max_players_label), maxPlayers)
+                        ReviewRow(stringResource(Res.string.port_label), port)
+                    }
+                }
+                issues.forEach { Text(issueMessage(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (step > 0) {
+                    OutlinedButton(onClick = { goBack() }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.back)) }
+                }
+                if (step < STEP_COUNT - 1) {
+                    Button(
+                        onClick = {
+                            if (stepIssues(step).isNotEmpty()) {
+                                showErrors = true
+                            } else {
+                                showErrors = false
+                                step += 1
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(Res.string.continue_label)) }
+                } else {
+                    Button(
+                        onClick = {
+                            val d = draft()
+                            if (ServerConfigValidator.validate(d).isNotEmpty()) {
+                                showErrors = true
+                                step = if (ServerConfigValidator.validateName(name) != null) 0 else 3
+                                return@Button
+                            }
+                            onCreated(
+                                ServerConfig(
+                                    id = Uuid.random().toString(),
+                                    name = d.name.trim(),
+                                    software = ServerSoftware.TERRARIA,
+                                    version = version,
+                                    world = WorldSettings(d.worldName.trim(), d.worldSize, d.difficulty, d.seed.trim(), d.maxPlayers, d.port),
+                                    createdAt = Clock.System.now().toEpochMilliseconds(),
+                                ),
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(Res.string.create_server)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepHeading(title: StringResource, description: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+}
+
+@Composable
+private fun SoftwareOption(icon: ImageVector, title: String, description: String, selected: Boolean, enabled: Boolean) {
+    val alpha = if (enabled) 1f else 0.5f
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha), modifier = Modifier.size(28.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            RadioButton(selected = selected, onClick = null, enabled = enabled)
+        }
+    }
+}
+
+@Composable
+internal fun NoteCard(icon: ImageVector, text: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReviewRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+internal fun WorldSize.label(): StringResource = when (this) {
+    WorldSize.SMALL -> Res.string.world_size_small
+    WorldSize.MEDIUM -> Res.string.world_size_medium
+    WorldSize.LARGE -> Res.string.world_size_large
+}
+
+internal fun WorldDifficulty.label(): StringResource = when (this) {
+    WorldDifficulty.NORMAL -> Res.string.difficulty_normal
+    WorldDifficulty.EXPERT -> Res.string.difficulty_expert
+    WorldDifficulty.MASTER -> Res.string.difficulty_master
+    WorldDifficulty.JOURNEY -> Res.string.difficulty_journey
+}
+
+@Composable
+internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
+    ValidationIssue.NAME_REQUIRED -> stringResource(Res.string.error_name_required)
+    ValidationIssue.NAME_TOO_LONG -> stringResource(Res.string.error_name_too_long, ServerConfigValidator.MAX_NAME_LENGTH)
+    ValidationIssue.NAME_INVALID -> stringResource(Res.string.error_name_invalid)
+    ValidationIssue.WORLD_NAME_REQUIRED -> stringResource(Res.string.error_world_name_required)
+    ValidationIssue.WORLD_NAME_TOO_LONG -> stringResource(Res.string.error_world_name_too_long, ServerConfigValidator.MAX_WORLD_NAME_LENGTH)
+    ValidationIssue.WORLD_NAME_INVALID -> stringResource(Res.string.error_world_name_invalid)
+    ValidationIssue.SEED_TOO_LONG -> stringResource(Res.string.error_seed_too_long, ServerConfigValidator.MAX_SEED_LENGTH)
+    ValidationIssue.SEED_INVALID -> stringResource(Res.string.error_seed_invalid)
+    ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE -> stringResource(Res.string.error_max_players, ServerConfigValidator.MIN_PLAYERS, ServerConfigValidator.MAX_PLAYERS)
+    ValidationIssue.PORT_OUT_OF_RANGE -> stringResource(Res.string.error_port, ServerConfigValidator.MIN_PORT, ServerConfigValidator.MAX_PORT)
+    ValidationIssue.PASSWORD_TOO_LONG -> stringResource(Res.string.error_password_too_long, ServerConfigValidator.MAX_PASSWORD_LENGTH)
+    ValidationIssue.PASSWORD_INVALID -> stringResource(Res.string.error_password_invalid)
+    ValidationIssue.MOTD_TOO_LONG -> stringResource(Res.string.error_motd_too_long, ServerConfigValidator.MAX_MOTD_LENGTH)
+    ValidationIssue.MOTD_INVALID -> stringResource(Res.string.error_motd_invalid)
+    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(Res.string.error_frp_addr_required)
+    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(Res.string.error_frp_addr_invalid)
+    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
+    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
+    -> stringResource(Res.string.error_frp_port)
+    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(Res.string.error_frp_token_invalid)
+}

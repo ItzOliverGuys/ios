@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared-UI strings for platforms whose engine lacks a feature (iOS today). -->
+<resources>
+    <string name="platform_not_available">Not available on %1$s yet</string>
+    <string name="platform_tmodloader_cannot_run">tModLoader can't run on %1$s: it needs .NET 8 with JIT-generated MonoMod detours, and %1$s forbids JIT. Vanilla Terraria only.</string>
+    <string name="platform_mods_note">Mods and the Steam Workshop need tModLoader, which can't run on %1$s. Vanilla Terraria servers have no mods.</string>
+    <string name="platform_files_note">Import, export, edit and delete in Files are not available on %1$s yet. This view lists the server's own folder, read-only.</string>
+    <string name="platform_memory_note">RAM allocation is not available on %1$s yet: the server runs inside this app and uses its memory.</string>
+    <string name="platform_force_stop_note">Force stop is not available on %1$s: the server runs inside this app, so only a normal Stop (save and exit) is possible.</string>
+    <string name="platform_profiles_note">Server profiles are kept in memory for now and are not saved when the app closes.</string>
+    <string name="platform_engine_label">ENGINE</string>
+    <string name="platform_install_server">Install Terraria %1$s from terraria.org</string>
+    <string name="platform_installing">Installing… %1$s of %2$s</string>
+    <string name="platform_installing_plain">Installing…</string>
+    <string name="platform_installed">Installed</string>
+    <string name="platform_not_installed">Not installed</string>
+    <string name="platform_needs_install">Install Terraria %1$s first</string>
+    <string name="platform_files_root">Servers</string>
+    <string name="platform_files_empty">This server has no files yet. Its world is created the first time it starts.</string>
+    <string name="platform_installations">Installations</string>
+    <string name="platform_installations_description">Server software downloaded to this device</string>
+    <string name="platform_appearance">Appearance</string>
+    <string name="platform_theme_mode">Theme</string>
+    <string name="platform_theme_style">Style</string>
+    <string name="platform_waiting_output">Waiting for output from %1$s…</string>
+    <string name="platform_no_output">No console output for %1$s yet. Tap Start to launch.</string>
+    <string name="platform_world_section">World</string>
+    <string name="platform_open_console">Console</string>
+    <string name="platform_details">Server details</string>
+</resources>
