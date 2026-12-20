@@ -11,7 +11,7 @@ data class ModConfigFile(
 )
 
 /**
- * Locates tModLoader `SaveData/ModConfigs/*.json` (and `.hjson`) configuration files
+ * Locates tModLoader JSON and HJSON configuration files inside `SaveData/ModConfigs`
  * for a specific mod or across an entire server so hosts can jump directly into the text editor.
  */
 object ModConfigLocator {
