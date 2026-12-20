@@ -27,6 +27,14 @@
  *                            hide_android.c -ldl
  */
 #define _GNU_SOURCE
+/*
+ * Debian/Ubuntu armhf toolchains predefine _FILE_OFFSET_BITS=64 and _TIME_BITS=64 (the "t64"
+ * transition). That makes glibc's headers redirect open -> open64, stat -> __stat64_time64 and so
+ * on, so defining both names in this file would emit the same symbol twice. Build against the
+ * plain names and define the time64 entry points explicitly further down instead.
+ */
+#undef _FILE_OFFSET_BITS
+#undef _TIME_BITS
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -224,6 +232,38 @@ int __fxstatat64(int ver, int dirfd, const char *path, struct stat64 *buf, int f
     HIDE_OR(is_hidden_at(dirfd, path));
     return fstatat64(dirfd, path, buf, flags);
 }
+
+#if defined(__arm__) && !defined(__aarch64__)
+/*
+ * ---- glibc >= 2.34 time64 entry points (32-bit ARM only) ----
+ * Binaries built with _TIME_BITS=64 (every Debian 13 / Ubuntu 24.04 armhf package) call these
+ * instead of stat/lstat/fstatat. The buffer is a struct __stat64_t64 we never touch, so it is
+ * passed through as an opaque pointer.
+ */
+typedef int (*stat_t64_fn)(const char *, void *);
+typedef int (*fstatat_t64_fn)(int, const char *, void *, int);
+
+int __fstatat64_time64(int dirfd, const char *path, void *buf, int flags) {
+    HIDE_OR(is_hidden_at(dirfd, path));
+    REAL(__fstatat64_time64, fstatat_t64_fn);
+    if (!real___fstatat64_time64) { errno = ENOSYS; return -1; }
+    return real___fstatat64_time64(dirfd, path, buf, flags);
+}
+
+int __stat64_time64(const char *path, void *buf) {
+    HIDE_OR(is_hidden(path));
+    REAL(__stat64_time64, stat_t64_fn);
+    if (real___stat64_time64) return real___stat64_time64(path, buf);
+    return __fstatat64_time64(AT_FDCWD, path, buf, 0);
+}
+
+int __lstat64_time64(const char *path, void *buf) {
+    HIDE_OR(is_hidden(path));
+    REAL(__lstat64_time64, stat_t64_fn);
+    if (real___lstat64_time64) return real___lstat64_time64(path, buf);
+    return __fstatat64_time64(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW);
+}
+#endif
 
 int statx(int dirfd, const char *path, int flags, unsigned int mask, struct statx *buf) {
     HIDE_OR(is_hidden_at(dirfd, path));

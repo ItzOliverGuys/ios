@@ -424,13 +424,6 @@ private fun LineCard(
                 }
                 StatusChip(line)
             }
-            (line.compatibility as? Compatibility.Unverified)?.let {
-                Text(
-                    text = stringResource(R.string.installations_unverified),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
             line.installed.forEach { installed ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {

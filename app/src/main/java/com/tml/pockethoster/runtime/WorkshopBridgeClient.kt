@@ -74,7 +74,7 @@ object WorkshopBridgeClient {
     fun linuxUnavailableReason(context: Context): String? {
         val app = context.applicationContext
         val env = LinuxTools.environment(app, LinuxSetup.DISTRO)
-        (ProotRunner.availability(env, LinuxTools.abis(), LinuxTools.appAbi(app)) as? ProotAvailability.Unavailable)?.let {
+        (ProotRunner.availability(env, LinuxTools.abis(), appAbi = LinuxTools.appAbi(app)) as? ProotAvailability.Unavailable)?.let {
             return "Steam Workshop runs in the Linux environment: ${it.reason}"
         }
         val targetArch = LinuxTools.targetArch(app)
