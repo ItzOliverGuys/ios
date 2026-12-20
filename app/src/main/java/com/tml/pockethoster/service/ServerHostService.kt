@@ -965,7 +965,7 @@ class ServerHostService : Service() {
                                     prepared.server.publicIp.preset != FrpRelayPreset.CUSTOM &&
                                     prepared.rerollAttempt < MAX_FRP_PORT_REROLLS &&
                                     runningFlag.get() &&
-                                    !stopRequested.get()
+                                    currentState != ServerRunState.STOPPING && !forceStopped.get()
                                 ) {
                                     val nextPort = PublicIpPorts.pickNonRoundPort(prepared.server.publicIp.preset.portRange)
                                     val nextPublicIp = prepared.server.publicIp.copy(remotePort = nextPort)

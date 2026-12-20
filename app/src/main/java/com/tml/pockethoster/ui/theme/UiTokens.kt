@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.sp
  * Shared visual tokens so every screen uses consistent card radii, padding, section labels,
  * and status pills across all four appearance themes.
  */
+val StatusAmber = Color(0xFFEAB308)
+val DangerRed = Color(0xFFE5484D)
+
 object UiTokens {
     val ScreenPadding = 16.dp
     val CardRadius = 18.dp

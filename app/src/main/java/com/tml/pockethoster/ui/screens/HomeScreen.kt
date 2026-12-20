@@ -62,7 +62,7 @@ import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.ui.components.ServerCard
 import com.tml.pockethoster.ui.components.ServerCopyUi
-import com.tml.pockethoster.ui.components.StatusAmber
+import com.tml.pockethoster.ui.theme.StatusAmber
 import com.tml.pockethoster.ui.theme.UiSectionLabel
 import com.tml.pockethoster.ui.theme.UiStatusPill
 import com.tml.pockethoster.ui.theme.UiTokens

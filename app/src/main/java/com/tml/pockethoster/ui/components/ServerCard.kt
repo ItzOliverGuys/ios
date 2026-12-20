@@ -70,6 +70,8 @@ import com.tml.pockethoster.ui.model.ServerCardStatus
 import com.tml.pockethoster.ui.model.ServerInitials
 import com.tml.pockethoster.ui.model.ServerMenuAction
 import com.tml.pockethoster.ui.model.shortLabelRes
+import com.tml.pockethoster.ui.theme.DangerRed
+import com.tml.pockethoster.ui.theme.StatusAmber
 import com.tml.pockethoster.ui.theme.UiStatusPill
 import com.tml.pockethoster.ui.theme.UiTokens
 import kotlinx.coroutines.delay

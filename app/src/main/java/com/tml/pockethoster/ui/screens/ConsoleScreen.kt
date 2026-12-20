@@ -94,8 +94,8 @@ import com.tml.pockethoster.data.ConsoleSessionMeta
 import com.tml.pockethoster.data.ConsoleSessionStore
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.data.WorldSnapshotStore
-import com.tml.pockethoster.domain.ConsoleCommandAction
-import com.tml.pockethoster.domain.ConsoleCommands
+import com.tml.pockethoster.service.ConsoleCommandAction
+import com.tml.pockethoster.service.ConsoleCommands
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import com.tml.pockethoster.linux.MemoryAllocation
@@ -104,12 +104,12 @@ import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.service.TunnelState
-import com.tml.pockethoster.ui.components.DangerRed
+import com.tml.pockethoster.ui.theme.DangerRed
 import com.tml.pockethoster.ui.components.ForceStopDialog
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.RunControls
 import com.tml.pockethoster.ui.components.RunProgressLine
-import com.tml.pockethoster.ui.components.StatusAmber
+import com.tml.pockethoster.ui.theme.StatusAmber
 import com.tml.pockethoster.ui.theme.UiTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -451,7 +451,7 @@ fun ConsoleScreen(
                         controls.showStart -> {
                             Button(
                                 onClick = { onStartServer(server) },
-                                enabled = !anyOtherRunning && controls.startEnabled,
+                                enabled = !anyOtherRunning,
                                 modifier = Modifier.height(34.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = compact,
