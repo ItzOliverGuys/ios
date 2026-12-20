@@ -2,11 +2,24 @@ package com.tml.pockethoster.ui.components
 
 import android.app.ActivityManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,13 +30,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.linux.MemoryAllocation
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 // Shared by Server settings → Performance and the Create server wizard's Memory step.
@@ -52,7 +70,12 @@ fun RamAllocationSetting(
 ) {
     val context = LocalContext.current
     var phone by remember { mutableStateOf<PhoneRam?>(null) }
-    LaunchedEffect(Unit) { phone = withContext(Dispatchers.IO) { readPhoneRam(context) } }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            phone = withContext(Dispatchers.IO) { readPhoneRam(context) }
+            delay(2_000L)
+        }
+    }
     val total = phone?.totalBytes
     val autoMb = MemoryAllocation.automaticMb(total)
     val shownMb = if (automatic) autoMb else MemoryAllocation.clamp(chosenMb ?: autoMb)
@@ -118,6 +141,9 @@ fun RamAllocationSetting(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    phone?.let { ram ->
+        MemoryUsageBar(ram = ram, serverMb = shownMb)
+    }
     when (MemoryAllocation.warning(shownMb, total)) {
         MemoryAllocation.Warning.HIGH -> Text(
             text = stringResource(R.string.ram_warning_high),
@@ -137,4 +163,129 @@ fun RamAllocationSetting(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+private fun MemoryUsageBar(ram: PhoneRam, serverMb: Int) {
+    val breakdown = MemoryAllocation.breakdown(ram.totalBytes, ram.availableBytes, serverMb)
+    val usedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val serverColor = if (breakdown.overAvailableBytes > 0L) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.ram_bar_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.ram_bar_got, MemoryAllocation.formatBytes(breakdown.totalBytes)),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(trackColor),
+            ) {
+                if (breakdown.usedFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(breakdown.usedFraction)
+                            .fillMaxHeight()
+                            .background(usedColor),
+                    )
+                }
+                if (breakdown.serverFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(breakdown.serverFraction)
+                            .fillMaxHeight()
+                            .background(serverColor),
+                    )
+                }
+                if (breakdown.leftFraction > 0f) {
+                    Spacer(modifier = Modifier.weight(breakdown.leftFraction))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LegendItem(
+                    color = usedColor,
+                    text = stringResource(R.string.ram_bar_using_system, MemoryAllocation.formatBytes(breakdown.usedNowBytes)),
+                    modifier = Modifier.weight(1f),
+                )
+                LegendItem(
+                    color = serverColor,
+                    text = stringResource(R.string.ram_bar_server, MemoryAllocation.label(serverMb)),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            LegendItem(
+                color = trackColor,
+                text = if (breakdown.overAvailableBytes > 0L) {
+                    stringResource(R.string.ram_bar_over, MemoryAllocation.formatBytes(breakdown.overAvailableBytes))
+                } else {
+                    stringResource(R.string.ram_bar_left, MemoryAllocation.formatBytes(breakdown.leftBytes))
+                },
+                textColor = if (breakdown.overAvailableBytes > 0L) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendItem(
+    color: Color,
+    text: String,
+    modifier: Modifier = Modifier,
+    textColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor,
+        )
+    }
 }

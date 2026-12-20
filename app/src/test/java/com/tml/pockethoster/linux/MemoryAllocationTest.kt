@@ -78,5 +78,26 @@ class MemoryAllocationTest {
         assertEquals("16 GB", MemoryAllocation.label(16384))
         assertEquals("6 GB", MemoryAllocation.gb(6 * gib, 1))
         assertEquals("2.1 GB", MemoryAllocation.gb((2.1 * gib).toLong(), 1))
+        assertEquals("512 MB", MemoryAllocation.formatBytes(512 * mib))
+        assertEquals("2 GB", MemoryAllocation.formatBytes(2 * gib))
+    }
+
+    @Test
+    fun breakdownComputesUsedServerAndRemainingRam() {
+        val total = 4 * gib
+        val avail = 2 * gib
+        val b = MemoryAllocation.breakdown(total, avail, 1024)
+        assertEquals(2 * gib, b.usedNowBytes)
+        assertEquals(1 * gib, b.serverBytes)
+        assertEquals(1 * gib, b.leftBytes)
+        assertEquals(0L, b.overAvailableBytes)
+        assertEquals(0.5f, b.usedFraction, 0.001f)
+        assertEquals(0.25f, b.serverFraction, 0.001f)
+        assertEquals(0.25f, b.leftFraction, 0.001f)
+
+        val over = MemoryAllocation.breakdown(total, avail, 3072)
+        assertEquals(0L, over.leftBytes)
+        assertEquals(1 * gib, over.overAvailableBytes)
+        assertTrue(over.usedFraction + over.serverFraction <= 1.001f)
     }
 }

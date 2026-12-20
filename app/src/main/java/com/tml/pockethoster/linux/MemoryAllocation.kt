@@ -29,6 +29,50 @@ object MemoryAllocation {
 
     enum class Warning { NONE, HIGH, ABOVE_DEVICE }
 
+    /** Breakdown of device RAM into current usage, planned server allocation, and remaining free RAM. */
+    data class Breakdown(
+        val totalBytes: Long,
+        val availableBytes: Long,
+        val usedNowBytes: Long,
+        val serverBytes: Long,
+        val leftBytes: Long,
+        val overAvailableBytes: Long,
+        val usedFraction: Float,
+        val serverFraction: Float,
+        val leftFraction: Float,
+    )
+
+    fun breakdown(totalBytes: Long, availableBytes: Long, serverMb: Int): Breakdown {
+        val safeTotal = totalBytes.coerceAtLeast(1L)
+        val safeAvailable = availableBytes.coerceIn(0L, safeTotal)
+        val usedNow = (safeTotal - safeAvailable).coerceAtLeast(0L)
+        val server = (serverMb.toLong() * MIB).coerceAtLeast(0L)
+        val left = (safeAvailable - server).coerceAtLeast(0L)
+        val overAvailable = (server - safeAvailable).coerceAtLeast(0L)
+        val barScale = maxOf(safeTotal, usedNow + server).coerceAtLeast(1L).toFloat()
+        return Breakdown(
+            totalBytes = safeTotal,
+            availableBytes = safeAvailable,
+            usedNowBytes = usedNow,
+            serverBytes = server,
+            leftBytes = left,
+            overAvailableBytes = overAvailable,
+            usedFraction = (usedNow / barScale).coerceIn(0f, 1f),
+            serverFraction = (server / barScale).coerceIn(0f, 1f),
+            leftFraction = (left / barScale).coerceIn(0f, 1f),
+        )
+    }
+
+    /** Formats a byte count cleanly as MB (< 1 GB) or GB. */
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return if (safe < 1024L * MIB) {
+            "${safe / MIB} MB"
+        } else {
+            gb(safe, 1)
+        }
+    }
+
     /** Every value the slider offers, ascending: 512, 768, … 4096, 4608, … 16384. */
     val options: List<Int> by lazy {
         val list = mutableListOf<Int>()

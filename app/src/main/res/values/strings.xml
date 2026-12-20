@@ -69,6 +69,12 @@
     <string name="ram_warning_high" formatted="false">More than 70% of the phone\'s RAM. Android may close other apps, or stop the server when memory runs short.</string>
     <string name="ram_warning_above_device">More than the phone has. The server may fail to start or be killed by Android under load.</string>
     <string name="ram_allocation_hint">The most memory this server\'s .NET runtime may use (its GC heap limit). Applies the next time the server starts.</string>
+    <string name="ram_bar_title">Memory usage</string>
+    <string name="ram_bar_got">Total: %1$s</string>
+    <string name="ram_bar_using_system">Using now: %1$s</string>
+    <string name="ram_bar_server">Server: %1$s</string>
+    <string name="ram_bar_left">Left: %1$s</string>
+    <string name="ram_bar_over">0 MB left (needs %1$s more than free now)</string>
     <string name="saving_changes">Saving…</string>
     <string name="edit_failed_title">Could not update server profile</string>
     <string name="edit_failed_description">Your changes were not saved. The existing server configuration is unchanged.</string>
