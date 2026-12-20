@@ -288,11 +288,12 @@ class AptDependencyInstallerTest {
         val runner = FakeRunner { cmd, _, _ ->
             when {
                 cmd == listOf("dpkg", "--print-architecture") -> result(cmd, "armhf\n")
-                cmd.firstOrNull() == "apt-cache" -> result(cmd, "Package: mono-runtime\nArchitecture: armhf\nVersion: 6.12\n")
+                cmd.firstOrNull() == "apt-cache" -> result(
+                    cmd,
+                    cmd.drop(3).joinToString("\n\n") { "Package: $it\nArchitecture: armhf\nVersion: 6.12\n" } + "\n",
+                )
                 cmd.firstOrNull() == "apt-get" -> {
-                    arm32Mono.packageNames.forEach { pkg ->
-                        writeStatus(arm32Mono.packageNames.joinToString("\n\n") { stanza(it, "installed", arch = "armhf") })
-                    }
+                    writeStatus(*arm32Mono.packageNames.map { stanza(it, "installed", arch = "armhf") }.toTypedArray())
                     result(cmd)
                 }
                 cmd == listOf("mono", "--version") -> result(cmd, "Mono JIT compiler version 6.12.0.199 (Debian)\n\tArchitecture:  arm\n")
