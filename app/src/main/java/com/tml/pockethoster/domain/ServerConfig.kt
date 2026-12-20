@@ -44,6 +44,24 @@ data class WorldSettings(
     val port: Int,
 )
 
+data class ServerAutomationConfig(
+    /** Automatically restart the server if it crashes unexpectedly (capped at 3 restarts / 10 min). */
+    val autoRestartOnCrash: Boolean = false,
+    /** Send `save` every N minutes while RUNNING; 0 disables periodic auto-save. */
+    val autoSaveIntervalMinutes: Int = 0,
+    /** Take a rolling pre-start snapshot of the world before each launch. */
+    val autoSnapshotOnStart: Boolean = true,
+    /** When creating a brand-new world, save and restart cleanly right after WorldGen to free peak heap. */
+    val restartAfterFirstWorldGen: Boolean = false,
+) {
+    companion object {
+        val AUTO_SAVE_OPTIONS = listOf(0, 15, 30, 60)
+
+        fun normalizeAutoSaveMinutes(minutes: Int): Int =
+            if (minutes in AUTO_SAVE_OPTIONS) minutes else 0
+    }
+}
+
 data class ServerConfig(
     val id: String,
     val name: String,
@@ -66,6 +84,8 @@ data class ServerConfig(
     val motd: String = "",
     /** Public IP reverse tunnel configuration (frpc); disabled by default. */
     val publicIp: PublicIpConfig = PublicIpConfig(),
+    /** Reliability & automation settings (watchdog, auto-save, snapshots, post-WorldGen restart). */
+    val automation: ServerAutomationConfig = ServerAutomationConfig(),
 )
 
 data class ServerDraft(

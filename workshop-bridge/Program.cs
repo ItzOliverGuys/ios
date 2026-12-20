@@ -173,6 +173,15 @@ async Task HandleClientAsync(Socket socket)
                         data["appId"]?.GetValue<uint>() ?? 1281930u,
                         ulong.Parse(data["id"]?.GetValue<string>() ?? "0"),
                         token), ct),
+                    "workshop.batchDetails" => await steam.RunAsync((client, token) =>
+                    {
+                        var appId = data["appId"]?.GetValue<uint>() ?? 1281930u;
+                        var ids = (data["ids"]?.AsArray() ?? [])
+                            .Select(node => ulong.TryParse(node?.GetValue<string>(), out var v) ? v : 0UL)
+                            .Where(v => v != 0UL)
+                            .ToList();
+                        return WorkshopService.BatchDetailsAsync(client, appId, ids, token);
+                    }, ct),
                     "workshop.findMod" => await steam.RunAsync((client, token) => WorkshopService.FindModAsync(
                         client,
                         data["name"]?.GetValue<string>() ?? "",

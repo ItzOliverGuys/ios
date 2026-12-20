@@ -28,7 +28,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.data.ModRepository
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.data.WorldSnapshotMeta
+import com.tml.pockethoster.data.WorldSnapshotStore
+import com.tml.pockethoster.domain.ServerAutomationConfig
+import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.PublicIpPorts
@@ -841,6 +851,202 @@ private fun GameplayPage(
             enabled = !saver.saving,
         )
         NextStartHint()
+        WorldSnapshotsSection(server = server)
+    }
+}
+
+@Composable
+private fun WorldSnapshotsSection(server: ServerConfig) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember(server.id) {
+        WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(context.filesDir, server.id))
+    }
+    val worldsDir = remember(server.id) { ServerRuntimePaths.worldsDir(context.filesDir, server.id) }
+    val worldFileName = remember(server.world.worldName) { TerrariaServerConfigGenerator.worldFileName(server) }
+
+    var snapshots by remember(server.id) { mutableStateOf<List<WorldSnapshotMeta>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var restoreTarget by remember { mutableStateOf<WorldSnapshotMeta?>(null) }
+    var refreshTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(server.id, refreshTick) {
+        snapshots = withContext(Dispatchers.IO) { store.listSnapshots() }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Backup,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "World Snapshots (${snapshots.size}/${WorldSnapshotStore.MAX_SNAPSHOTS_PER_SERVER})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Rolling .wld / .twld backups stored safely outside the shared server folder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    busy = true
+                    statusMessage = null
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching { store.takeSnapshot(worldsDir, worldFileName, reason = "Manual") }
+                        }
+                        busy = false
+                        statusMessage = res.fold(
+                            onSuccess = { snap ->
+                                if (snap != null) {
+                                    "Saved snapshot (${MemoryAllocation.formatBytes(snap.sizeBytes)})."
+                                } else {
+                                    "No world file found yet for '$worldFileName'. Start the server once to generate it."
+                                }
+                            },
+                            onFailure = { err -> "Snapshot failed: ${err.message}" },
+                        )
+                        refreshTick++
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (busy) "Working…" else "Take Snapshot Now")
+            }
+
+            statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (snapshots.isEmpty()) {
+                Text(
+                    text = "No snapshots yet. Pre-start snapshots are created automatically when enabled in Performance settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                snapshots.forEach { snap ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${snap.formatTimestamp()} · ${snap.reason}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                val extNote = if (snap.includesTwld) ".wld + .twld" else ".wld"
+                                Text(
+                                    text = "${snap.worldFileName} · $extNote · ${MemoryAllocation.formatBytes(snap.sizeBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = { restoreTarget = snap },
+                                enabled = !busy,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Restore,
+                                    contentDescription = "Restore snapshot",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { store.deleteSnapshot(snap.id) }
+                                        busy = false
+                                        statusMessage = "Deleted snapshot (${snap.formatTimestamp()})."
+                                        refreshTick++
+                                    }
+                                },
+                                enabled = !busy,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete snapshot",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    restoreTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { restoreTarget = null },
+            title = { Text("Restore World Snapshot?") },
+            text = {
+                Text(
+                    "Replace '${target.worldFileName}' with the snapshot from ${target.formatTimestamp()} (${target.reason})? " +
+                        "Make sure the server is stopped first so the restored world is not overwritten.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        restoreTarget = null
+                        busy = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching { store.restoreSnapshot(target.id, worldsDir) }
+                            }
+                            busy = false
+                            statusMessage = res.fold(
+                                onSuccess = { files -> "Restored ${files.joinToString(", ")}." },
+                                onFailure = { err -> "Restore failed: ${err.message}" },
+                            )
+                        }
+                    },
+                ) {
+                    Text("Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { restoreTarget = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }
 
@@ -1019,13 +1225,29 @@ private fun PerformancePage(
     val saver = rememberPageSaver(onSaved)
     var memoryAutomatic by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb == null) }
     var memoryChosenMb by rememberSaveable(server.id) { mutableStateOf(server.memoryLimitMb) }
+    var autoRestartOnCrash by rememberSaveable(server.id) { mutableStateOf(server.automation.autoRestartOnCrash) }
+    var autoSaveMinutes by rememberSaveable(server.id) { mutableStateOf(server.automation.autoSaveIntervalMinutes) }
+    var autoSnapshotOnStart by rememberSaveable(server.id) { mutableStateOf(server.automation.autoSnapshotOnStart) }
+    var restartAfterWorldGen by rememberSaveable(server.id) { mutableStateOf(server.automation.restartAfterFirstWorldGen) }
+
     SettingsSubPage(
         title = stringResource(R.string.ss_row_performance),
         onBack = onBack,
         saving = saver.saving,
         saveFailed = saver.failed,
         onSave = {
-            saver.save { repository.setMemoryLimit(server.id, if (memoryAutomatic) null else memoryChosenMb) }
+            saver.save {
+                repository.setMemoryLimit(server.id, if (memoryAutomatic) null else memoryChosenMb)
+                repository.setAutomation(
+                    server.id,
+                    ServerAutomationConfig(
+                        autoRestartOnCrash = autoRestartOnCrash,
+                        autoSaveIntervalMinutes = autoSaveMinutes,
+                        autoSnapshotOnStart = autoSnapshotOnStart,
+                        restartAfterFirstWorldGen = restartAfterWorldGen,
+                    ),
+                )
+            }
         },
         modifier = modifier,
     ) {
@@ -1040,6 +1262,102 @@ private fun PerformancePage(
             enabled = !saver.saving,
             onAutomaticChange = { memoryAutomatic = it },
             onChosenChange = { memoryChosenMb = it },
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "Reliability & Automation",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AutomationToggleRow(
+                    title = "Auto-restart on crash (Watchdog)",
+                    subtitle = "Restarts after unexpected crashes (max 3 restarts per 10 min to prevent loops).",
+                    checked = autoRestartOnCrash,
+                    enabled = !saver.saving,
+                    onCheckedChange = { autoRestartOnCrash = it },
+                )
+                AutomationToggleRow(
+                    title = "Pre-start world snapshot",
+                    subtitle = "Saves a rolling .wld/.twld backup before each server launch (keeps last 5).",
+                    checked = autoSnapshotOnStart,
+                    enabled = !saver.saving,
+                    onCheckedChange = { autoSnapshotOnStart = it },
+                )
+                AutomationToggleRow(
+                    title = "Clean restart after first WorldGen",
+                    subtitle = "When generating a brand-new world, saves and restarts cleanly right after generation to release peak WorldGen RAM.",
+                    checked = restartAfterWorldGen,
+                    enabled = !saver.saving,
+                    onCheckedChange = { restartAfterWorldGen = it },
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Periodic auto-save",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Sends 'save' to the console automatically while running.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ServerAutomationConfig.AUTO_SAVE_OPTIONS.forEach { mins ->
+                            FilterChip(
+                                selected = autoSaveMinutes == mins,
+                                onClick = { autoSaveMinutes = mins },
+                                enabled = !saver.saving,
+                                label = { Text(if (mins == 0) "Off" else "${mins}m") },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutomationToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
         )
     }
 }

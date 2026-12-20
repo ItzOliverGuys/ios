@@ -190,6 +190,8 @@ object WorkshopQueryCache {
         .put("tmlVersions", JSONArray(item.tmlVersions))
         .put("tags", JSONArray(item.tags))
         .put("dependencyIds", JSONArray(item.dependencyIds))
+        .put("timeUpdated", item.timeUpdatedSeconds)
+        .put("version", item.workshopVersion)
 
     private fun parseItem(obj: JSONObject): WorkshopItemSummary {
         fun JSONArray?.toStrings(): List<String> =
@@ -213,6 +215,8 @@ object WorkshopQueryCache {
             tmlVersions = obj.optJSONArray("tmlVersions").toStrings(),
             tags = obj.optJSONArray("tags").toStrings(),
             dependencyIds = obj.optJSONArray("dependencyIds").toStrings(),
+            timeUpdatedSeconds = obj.optLong("timeUpdated", 0L),
+            workshopVersion = obj.optString("version"),
         )
     }
 }

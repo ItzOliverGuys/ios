@@ -320,6 +320,14 @@ fun ModItemCard(
                             content = Color(0xFFD8B4FE),
                         )
                     }
+
+                    if (mod.metadata?.isLegacyLoaderVersion == true) {
+                        StatusBadgePill(
+                            text = "Legacy tML (${mod.metadata.loaderVersion})",
+                            container = AmberWarningBg,
+                            content = AmberWarningFg,
+                        )
+                    }
                     if (!mod.workshopId.isNullOrBlank()) {
                         StatusBadgePill(
                             text = "Steam",

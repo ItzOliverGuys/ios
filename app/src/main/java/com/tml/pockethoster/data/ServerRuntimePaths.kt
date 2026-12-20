@@ -31,6 +31,9 @@ object ServerRuntimePaths {
     fun sharedModsLibraryDir(filesDir: File): File =
         File(filesDir, "mods-library")
 
+    fun worldSnapshotsDir(filesDir: File, serverId: String): File =
+        File(File(filesDir, "world-snapshots"), serverId)
+
     fun serverDir(filesDir: File, serverId: String): File =
         File(PrivateServerStorage.serversDir(filesDir), serverId)
 

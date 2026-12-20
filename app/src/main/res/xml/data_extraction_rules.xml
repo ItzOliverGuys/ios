@@ -10,6 +10,7 @@
         <exclude domain="file" path="downloads/" />
         <exclude domain="file" path="installations/" />
         <exclude domain="file" path="mods-library/" />
+        <exclude domain="file" path="world-snapshots/" />
         <exclude domain="file" path="runtime/" />
         <exclude domain="file" path="workshop-ipc/" />
         <exclude domain="file" path="profiles/" />
@@ -21,6 +22,7 @@
         <exclude domain="file" path="downloads/" />
         <exclude domain="file" path="installations/" />
         <exclude domain="file" path="mods-library/" />
+        <exclude domain="file" path="world-snapshots/" />
         <exclude domain="file" path="runtime/" />
         <exclude domain="file" path="workshop-ipc/" />
     </device-transfer>

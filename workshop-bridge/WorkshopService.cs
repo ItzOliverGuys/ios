@@ -197,6 +197,47 @@ internal static class WorkshopService
     internal static async Task<JsonObject> DetailsAsync(SteamClient client, uint appId, ulong publishedFileId, CancellationToken ct) =>
         MapItem(appId, await GetDetailsAsync(client, appId, publishedFileId, ct));
 
+    internal static async Task<JsonObject> BatchDetailsAsync(
+        SteamClient client,
+        uint appId,
+        IReadOnlyList<ulong> publishedFileIds,
+        CancellationToken ct)
+    {
+        if (!SupportedApps.Contains(appId))
+            throw new ArgumentOutOfRangeException(nameof(appId), "Unsupported Steam Workshop AppId");
+        var outItems = new JsonArray();
+        var ids = publishedFileIds.Where(id => id != 0).Distinct().Take(64).ToList();
+        if (ids.Count > 0)
+        {
+            var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("SteamUnifiedMessages unavailable");
+            var service = unified.CreateService<PublishedFile>();
+            var request = new CPublishedFile_GetDetails_Request
+            {
+                appid = appId,
+                includeadditionalpreviews = false,
+                includechildren = true,
+                includekvtags = true,
+                includemetadata = true,
+                includevotes = false,
+                short_description = true,
+            };
+            foreach (var id in ids) request.publishedfileids.Add(id);
+            var response = await service.GetDetails(request).ToTask().WaitAsync(ct);
+            if (response.Result != EResult.OK)
+                throw new IOException($"Steam BatchDetails failed: {response.Result}");
+            foreach (var item in response.Body.publishedfiledetails)
+            {
+                if (item.result == (uint)EResult.OK && !item.banned)
+                    outItems.Add(MapItem(appId, item));
+            }
+        }
+        return new JsonObject
+        {
+            ["appId"] = appId,
+            ["items"] = outItems,
+        };
+    }
+
     internal static async Task<JsonObject?> FindModAsync(SteamClient client, string internalName, CancellationToken ct)
     {
         var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("SteamUnifiedMessages unavailable");
@@ -546,6 +587,7 @@ internal static class WorkshopService
             ["subscriptions"] = item.subscriptions,
             ["votesUp"] = item.vote_data?.votes_up ?? 0,
             ["timeUpdated"] = item.time_updated,
+            ["version"] = kvTags["version"]?.GetValue<string>() ?? "",
             ["modSide"] = modSide,
             ["modReferences"] = modReferences,
             ["tmlVersions"] = tmlVersions,

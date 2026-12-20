@@ -23,6 +23,8 @@ import com.tml.pockethoster.data.NotEnoughSpaceException
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.data.TmlServerCopier
+import com.tml.pockethoster.data.WorldSnapshotStore
+import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
@@ -43,6 +45,7 @@ import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.linux.ProotEnvironment
 import com.tml.pockethoster.linux.ProotRunner
 import com.tml.pockethoster.linux.RootfsPreparer
+import com.tml.pockethoster.linux.ServerTelemetry
 import com.tml.pockethoster.linux.TmlLinuxLaunch
 import com.tml.pockethoster.linux.TerrariaLinuxLaunch
 import com.tml.pockethoster.linux.DependencySetId
@@ -111,6 +114,14 @@ class ServerHostService : Service() {
     @Volatile private var tunnelDetail: String? = null
     /** Set when Public IP is enabled but frpc is missing, so the server runs locally only. */
     @Volatile private var frpSkipped: Boolean = false
+    @Volatile private var activeRssBytes: Long = 0L
+    @Volatile private var activeMemoryLimitMb: Int = 0
+    @Volatile private var activeAutomation: ServerAutomationConfig = ServerAutomationConfig()
+    @Volatile private var worldExistedBeforeStart: Boolean = true
+    private val firstWorldGenRestartTriggered = AtomicBoolean(false)
+    private val playerTracker = ServerTelemetry.PlayerPresenceTracker()
+    private val crashGuard = ServerTelemetry.CrashRestartGuard()
+    @Volatile private var monitorStop = AtomicBoolean(false)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -187,6 +198,11 @@ class ServerHostService : Service() {
         publicAddress = null
         tunnelState = TunnelState.OFF
         tunnelDetail = null
+        activeRssBytes = 0L
+        activeMemoryLimitMb = 0
+        playerTracker.reset()
+        crashGuard.reset()
+        firstWorldGenRestartTriggered.set(false)
         forceStopped.set(false)
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
@@ -230,6 +246,9 @@ class ServerHostService : Service() {
                     publicAddress = null
                     tunnelState = TunnelState.OFF
                     tunnelDetail = null
+                    activeRssBytes = 0L
+                    playerTracker.reset()
+                    firstWorldGenRestartTriggered.set(false)
                     closeSessionWriter(exit, "Restarted")
                     synchronized(consoleLock) { consoleRing.clear() }
                     openSessionWriter(ServerRuntimePaths.logsDir(filesDir, serverId))
@@ -237,8 +256,47 @@ class ServerHostService : Service() {
                     updateNotification(activeServerName ?: "Server", "Restarting…")
                     continue
                 }
+                if (exit != null && exit != 0 && currentState != ServerRunState.STOPPING && activeAutomation.autoRestartOnCrash) {
+                    val attempt = crashGuard.recordCrashAndAllowRestart(System.currentTimeMillis())
+                    if (attempt != null) {
+                        appendLine(
+                            "$APP Crash watchdog: server exited with code $exit. Restarting in 5s (attempt $attempt/${crashGuard.maxRestarts})…",
+                            isError = true,
+                        )
+                        updateState(ServerRunState.STARTING, "Crash watchdog restarting ($attempt/${crashGuard.maxRestarts})…")
+                        updateNotification(activeServerName ?: "Server", "Crash watchdog restarting…")
+                        for (tick in 0 until 25) {
+                            if (forceStopped.get()) break
+                            runCatching { Thread.sleep(200L) }
+                        }
+                        if (forceStopped.get()) {
+                            updateState(ServerRunState.STOPPED, "Force stopped")
+                            break
+                        }
+                        startedAtMillis = System.currentTimeMillis()
+                        lastExitCode = null
+                        hasRestartCommand = false
+                        publicAddress = null
+                        tunnelState = TunnelState.OFF
+                        tunnelDetail = null
+                        activeRssBytes = 0L
+                        playerTracker.reset()
+                        firstWorldGenRestartTriggered.set(false)
+                        closeSessionWriter(exit, "Crash watchdog restart")
+                        synchronized(consoleLock) { consoleRing.clear() }
+                        openSessionWriter(ServerRuntimePaths.logsDir(filesDir, serverId))
+                        continue
+                    } else {
+                        appendLine(
+                            "$APP Crash watchdog paused (${crashGuard.maxRestarts} crashes in 10 min) to avoid a restart loop.",
+                            isError = true,
+                        )
+                    }
+                }
                 if (exit != null) {
                     lastExitCode = exit
+                    activeRssBytes = 0L
+                    playerTracker.reset()
                     if (exit == 0 || currentState == ServerRunState.STOPPING) {
                         updateState(ServerRunState.STOPPED, "Stopped (exit $exit)")
                     } else {
@@ -325,7 +383,23 @@ class ServerHostService : Service() {
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)
+        activeAutomation = server.automation
+        val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
+        val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
+        worldExistedBeforeStart = File(worldsDir, "$worldNameFile.wld").isFile
+        firstWorldGenRestartTriggered.set(false)
+        if (worldExistedBeforeStart && server.automation.autoSnapshotOnStart) {
+            runCatching {
+                WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(filesDir, server.id))
+                    .takeSnapshot(worldsDir, worldNameFile, reason = "Pre-start")
+            }.onSuccess { snap ->
+                if (snap != null) {
+                    appendLine("$APP Pre-start world snapshot saved (${MemoryAllocation.formatBytes(snap.sizeBytes)}).", isError = false)
+                }
+            }
+        }
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        activeMemoryLimitMb = memoryMb
         val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installed)
@@ -366,7 +440,11 @@ class ServerHostService : Service() {
 
         val outPump = pump(started.inputStream, isError = false)
         val errPump = pump(started.errorStream, isError = true)
+        val monitor = startTelemetryAndAutoSaveThread()
         val exit = started.waitFor()
+        monitorStop.set(true)
+        monitor.interrupt()
+        monitor.join(1_500)
         outPump.join(3_000)
         errPump.join(3_000)
         stopFrpTunnel()
@@ -439,7 +517,23 @@ class ServerHostService : Service() {
         val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TerrariaLinuxLaunch.SERVER_GUEST_DIR)
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
         val totalRam = LinuxTools.totalRam(this)
+        activeAutomation = server.automation
+        val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
+        val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
+        worldExistedBeforeStart = File(worldsDir, "$worldNameFile.wld").isFile
+        firstWorldGenRestartTriggered.set(false)
+        if (worldExistedBeforeStart && server.automation.autoSnapshotOnStart) {
+            runCatching {
+                WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(filesDir, server.id))
+                    .takeSnapshot(worldsDir, worldNameFile, reason = "Pre-start")
+            }.onSuccess { snap ->
+                if (snap != null) {
+                    appendLine("$APP Pre-start world snapshot saved (${MemoryAllocation.formatBytes(snap.sizeBytes)}).", isError = false)
+                }
+            }
+        }
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        activeMemoryLimitMb = memoryMb
         val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
         val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         frpSkipped = false
@@ -485,7 +579,11 @@ class ServerHostService : Service() {
 
         val outPump = pump(started.inputStream, isError = false)
         val errPump = pump(started.errorStream, isError = true)
+        val monitor = startTelemetryAndAutoSaveThread()
         val exit = started.waitFor()
+        monitorStop.set(true)
+        monitor.interrupt()
+        monitor.join(1_500)
         outPump.join(3_000)
         errPump.join(3_000)
         stopFrpTunnel()
@@ -586,6 +684,30 @@ class ServerHostService : Service() {
                         updateState(ServerRunState.RUNNING, runningDetail)
                         updateNotification(activeServerName ?: "Server", runningDetail)
                         announcePublicIpWhenReady()
+                        if (!worldExistedBeforeStart &&
+                            activeAutomation.restartAfterFirstWorldGen &&
+                            firstWorldGenRestartTriggered.compareAndSet(false, true)
+                        ) {
+                            appendLine(
+                                "$APP First-time world generation complete. Saving and restarting cleanly to free WorldGen RAM…",
+                                isError = false,
+                            )
+                            Thread(
+                                {
+                                    runCatching { Thread.sleep(2_000L) }
+                                    if (currentState == ServerRunState.RUNNING && !forceStopped.get()) {
+                                        requestGracefulStop(restart = true)
+                                    }
+                                },
+                                "worldgen-clean-restart",
+                            ).apply {
+                                isDaemon = true
+                                start()
+                            }
+                        }
+                    }
+                    if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
+                        updateState(currentState, statusDetail)
                     }
                     if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
                         hasRestartCommand = true
@@ -597,6 +719,57 @@ class ServerHostService : Service() {
     }, if (isError) "server-stderr" else "server-stdout").apply {
         isDaemon = true
         start()
+    }
+
+
+    private fun startTelemetryAndAutoSaveThread(): Thread {
+        monitorStop = AtomicBoolean(false)
+        val stopFlag = monitorStop
+        return Thread(
+            {
+                var lastBroadcastRss = -1L
+                var lastAutoSaveAt = System.currentTimeMillis()
+                while (!stopFlag.get() && !forceStopped.get()) {
+                    try {
+                        Thread.sleep(4_000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (stopFlag.get() || forceStopped.get()) break
+
+                    val pid = processPid
+                    if (pid != null) {
+                        var rss = runCatching { ServerTelemetry.readProcessTreeRssBytes(pid) }.getOrDefault(0L)
+                        val fPid = frpPid
+                        if (fPid != null) {
+                            rss += runCatching { ServerTelemetry.readProcessTreeRssBytes(fPid) }.getOrDefault(0L)
+                        }
+                        if (rss > 0L) {
+                            activeRssBytes = rss
+                            val delta = kotlin.math.abs(rss - lastBroadcastRss)
+                            if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
+                                lastBroadcastRss = rss
+                                updateState(currentState, statusDetail)
+                            }
+                        }
+                    }
+
+                    val saveMins = activeAutomation.autoSaveIntervalMinutes
+                    if (saveMins > 0 && currentState == ServerRunState.RUNNING) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastAutoSaveAt >= saveMins * 60_000L) {
+                            lastAutoSaveAt = now
+                            appendLine("$APP Auto-save triggered (every ${saveMins}m).", isError = false)
+                            writeStdin("save")
+                        }
+                    }
+                }
+            },
+            "server-telemetry",
+        ).apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun writeStdin(line: String): Boolean = runCatching {
@@ -929,6 +1102,11 @@ class ServerHostService : Service() {
         putString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS, publicAddress)
         putString(ServerProcessProtocol.KEY_TUNNEL_STATE, tunnelState.name)
         putString(ServerProcessProtocol.KEY_TUNNEL_DETAIL, tunnelDetail)
+        putLong(ServerProcessProtocol.KEY_RSS_BYTES, activeRssBytes)
+        putInt(ServerProcessProtocol.KEY_MEMORY_LIMIT_MB, activeMemoryLimitMb)
+        val players = playerTracker.snapshot()
+        putInt(ServerProcessProtocol.KEY_ONLINE_PLAYERS, players.size)
+        putStringArrayList(ServerProcessProtocol.KEY_ONLINE_PLAYER_NAMES, ArrayList(players))
     }
 
     private fun updateState(newState: ServerRunState, detail: String?) {

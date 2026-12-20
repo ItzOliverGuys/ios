@@ -113,6 +113,7 @@ fun HomeScreen(
                         onOpenFiles = { onOpenFiles(server) },
                         onOpenSettings = { onOpenServerSettings(server) },
                         runState = if (runStatus.activeServerId == server.id) runStatus.state else ServerRunState.STOPPED,
+                        activeRunStatus = runStatus.takeIf { it.activeServerId == server.id },
                         linuxReady = linuxReady,
                         hasTmlInstalled = hasTmlInstalled,
                         copyState = copyStates[server.id] ?: ServerCopyUi.Missing,

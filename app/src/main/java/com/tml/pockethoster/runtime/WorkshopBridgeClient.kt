@@ -39,6 +39,8 @@ data class WorkshopItemSummary(
     val tmlVersions: List<String>,
     val tags: List<String>,
     val dependencyIds: List<String>,
+    val timeUpdatedSeconds: Long = 0L,
+    val workshopVersion: String = "",
 )
 
 data class WorkshopQueryResult(
@@ -319,6 +321,17 @@ object WorkshopBridgeClient {
         return parseSummary(request(context, "workshop.details", params))
     }
 
+    fun getBatchDetails(context: Context, appId: Int, workshopIds: Collection<String>): List<WorkshopItemSummary> {
+        val cleanIds = workshopIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(64)
+        if (cleanIds.isEmpty()) return emptyList()
+        val params = JSONObject()
+            .put("appId", appId)
+            .put("ids", JSONArray(cleanIds))
+        val data = request(context, "workshop.batchDetails", params)
+        val arr = data.optJSONArray("items") ?: JSONArray()
+        return List(arr.length()) { idx -> parseSummary(arr.getJSONObject(idx)) }
+    }
+
     fun findModByInternalName(context: Context, internalName: String): WorkshopItemSummary? {
         val data = request(
             context,
@@ -377,6 +390,8 @@ object WorkshopBridgeClient {
             tmlVersions = obj.optJSONArray("tmlVersions").toStrings(),
             tags = obj.optJSONArray("tags").toStrings(),
             dependencyIds = obj.optJSONArray("dependencyIds").toStrings(),
+            timeUpdatedSeconds = obj.optLong("timeUpdated", 0L),
+            workshopVersion = obj.optString("version"),
         )
     }
 }

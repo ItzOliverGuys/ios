@@ -247,6 +247,10 @@ class ServerRuntimeController(private val appContext: Context) {
             publicAddress = data.getString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS),
             tunnelState = parseTunnelState(data.getString(ServerProcessProtocol.KEY_TUNNEL_STATE)),
             tunnelDetail = data.getString(ServerProcessProtocol.KEY_TUNNEL_DETAIL),
+            rssBytes = data.getLong(ServerProcessProtocol.KEY_RSS_BYTES, 0L),
+            memoryLimitMb = data.getInt(ServerProcessProtocol.KEY_MEMORY_LIMIT_MB, 0),
+            onlinePlayers = data.getInt(ServerProcessProtocol.KEY_ONLINE_PLAYERS, 0),
+            onlinePlayerNames = data.getStringArrayList(ServerProcessProtocol.KEY_ONLINE_PLAYER_NAMES).orEmpty(),
         )
         _status.value = nextStatus
         _consoleLines.value = entries
@@ -273,6 +277,10 @@ class ServerRuntimeController(private val appContext: Context) {
             publicAddress = data.getString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS),
             tunnelState = parseTunnelState(data.getString(ServerProcessProtocol.KEY_TUNNEL_STATE)),
             tunnelDetail = data.getString(ServerProcessProtocol.KEY_TUNNEL_DETAIL),
+            rssBytes = data.getLong(ServerProcessProtocol.KEY_RSS_BYTES, prev.rssBytes),
+            memoryLimitMb = data.getInt(ServerProcessProtocol.KEY_MEMORY_LIMIT_MB, prev.memoryLimitMb),
+            onlinePlayers = data.getInt(ServerProcessProtocol.KEY_ONLINE_PLAYERS, prev.onlinePlayers),
+            onlinePlayerNames = data.getStringArrayList(ServerProcessProtocol.KEY_ONLINE_PLAYER_NAMES) ?: prev.onlinePlayerNames,
         )
         _status.value = nextStatus
     }

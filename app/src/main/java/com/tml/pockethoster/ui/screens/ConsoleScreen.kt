@@ -37,6 +37,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -73,6 +76,11 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ConsoleSessionMeta
 import com.tml.pockethoster.data.ConsoleSessionStore
 import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.data.WorldSnapshotStore
+import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.linux.MemoryAllocation
+import com.tml.pockethoster.linux.ServerTelemetry
+import kotlinx.coroutines.delay
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.service.ConsoleCommandAction
@@ -276,6 +284,117 @@ fun ConsoleScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (isThisServerActive && (runStatus.state == ServerRunState.RUNNING || runStatus.state == ServerRunState.STARTING)) {
+                var nowMs by remember(runStatus.startedAtMillis) { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(runStatus.startedAtMillis, runStatus.state) {
+                    while (true) {
+                        nowMs = System.currentTimeMillis()
+                        delay(5_000L)
+                    }
+                }
+                val ramLabel = if (runStatus.rssBytes > 0L) {
+                    val used = MemoryAllocation.formatBytes(runStatus.rssBytes)
+                    val cap = if (runStatus.memoryLimitMb > 0) " / ${MemoryAllocation.label(runStatus.memoryLimitMb)}" else ""
+                    "$used$cap"
+                } else {
+                    "Measuring…"
+                }
+                val playersLabel = if (runStatus.onlinePlayerNames.isNotEmpty()) {
+                    "${runStatus.onlinePlayers}/${server.world.maxPlayers} (${runStatus.onlinePlayerNames.take(3).joinToString()})"
+                } else {
+                    "${runStatus.onlinePlayers}/${server.world.maxPlayers}"
+                }
+                val uptimeLabel = if (runStatus.startedAtMillis > 0L) {
+                    ServerTelemetry.formatUptime(nowMs - runStatus.startedAtMillis)
+                } else {
+                    "0s"
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Memory,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = ramLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.People,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = playersLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = uptimeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    if (runStatus.state == ServerRunState.RUNNING) {
+                                        onSendCommand("save")
+                                    }
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(context.filesDir, server.id))
+                                                .takeSnapshot(
+                                                    worldsDir = ServerRuntimePaths.worldsDir(context.filesDir, server.id),
+                                                    worldFileName = TerrariaServerConfigGenerator.worldFileName(server),
+                                                    reason = "Console",
+                                                )
+                                        }
+                                    }
+                                    val msg = result.fold(
+                                        onSuccess = { snap ->
+                                            if (snap != null) {
+                                                "World snapshot saved (${MemoryAllocation.formatBytes(snap.sizeBytes)})"
+                                            } else {
+                                                "World file not created yet"
+                                            }
+                                        },
+                                        onFailure = { err -> "Snapshot failed: ${err.message}" },
+                                    )
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Backup,
+                                contentDescription = "Take world snapshot",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
             }
 
             val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {

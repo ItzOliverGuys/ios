@@ -3,6 +3,7 @@ package com.tml.pockethoster.data
 import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -148,6 +149,7 @@ class ServerRepository(
             password = existing.password,
             motd = existing.motd,
             publicIp = existing.publicIp,
+            automation = existing.automation,
         )
 
         try {
@@ -338,6 +340,12 @@ class ServerRepository(
                 setProperty(KEY_PUBLIC_IP_TOKEN, server.publicIp.authToken)
                 server.publicIp.remotePort?.let { setProperty(KEY_PUBLIC_IP_REMOTE_PORT, it.toString()) }
             }
+            if (server.automation != ServerAutomationConfig()) {
+                setProperty(KEY_AUTO_RESTART_CRASH, server.automation.autoRestartOnCrash.toString())
+                setProperty(KEY_AUTO_SAVE_MINUTES, server.automation.autoSaveIntervalMinutes.toString())
+                setProperty(KEY_AUTO_SNAPSHOT_START, server.automation.autoSnapshotOnStart.toString())
+                setProperty(KEY_RESTART_AFTER_WORLDGEN, server.automation.restartAfterFirstWorldGen.toString())
+            }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -436,6 +444,7 @@ class ServerRepository(
             motd = properties.getProperty(KEY_MOTD).orEmpty()
                 .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
             publicIp = readPublicIp(properties),
+            automation = readAutomation(properties),
         )
     }
 
@@ -462,6 +471,20 @@ class ServerRepository(
             serverPort = controlPort,
             authToken = token,
             remotePort = remotePort,
+        )
+    }
+
+    private fun readAutomation(properties: Properties): ServerAutomationConfig {
+        val autoRestart = properties.getProperty(KEY_AUTO_RESTART_CRASH)?.toBooleanStrictOrNull() ?: false
+        val autoSave = properties.getProperty(KEY_AUTO_SAVE_MINUTES)?.toIntOrNull()
+            ?.let(ServerAutomationConfig::normalizeAutoSaveMinutes) ?: 0
+        val autoSnap = properties.getProperty(KEY_AUTO_SNAPSHOT_START)?.toBooleanStrictOrNull() ?: true
+        val restartWg = properties.getProperty(KEY_RESTART_AFTER_WORLDGEN)?.toBooleanStrictOrNull() ?: false
+        return ServerAutomationConfig(
+            autoRestartOnCrash = autoRestart,
+            autoSaveIntervalMinutes = autoSave,
+            autoSnapshotOnStart = autoSnap,
+            restartAfterFirstWorldGen = restartWg,
         )
     }
 
@@ -492,5 +515,9 @@ class ServerRepository(
         const val KEY_PUBLIC_IP_CONTROL_PORT = "publicIpControlPort"
         const val KEY_PUBLIC_IP_TOKEN = "publicIpToken"
         const val KEY_PUBLIC_IP_REMOTE_PORT = "publicIpRemotePort"
+        const val KEY_AUTO_RESTART_CRASH = "autoRestartOnCrash"
+        const val KEY_AUTO_SAVE_MINUTES = "autoSaveIntervalMinutes"
+        const val KEY_AUTO_SNAPSHOT_START = "autoSnapshotOnStart"
+        const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen" 
     }
 }
