@@ -85,6 +85,8 @@ import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.service.InstallNotifications
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.theme.UiSectionLabel
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import java.text.DateFormat
 import java.util.Date
@@ -220,7 +222,7 @@ fun InstallationsScreen(
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "device") {
@@ -243,12 +245,9 @@ fun InstallationsScreen(
                 }
                 sections?.forEach { section ->
                     item(key = "header-${section.category.name}") {
-                        Text(
-                            text = section.category.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp),
+                        UiSectionLabel(
+                            title = section.category.title,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                     items(section.lines, key = { it.key }) { line ->
@@ -665,7 +664,7 @@ private fun DetailText(text: String, error: Boolean = false) {
 private fun InfoSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         content = content,

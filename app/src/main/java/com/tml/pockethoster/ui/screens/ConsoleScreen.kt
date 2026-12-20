@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,21 +13,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,14 +36,26 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,11 +64,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +78,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,34 +94,34 @@ import com.tml.pockethoster.data.ConsoleSessionMeta
 import com.tml.pockethoster.data.ConsoleSessionStore
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.data.WorldSnapshotStore
+import com.tml.pockethoster.domain.ConsoleCommandAction
+import com.tml.pockethoster.domain.ConsoleCommands
+import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ServerTelemetry
-import kotlinx.coroutines.delay
-import com.tml.pockethoster.domain.ServerConfig
-import com.tml.pockethoster.domain.ServerSoftware
-import com.tml.pockethoster.service.ConsoleCommandAction
-import com.tml.pockethoster.service.ConsoleCommands
 import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.service.TunnelState
+import com.tml.pockethoster.ui.components.DangerRed
+import com.tml.pockethoster.ui.components.ForceStopDialog
 import com.tml.pockethoster.ui.components.GridBackground
-import com.tml.pockethoster.ui.components.ServerRunButtons
+import com.tml.pockethoster.ui.components.RunControls
+import com.tml.pockethoster.ui.components.RunProgressLine
+import com.tml.pockethoster.ui.components.StatusAmber
+import com.tml.pockethoster.ui.theme.UiTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val QuickCommands = listOf("playing", "save", "dawn", "dusk", "version", "exit")
+private val QuickCommands = listOf("playing", "save", "dawn", "dusk", "version")
 private const val LIVE_SESSION_KEY = "__live__"
 
 /**
- * Per-server Console overlay opened directly from Home (or Server Details).
- *
- * Consoles are strictly isolated per server:
- * - Only streams live output if [runStatus.activeServerId] == [server.id].
- * - Saves and lists this server's own past console sessions from `logs/sessions/`.
+ * Isolated, terminal-first console screen for a single [server].
  */
 @Composable
 fun ConsoleScreen(
@@ -117,17 +134,23 @@ fun ConsoleScreen(
     onRestartServer: () -> Unit,
     onForceKillServer: () -> Unit,
     onSendCommand: (String) -> Unit,
-    onLocalMessage: (String) -> Unit,
+    onLocalMessage: (String) -> Unit = {},
     onClearConsole: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSettings: ((ServerConfig) -> Unit)? = null,
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sessionStore = remember(server.id) {
-        ConsoleSessionStore(ServerRuntimePaths.logsDir(context.filesDir, server.id))
-    }
+    val listState = rememberLazyListState()
+    var commandText by rememberSaveable(server.id) { mutableStateOf("") }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var confirmForceStop by remember { mutableStateOf(false) }
+    var showTunnelErrorDialog by remember { mutableStateOf(false) }
 
+    val activeLines by liveConsoleLines.collectAsState()
     val isThisServerActive = runStatus.activeServerId == server.id
     val isThisServerBusy = isThisServerActive && (
         runStatus.state == ServerRunState.RUNNING ||
@@ -135,26 +158,24 @@ fun ConsoleScreen(
             runStatus.state == ServerRunState.STOPPING
         )
     val anyOtherRunning = runStatus.activeServerId != null &&
-        !isThisServerActive &&
+        runStatus.activeServerId != server.id &&
         (runStatus.state == ServerRunState.RUNNING ||
             runStatus.state == ServerRunState.STARTING ||
             runStatus.state == ServerRunState.STOPPING)
 
-    // Collect batched console lines ONLY inside this Console overlay
-    val activeLines by liveConsoleLines.collectAsState()
+    val controls = RunControls.of(runStatus.state, isThisServer = isThisServerActive)
+    LaunchedEffect(controls.showForceStop) { if (!controls.showForceStop) confirmForceStop = false }
 
+    val sessionStore = remember(server.id) {
+        ConsoleSessionStore(ServerRuntimePaths.logsDir(context.filesDir, server.id))
+    }
     var sessions by remember(server.id) { mutableStateOf<List<ConsoleSessionMeta>>(emptyList()) }
-    var selectedSessionId by rememberSaveable(server.id) {
+    var selectedSessionId by remember(server.id) {
         mutableStateOf(if (isThisServerActive) LIVE_SESSION_KEY else "")
     }
     var sessionLines by remember(server.id) { mutableStateOf<List<ConsoleLine>>(emptyList()) }
     var sessionsRefreshTick by remember { mutableIntStateOf(0) }
-    var commandText by rememberSaveable(server.id) { mutableStateOf("") }
-    val listState = rememberLazyListState()
 
-    BackHandler { onBack() }
-
-    // Automatically jump to Live when this server starts or restarts
     LaunchedEffect(isThisServerActive, runStatus.activeSessionId, runStatus.state) {
         if (isThisServerActive && (runStatus.state == ServerRunState.STARTING || runStatus.state == ServerRunState.RUNNING)) {
             selectedSessionId = LIVE_SESSION_KEY
@@ -162,22 +183,21 @@ fun ConsoleScreen(
         sessionsRefreshTick++
     }
 
-    // Load this server's saved sessions list
     LaunchedEffect(server.id, sessionsRefreshTick) {
-        val loaded = withContext(Dispatchers.IO) { sessionStore.listSessions() }
-        sessions = loaded
+        val list = withContext(Dispatchers.IO) { sessionStore.listSessions() }
+        sessions = list
         if (selectedSessionId.isEmpty() ||
-            (selectedSessionId != LIVE_SESSION_KEY && loaded.none { it.id == selectedSessionId })
+            (selectedSessionId == LIVE_SESSION_KEY && !isThisServerActive) ||
+            (selectedSessionId != LIVE_SESSION_KEY && list.none { it.id == selectedSessionId })
         ) {
             selectedSessionId = when {
                 isThisServerActive -> LIVE_SESSION_KEY
-                loaded.isNotEmpty() -> loaded.first().id
+                list.isNotEmpty() -> list.first().id
                 else -> ""
             }
         }
     }
 
-    // Load historical lines when viewing a saved session
     LaunchedEffect(server.id, selectedSessionId, sessionsRefreshTick) {
         if (selectedSessionId.isNotEmpty() && selectedSessionId != LIVE_SESSION_KEY) {
             sessionLines = withContext(Dispatchers.IO) {
@@ -189,14 +209,11 @@ fun ConsoleScreen(
     val viewingLive = selectedSessionId == LIVE_SESSION_KEY && isThisServerActive
     val displayLines = if (viewingLive) activeLines else sessionLines
 
-    // When the keyboard opens the log box shrinks from the bottom; keep the newest line in view
-    // so the user still sees what their command printed.
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     LaunchedEffect(imeOpen) {
         if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
     }
 
-    // Snap smoothly without piling up overlapping smooth-scroll animations during log bursts
     LaunchedEffect(displayLines.size, viewingLive) {
         if (displayLines.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -207,6 +224,13 @@ fun ConsoleScreen(
         }
     }
 
+    val statusDotColor = when {
+        isThisServerActive && runStatus.state == ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary
+        isThisServerActive && (runStatus.state == ServerRunState.STARTING || runStatus.state == ServerRunState.STOPPING) -> StatusAmber
+        isThisServerActive && runStatus.state == ServerRunState.ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -214,249 +238,381 @@ fun ConsoleScreen(
         GridBackground(modifier = Modifier.matchParentSize())
         Column(
             modifier = Modifier
-                .widthIn(max = 680.dp)
+                .widthIn(max = UiTokens.MaxContentWidth)
                 .fillMaxSize()
-                // Every inset exactly once: status bar on top, and at the bottom the larger of the
-                // navigation bar and the keyboard (safeDrawing is their union), never their sum.
-                // The activity is adjustResize, so the window is not panned on top of this. The
-                // log Surface below is weight(1f), so it is what shrinks while the header, chips
-                // and command field stay on screen and sit directly on the keyboard.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = UiTokens.ScreenPadding, vertical = 8.dp),
         ) {
-            // Single-server header with Back arrow
+            // Compact top bar: Back · Server name + status dot · Mods · Snapshot · More menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back),
                     )
                 }
+                Spacer(modifier = Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = server.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor),
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = server.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         text = runStatus.statusDetail
                             ?.takeIf { isThisServerActive }
-                            ?: if (sessions.isNotEmpty()) {
-                                "${sessions.size} saved session(s)"
-                            } else {
-                                stringResource(R.string.console_subtitle)
-                            },
-                        style = MaterialTheme.typography.bodySmall,
+                            ?: if (sessions.isNotEmpty()) "${sessions.size} saved session(s)" else stringResource(R.string.console_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (isThisServerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (server.software.supportsMods) {
-                    OutlinedButton(
-                        onClick = { onOpenMods(server) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(stringResource(R.string.action_mods), style = MaterialTheme.typography.labelMedium)
+                    IconButton(onClick = { onOpenMods(server) }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.Extension,
+                            contentDescription = stringResource(R.string.action_mods),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Controls bar for THIS server only
-            if (server.software.hostable) {
-                ServerRunButtons(
-                    state = runStatus.state,
-                    isThisServer = isThisServerActive,
-                    startEnabled = !anyOtherRunning,
-                    onStart = { onStartServer(server) },
-                    onStop = onStopServer,
-                    onRestart = onRestartServer,
-                    onForceStop = onForceKillServer,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            if (isThisServerActive && (runStatus.state == ServerRunState.RUNNING || runStatus.state == ServerRunState.STARTING)) {
-                var nowMs by remember(runStatus.startedAtMillis) { mutableStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(runStatus.startedAtMillis, runStatus.state) {
-                    while (true) {
-                        nowMs = System.currentTimeMillis()
-                        delay(5_000L)
-                    }
-                }
-                val ramLabel = if (runStatus.rssBytes > 0L) {
-                    val used = MemoryAllocation.formatBytes(runStatus.rssBytes)
-                    val cap = if (runStatus.memoryLimitMb > 0) " / ${MemoryAllocation.label(runStatus.memoryLimitMb)}" else ""
-                    "$used$cap"
-                } else {
-                    "Measuring…"
-                }
-                val playersLabel = if (runStatus.onlinePlayerNames.isNotEmpty()) {
-                    "${runStatus.onlinePlayers}/${server.world.maxPlayers} (${runStatus.onlinePlayerNames.take(3).joinToString()})"
-                } else {
-                    "${runStatus.onlinePlayers}/${server.world.maxPlayers}"
-                }
-                val uptimeLabel = if (runStatus.startedAtMillis > 0L) {
-                    ServerTelemetry.formatUptime(nowMs - runStatus.startedAtMillis)
-                } else {
-                    "0s"
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            if (isThisServerActive && runStatus.state == ServerRunState.RUNNING) {
+                                onSendCommand("save")
+                            }
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(context.filesDir, server.id))
+                                        .takeSnapshot(
+                                            worldsDir = ServerRuntimePaths.worldsDir(context.filesDir, server.id),
+                                            worldFileName = TerrariaServerConfigGenerator.worldFileName(server),
+                                            reason = "Console",
+                                        )
+                                }
+                            }
+                            val msg = result.fold(
+                                onSuccess = { snap ->
+                                    if (snap != null) {
+                                        "World snapshot saved (${MemoryAllocation.formatBytes(snap.sizeBytes)})"
+                                    } else {
+                                        "World file not created yet"
+                                    }
+                                },
+                                onFailure = { err -> "Snapshot failed: ${err.message}" },
+                            )
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.size(38.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Icon(
+                        imageVector = Icons.Outlined.Backup,
+                        contentDescription = "Take world snapshot",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "More console actions",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Memory,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = ramLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.People,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = playersLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = uptimeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                        IconButton(
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.console_copy)) },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            enabled = displayLines.isNotEmpty(),
                             onClick = {
-                                scope.launch {
-                                    if (runStatus.state == ServerRunState.RUNNING) {
-                                        onSendCommand("save")
+                                showOverflowMenu = false
+                                val joined = displayLines.joinToString("\n") { line ->
+                                    if (line.timestamp.isNotEmpty()) "[${line.timestamp}] ${line.text}" else line.text
+                                }
+                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                cm?.setPrimaryClip(ClipData.newPlainText("${server.name} Console", joined))
+                                Toast.makeText(context, "Console log copied", Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (viewingLive) stringResource(R.string.console_clear) else "Delete saved session") },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            enabled = displayLines.isNotEmpty() || (!viewingLive && selectedSessionId.isNotEmpty()),
+                            onClick = {
+                                showOverflowMenu = false
+                                if (viewingLive) {
+                                    onClearConsole()
+                                } else if (selectedSessionId.isNotEmpty()) {
+                                    val idToDelete = selectedSessionId
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { sessionStore.deleteSession(idToDelete) }
+                                        sessionLines = emptyList()
+                                        selectedSessionId = ""
+                                        sessionsRefreshTick++
                                     }
-                                    val result = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            WorldSnapshotStore(ServerRuntimePaths.worldSnapshotsDir(context.filesDir, server.id))
-                                                .takeSnapshot(
-                                                    worldsDir = ServerRuntimePaths.worldsDir(context.filesDir, server.id),
-                                                    worldFileName = TerrariaServerConfigGenerator.worldFileName(server),
-                                                    reason = "Console",
-                                                )
-                                        }
-                                    }
-                                    val msg = result.fold(
-                                        onSuccess = { snap ->
-                                            if (snap != null) {
-                                                "World snapshot saved (${MemoryAllocation.formatBytes(snap.sizeBytes)})"
-                                            } else {
-                                                "World file not created yet"
-                                            }
-                                        },
-                                        onFailure = { err -> "Snapshot failed: ${err.message}" },
-                                    )
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Backup,
-                                contentDescription = "Take world snapshot",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary,
+                        )
+                        if (onOpenSettings != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.server_settings_title)) },
+                                leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenSettings(server)
+                                },
+                            )
+                        }
+                        if (server.software.hostable && controls.showForceStop) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.force_stop), color = DangerRed) },
+                                leadingIcon = { Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = DangerRed, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    confirmForceStop = true
+                                },
                             )
                         }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Compact merged control + live telemetry strip
+            if (server.software.hostable) {
+                var nowMs by remember(runStatus.startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(runStatus.startedAtMillis, isThisServerBusy) {
+                    if (isThisServerBusy) {
+                        while (true) {
+                            nowMs = System.currentTimeMillis()
+                            delay(5_000L)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val compact = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                    when {
+                        controls.showStopRestart -> {
+                            Button(
+                                onClick = onStopServer,
+                                enabled = controls.stopEnabled,
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = compact,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DangerRed.copy(alpha = 0.20f),
+                                    contentColor = DangerRed,
+                                ),
+                            ) {
+                                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.action_stop), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = onRestartServer,
+                                enabled = controls.restartEnabled,
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = compact,
+                            ) {
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.action_restart), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        controls.showStart -> {
+                            Button(
+                                onClick = { onStartServer(server) },
+                                enabled = !anyOtherRunning && controls.startEnabled,
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = compact,
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.action_start), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        else -> {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = compact,
+                            ) {
+                                Text(stringResource(R.string.status_stopping), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (isThisServerActive && (runStatus.state == ServerRunState.RUNNING || runStatus.state == ServerRunState.STARTING)) {
+                        val ramText = if (runStatus.rssBytes > 0L) {
+                            val used = MemoryAllocation.formatBytes(runStatus.rssBytes)
+                            val cap = if (runStatus.memoryLimitMb > 0) "/${MemoryAllocation.label(runStatus.memoryLimitMb)}" else ""
+                            "$used$cap"
+                        } else {
+                            "…"
+                        }
+                        val uptimeText = if (runStatus.startedAtMillis > 0L) {
+                            ServerTelemetry.formatUptime(nowMs - runStatus.startedAtMillis)
+                        } else {
+                            "0s"
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Memory,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = ramText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                Icon(
+                                    imageVector = Icons.Outlined.People,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "${runStatus.onlinePlayers}/${server.world.maxPlayers}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = "· $uptimeText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (controls.showProgress) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    RunProgressLine(if (isThisServerActive) runStatus.state else ServerRunState.STOPPED)
+                }
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
+            // Clean Public IP / Tunnel bar (never clips raw Go log strings!)
             val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {
                 runStatus.publicAddress
             } else {
                 server.publicIp.takeIf { it.enabled }?.publicEndpoint()
             }
             if (publicEndpoint != null) {
+                val isTunnelErr = isThisServerActive && runStatus.tunnelState == TunnelState.ERROR
                 val tunnelColor = when {
                     !isThisServerActive -> MaterialTheme.colorScheme.onSurfaceVariant
                     runStatus.tunnelState == TunnelState.CONNECTED -> MaterialTheme.colorScheme.primary
-                    runStatus.tunnelState == TunnelState.ERROR -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurface
+                    isTunnelErr -> MaterialTheme.colorScheme.error
+                    else -> StatusAmber
                 }
-                val tunnelText = when {
-                    !isThisServerActive -> "Public IP configured: $publicEndpoint"
-                    runStatus.tunnelState == TunnelState.CONNECTED -> "Public IP active: $publicEndpoint"
-                    runStatus.tunnelState == TunnelState.ERROR -> runStatus.tunnelDetail ?: "Tunnel error ($publicEndpoint)"
-                    runStatus.tunnelState == TunnelState.CONNECTING -> runStatus.tunnelDetail ?: "Connecting $publicEndpoint…"
+                val tunnelLabel = when {
+                    !isThisServerActive -> "Public IP: $publicEndpoint"
+                    runStatus.tunnelState == TunnelState.CONNECTED -> "Public IP live: $publicEndpoint"
+                    isTunnelErr -> "Tunnel error · Tap for details"
+                    runStatus.tunnelState == TunnelState.CONNECTING -> "Connecting tunnel ($publicEndpoint)…"
                     else -> "Public IP: $publicEndpoint"
                 }
                 Surface(
+                    onClick = {
+                        if (isTunnelErr) {
+                            showTunnelErrorDialog = true
+                        } else {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("Public IP", publicEndpoint))
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.ss_public_ip_copied, publicEndpoint),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isTunnelErr) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(1.dp, tunnelColor.copy(alpha = 0.4f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Public,
+                            imageVector = if (isTunnelErr) Icons.Outlined.ErrorOutline else Icons.Outlined.Public,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                             tint = tunnelColor,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = tunnelText,
+                            text = tunnelLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = tunnelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText("Public IP", publicEndpoint))
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.ss_public_ip_copied, publicEndpoint),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                            modifier = Modifier.size(28.dp),
-                        ) {
+                        if (!isTunnelErr) {
                             Icon(
                                 imageVector = Icons.Outlined.ContentCopy,
                                 contentDescription = stringResource(R.string.ss_public_ip_copy),
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                                 tint = tunnelColor,
                             )
                         }
@@ -465,83 +621,40 @@ fun ConsoleScreen(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // Per-server saved sessions strip + Copy / Delete actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            // Saved session chips — only shown when history exists so live runs stay ultra-clean
+            val pastSessions = sessions.filterNot { isThisServerBusy && it.id == runStatus.activeSessionId }
+            if (pastSessions.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isThisServerActive) {
                         FilterChip(
                             selected = selectedSessionId == LIVE_SESSION_KEY,
                             onClick = { selectedSessionId = LIVE_SESSION_KEY },
-                            label = { Text("● Live") },
+                            label = { Text("● Live", style = MaterialTheme.typography.labelSmall) },
                         )
                     }
-                    sessions
-                        .filterNot { isThisServerBusy && it.id == runStatus.activeSessionId }
-                        .forEach { session ->
-                            FilterChip(
-                                selected = selectedSessionId == session.id,
-                                onClick = { selectedSessionId = session.id },
-                                label = { Text(session.formatLabel()) },
-                            )
-                        }
+                    pastSessions.forEach { session ->
+                        FilterChip(
+                            selected = selectedSessionId == session.id,
+                            onClick = { selectedSessionId = session.id },
+                            label = { Text(session.formatLabel(), style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
                 }
-
-                IconButton(
-                    onClick = {
-                        val joined = displayLines.joinToString("\n") { line ->
-                            if (line.timestamp.isNotEmpty()) "[${line.timestamp}] ${line.text}" else line.text
-                        }
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("${server.name} Console", joined))
-                    },
-                    enabled = displayLines.isNotEmpty(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(R.string.console_copy),
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        if (viewingLive) {
-                            onClearConsole()
-                        } else if (selectedSessionId.isNotEmpty()) {
-                            val idToDelete = selectedSessionId
-                            scope.launch {
-                                withContext(Dispatchers.IO) { sessionStore.deleteSession(idToDelete) }
-                                sessionLines = emptyList()
-                                selectedSessionId = ""
-                                sessionsRefreshTick++
-                            }
-                        }
-                    },
-                    enabled = displayLines.isNotEmpty() || (!viewingLive && selectedSessionId.isNotEmpty()),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = stringResource(R.string.console_clear),
-                    )
-                }
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Monospace terminal surface
+            // Full-height monospace terminal
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(UiTokens.CardRadius),
                 color = Color(0xFF0A0E0A),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -598,7 +711,7 @@ fun ConsoleScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Quick commands row
             Row(
@@ -615,6 +728,7 @@ fun ConsoleScreen(
                             Text(
                                 text = cmd,
                                 fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
                             )
                         },
@@ -622,7 +736,7 @@ fun ConsoleScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             fun showAppMessage(message: String) {
                 if (viewingLive) {
@@ -664,6 +778,7 @@ fun ConsoleScreen(
                     onValueChange = { commandText = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     placeholder = {
                         Text(
                             text = stringResource(R.string.console_command_placeholder),
@@ -673,17 +788,91 @@ fun ConsoleScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { dispatchCommand() }),
                 )
-                IconButton(
+                Surface(
                     onClick = { dispatchCommand() },
                     enabled = commandText.isNotBlank(),
+                    modifier = Modifier.size(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (commandText.isNotBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = stringResource(R.string.console_send),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.console_send),
+                            modifier = Modifier.size(20.dp),
+                            tint = if (commandText.isNotBlank()) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (confirmForceStop) {
+        ForceStopDialog(
+            onConfirm = {
+                confirmForceStop = false
+                onForceKillServer()
+            },
+            onDismiss = { confirmForceStop = false },
+        )
+    }
+
+    if (showTunnelErrorDialog) {
+        val fullErr = runStatus.tunnelDetail ?: "Unable to connect to the configured Public IP relay."
+        AlertDialog(
+            onDismissRequest = { showTunnelErrorDialog = false },
+            title = { Text("Public IP Tunnel Error") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = fullErr,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = "Your server is still reachable on local Wi-Fi. Try switching relays or picking another remote port in Server Settings → Network.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                if (onOpenSettings != null) {
+                    Button(
+                        onClick = {
+                            showTunnelErrorDialog = false
+                            onOpenSettings(server)
+                        },
+                    ) {
+                        Text("Network Settings")
+                    }
+                } else {
+                    TextButton(onClick = { showTunnelErrorDialog = false }) {
+                        Text(stringResource(R.string.oss_close))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("Tunnel Error", fullErr))
+                        Toast.makeText(context, "Error copied", Toast.LENGTH_SHORT).show()
+                        showTunnelErrorDialog = false
+                    },
+                ) {
+                    Text("Copy")
+                }
+            },
+        )
     }
 }

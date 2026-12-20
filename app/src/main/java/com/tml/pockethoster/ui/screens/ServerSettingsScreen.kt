@@ -38,7 +38,11 @@ import com.tml.pockethoster.data.WorldSnapshotMeta
 import com.tml.pockethoster.data.WorldSnapshotStore
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.linux.FrpRelayProbe
 import com.tml.pockethoster.linux.MemoryAllocation
+import com.tml.pockethoster.linux.RelayProbeResult
+import com.tml.pockethoster.ui.theme.UiSectionLabel
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.PublicIpPorts
@@ -451,14 +455,7 @@ private fun SettingsOverview(
             )
             ServerSettingsLayout.sections(server.software).forEach { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(section.group.labelRes()),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
+                    UiSectionLabel(title = stringResource(section.group.labelRes()))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -530,7 +527,7 @@ private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?
 private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -610,7 +607,7 @@ private fun SettingsNavRow(icon: ImageVector, title: String, summary: String, on
     ) {
         Surface(
             modifier = Modifier.size(38.dp),
-            shape = RoundedCornerShape(11.dp),
+            shape = RoundedCornerShape(UiTokens.InnerRadius),
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -672,7 +669,7 @@ private fun SettingsSubPage(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(UiTokens.CardRadius),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -688,13 +685,23 @@ private fun SettingsSubPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = UiTokens.ScreenPadding, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(onClick = onBack, enabled = !saving, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = onBack,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
-                Button(onClick = onSave, enabled = !saving, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onSave,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    modifier = Modifier.weight(1f),
+                ) {
                     if (saving) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -875,7 +882,7 @@ private fun WorldSnapshotsSection(server: ServerConfig) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1271,7 +1278,7 @@ private fun PerformancePage(
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(UiTokens.CardRadius),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
@@ -1380,6 +1387,7 @@ private fun NetworkPage(
         InstallationsController.loadCatalog()
     }
 
+    val scope = rememberCoroutineScope()
     val saver = rememberPageSaver(onSaved)
     var maxPlayersText by rememberSaveable(server.id) { mutableStateOf(server.world.maxPlayers.toString()) }
     var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
@@ -1439,6 +1447,12 @@ private fun NetworkPage(
     val frpInstalled = installs.installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
     val frpJob = installs.jobs.firstOrNull { it.isArchive && it.component == ComponentId.FRP_CLIENT && it.phase.active }
     val frpArtifact = remember(catalog.entries) { LinuxSetup.frpArtifact(catalog.entries) }
+
+    var testingRelay by remember { mutableStateOf(false) }
+    var relayProbeResult by remember { mutableStateOf<RelayProbeResult?>(null) }
+    LaunchedEffect(relayPreset, effectiveAddr, relayControlPort) {
+        relayProbeResult = null
+    }
 
     val previewEndpoint = if (publicIpEnabled && effectiveAddr.isNotBlank() && remotePort != null && remotePort in 1..65535) {
         "$effectiveAddr:$remotePort"
@@ -1696,6 +1710,84 @@ private fun NetworkPage(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val hostToTest = effectiveAddr
+                    val portToTest = relayControlPort ?: relayPreset.serverPort
+                    if (hostToTest.isBlank() || portToTest !in 1..65535) {
+                        showErrors = true
+                        return@OutlinedButton
+                    }
+                    testingRelay = true
+                    relayProbeResult = null
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            FrpRelayProbe.probe(hostToTest, portToTest, timeoutMs = 3_000)
+                        }
+                        testingRelay = false
+                        relayProbeResult = res
+                    }
+                },
+                enabled = !saver.saving && !testingRelay && effectiveAddr.isNotBlank(),
+                shape = RoundedCornerShape(UiTokens.InnerRadius),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (testingRelay) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Testing relay (${effectiveAddr}:${relayControlPort ?: relayPreset.serverPort})…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Lan,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Test Relay Connection")
+                }
+            }
+
+            relayProbeResult?.let { probe ->
+                val isOk = probe is RelayProbeResult.Reachable
+                val probeColor = if (isOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    color = if (isOk) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(1.dp, probeColor.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (isOk) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = probeColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = when (probe) {
+                                is RelayProbeResult.Reachable ->
+                                    "Relay reachable: ${probe.host}:${probe.port} (${probe.latencyMs} ms)"
+                                is RelayProbeResult.Unreachable ->
+                                    "Relay unreachable (${probe.host}:${probe.port}): ${probe.reason}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
             }
 
             if (previewEndpoint != null) {

@@ -37,7 +37,14 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.text.style.TextOverflow
+import com.tml.pockethoster.ui.theme.UiTokens
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -149,6 +156,8 @@ fun ModsScreen(
     var inspectingModId by remember { mutableStateOf<String?>(null) }
     var showPacksDialog by remember { mutableStateOf(false) }
     var showCopySelectionDialog by remember { mutableStateOf(false) }
+    var showServerMenu by remember { mutableStateOf(false) }
+    var showActionsMenu by remember { mutableStateOf(false) }
 
     if (onBack != null) {
         BackHandler { onBack() }
@@ -339,80 +348,231 @@ fun ModsScreen(
         }
         Column(
             modifier = Modifier
-                .widthIn(max = 680.dp)
+                .widthIn(max = UiTokens.MaxContentWidth)
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
         ) {
+            // Row 1: Compact title + server dropdown pill + Import + Overflow actions menu
+            val enabledCount = mods.count { it.enabled }
+            val hasWorkshopMods = mods.any { !it.workshopId.isNullOrBlank() }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back),
                         )
                     }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                ScreenHeader(
-                    title = stringResource(R.string.mods_title),
-                    subtitle = stringResource(R.string.mods_subtitle),
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = stringResource(R.string.mods_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (selectedServer != null) {
-                    IconButton(onClick = { onOpenFiles(selectedServer) }) {
+                Spacer(modifier = Modifier.width(10.dp))
+
+                if (servers.isNotEmpty() && selectedServer != null) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            onClick = { if (servers.size > 1) showServerMenu = true },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${selectedServer.name} · $enabledCount/${mods.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (servers.size > 1) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ArrowDropDown,
+                                        contentDescription = "Switch server",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showServerMenu,
+                            onDismissRequest = { showServerMenu = false },
+                        ) {
+                            servers.forEach { server ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = server.name,
+                                            fontWeight = if (server.id == selectedServer.id) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (server.id == selectedServer.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        showServerMenu = false
+                                        onSelectServer(server)
+                                        feedbackBanner = null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                IconButton(
+                    onClick = { importModsLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.UploadFile,
+                        contentDescription = stringResource(R.string.mods_import),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showActionsMenu = true },
+                        modifier = Modifier.size(38.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.FolderOpen,
-                            contentDescription = stringResource(R.string.files_shortcut),
-                            tint = MaterialTheme.colorScheme.primary,
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "More mod actions",
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                }
-            }
-
-            if (servers.isNotEmpty() && selectedServer != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    servers.forEach { server ->
-                        FilterChip(
-                            selected = server.id == selectedServer.id,
-                            onClick = {
-                                onSelectServer(server)
-                                feedbackBanner = null
-                            },
-                            label = { Text(server.name) },
-                        )
+                    DropdownMenu(
+                        expanded = showActionsMenu,
+                        onDismissRequest = { showActionsMenu = false },
+                    ) {
+                        if (linuxReady && hasWorkshopMods) {
+                            DropdownMenuItem(
+                                text = { Text(if (isCheckingUpdates) "Checking updates…" else "Check Workshop Updates") },
+                                leadingIcon = { Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                enabled = !isCheckingUpdates && !isApplyingUpdates,
+                                onClick = {
+                                    showActionsMenu = false
+                                    isCheckingUpdates = true
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                WorkshopUpdateChecker.checkLibraryUpdates(context, mods, libraryMemory)
+                                            }
+                                        }
+                                        isCheckingUpdates = false
+                                        res.onSuccess { found ->
+                                            availableUpdates = found
+                                            feedbackBanner = if (found.isEmpty()) {
+                                                "All Steam Workshop mods are up to date." to false
+                                            } else {
+                                                "${found.size} mod update(s) available on Steam Workshop." to false
+                                            }
+                                        }.onFailure { err ->
+                                            feedbackBanner = "Update check failed: ${err.message}" to true
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        if (selectedServer != null) {
+                            DropdownMenuItem(
+                                text = { Text("${stringResource(R.string.mods_packs)} (${packs.size})") },
+                                leadingIcon = { Icon(Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showActionsMenu = false
+                                    showPacksDialog = true
+                                },
+                            )
+                            if (servers.size > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy active mods to server") },
+                                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showActionsMenu = false
+                                        showCopySelectionDialog = true
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.mods_enable_safe)) },
+                                leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                enabled = mods.isNotEmpty(),
+                                onClick = {
+                                    showActionsMenu = false
+                                    scope.launch {
+                                        val outcome = withContext(Dispatchers.IO) { modRepo.enableAllServerSafe() }
+                                        feedbackBanner = (outcome.errorMessage ?: "Enabled ${outcome.autoChangedIds.size} server-safe mod(s) for ${selectedServer.name}.") to (outcome.errorMessage != null)
+                                        runCatching { ServerDocumentsProvider.notifyAll(context) }
+                                        refreshTick++
+                                        onModsChanged()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.mods_disable_all)) },
+                                leadingIcon = { Icon(Icons.Outlined.ClearAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                enabled = mods.any { it.enabled },
+                                onClick = {
+                                    showActionsMenu = false
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { modRepo.disableAll() }
+                                        feedbackBanner = "Disabled all mods for ${selectedServer.name}." to false
+                                        runCatching { ServerDocumentsProvider.notifyAll(context) }
+                                        refreshTick++
+                                        onModsChanged()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Open mods folder") },
+                                leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showActionsMenu = false
+                                    onOpenFiles(selectedServer)
+                                },
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 3-way Segmented Sub-Tab Bar: ALWAYS visible even before creating a server
+            // Row 2: Clean 3-way segmented bar (Installed · Steam Mods · Steam Plugins)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     ModsSubTab.entries.forEach { tab ->
                         val selected = subTab == tab
                         Surface(
                             onClick = { subTab = tab },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(11.dp),
                             color = if (selected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -420,7 +580,7 @@ fun ModsScreen(
                             },
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -428,7 +588,7 @@ fun ModsScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.CloudDownload,
                                         contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
+                                        modifier = Modifier.size(13.dp),
                                         tint = if (selected) {
                                             MaterialTheme.colorScheme.onPrimary
                                         } else {
@@ -447,6 +607,7 @@ fun ModsScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -454,7 +615,7 @@ fun ModsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             when (subTab) {
                 ModsSubTab.STEAM_MODS -> {
@@ -494,28 +655,16 @@ fun ModsScreen(
                 }
 
                 ModsSubTab.INSTALLED -> {
-                    if (selectedServer != null) {
-                        ModSummaryBanner(
-                            mods = mods,
-                            onDisableClientOnly = {
-                                scope.launch {
-                                    val disabledCount = withContext(Dispatchers.IO) { modRepo.disableClientOnlyMods() }
-                                    feedbackBanner = "Disabled $disabledCount client-only mod(s) for ${selectedServer.name}." to false
-                                    refreshTick++
-                                    onModsChanged()
-                                }
-                            },
-                        )
-                    } else {
+                    if (selectedServer == null) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
                             Text(
-                                text = "Shared Mod Library (${mods.size} mod(s)). Create a tModLoader server (+) to pick which mods each server activates.",
-                                modifier = Modifier.padding(14.dp),
+                                text = "Shared Mod Library (${mods.size} mod(s)). Create a tModLoader server to pick which mods it activates.",
+                                modifier = Modifier.padding(12.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -523,26 +672,26 @@ fun ModsScreen(
                     }
 
                     if (hasDifferentLastRun && selectedServer != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.History,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Last run memory: ${serverMemory.lastRunModIds.size} mod(s)",
+                                    text = "Last run: ${serverMemory.lastRunModIds.size} mod(s)",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -560,116 +709,6 @@ fun ModsScreen(
                                 ) {
                                     Text("Restore", fontWeight = FontWeight.Bold)
                                 }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { importModsLauncher.launch(arrayOf("*/*")) },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.mods_import))
-                        }
-
-                        val hasWorkshopMods = mods.any { !it.workshopId.isNullOrBlank() }
-                        if (linuxReady && hasWorkshopMods) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (isCheckingUpdates || isApplyingUpdates) return@OutlinedButton
-                                    isCheckingUpdates = true
-                                    scope.launch {
-                                        val res = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                WorkshopUpdateChecker.checkLibraryUpdates(context, mods, libraryMemory)
-                                            }
-                                        }
-                                        isCheckingUpdates = false
-                                        res.onSuccess { found ->
-                                            availableUpdates = found
-                                            feedbackBanner = if (found.isEmpty()) {
-                                                "All Steam Workshop mods in your Shared Library are up to date." to false
-                                            } else {
-                                                "${found.size} mod update(s) available on Steam Workshop." to false
-                                            }
-                                        }.onFailure { err ->
-                                            feedbackBanner = "Update check failed: ${err.message}" to true
-                                        }
-                                    }
-                                },
-                                enabled = !isCheckingUpdates && !isApplyingUpdates,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isCheckingUpdates) "Checking…" else "Check Updates")
-                            }
-                        }
-
-                        if (selectedServer != null) {
-                            OutlinedButton(
-                                onClick = { showPacksDialog = true },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("${stringResource(R.string.mods_packs)} (${packs.size})")
-                            }
-
-                            if (servers.size > 1) {
-                                OutlinedButton(
-                                    onClick = { showCopySelectionDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Copy Active")
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        val outcome = withContext(Dispatchers.IO) { modRepo.enableAllServerSafe() }
-                                        feedbackBanner = (outcome.errorMessage ?: "Enabled ${outcome.autoChangedIds.size} server-safe mod(s) for ${selectedServer.name}.") to (outcome.errorMessage != null)
-                                        runCatching { ServerDocumentsProvider.notifyAll(context) }
-                                        refreshTick++
-                                        onModsChanged()
-                                    }
-                                },
-                                enabled = mods.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.mods_enable_safe))
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { modRepo.disableAll() }
-                                        feedbackBanner = "Disabled all mods for ${selectedServer.name}." to false
-                                        runCatching { ServerDocumentsProvider.notifyAll(context) }
-                                        refreshTick++
-                                        onModsChanged()
-                                    }
-                                },
-                                enabled = mods.any { it.enabled },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Outlined.ClearAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.mods_disable_all))
                             }
                         }
                     }
@@ -783,12 +822,26 @@ fun ModsScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isErr) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
+                            Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { feedbackBanner = null },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Dismiss",
+                                            modifier = Modifier.size(15.dp),
+                                            tint = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
                                 if (isErr && linuxReady && missingDepsForBanner.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Button(

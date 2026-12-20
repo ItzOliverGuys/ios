@@ -73,6 +73,7 @@ import com.tml.pockethoster.data.InstalledModItem
 import com.tml.pockethoster.data.ModPack
 import com.tml.pockethoster.domain.ModSide
 import com.tml.pockethoster.domain.TmodReader
+import com.tml.pockethoster.ui.theme.UiTokens
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -259,20 +260,20 @@ fun ModItemCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(UiTokens.CardRadius))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = containerColor,
         border = BorderStroke(if (mod.enabled) 1.5.dp else 1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ModIconThumbnail(
                 modFile = mod.file,
                 fallbackTitle = mod.displayName,
-                size = 48.dp,
+                size = 44.dp,
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -564,14 +565,14 @@ fun ModSearchAndFilterBar(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             leadingIcon = {
                 Icon(Icons.Outlined.Search, contentDescription = null)
             },

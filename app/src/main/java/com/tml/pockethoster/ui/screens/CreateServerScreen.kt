@@ -97,6 +97,7 @@ import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
@@ -893,7 +894,7 @@ private fun RequirementOptionCard(
     Surface(
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
@@ -1015,7 +1016,7 @@ private fun VersionStep(
         Surface(
             onClick = { onSelect(option) },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(UiTokens.CardRadius),
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
@@ -1079,7 +1080,7 @@ private fun MemoryStep(
     )
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1271,17 +1272,11 @@ private fun WorldStep(
             }
             if (publicIpEnabled) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.FREEFRP_NET).forEach { preset ->
-                        FilterChip(
-                            selected = publicIpPreset == preset,
-                            onClick = { onPublicIpPresetChange(preset) },
-                            label = {
-                                Text(
-                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "freefrp.net",
-                                )
-                            },
-                        )
-                    }
+                    FilterChip(
+                        selected = publicIpPreset == FrpRelayPreset.FREEFRP,
+                        onClick = { onPublicIpPresetChange(FrpRelayPreset.FREEFRP) },
+                        label = { Text("freefrp.com (Built-in)") },
+                    )
                 }
                 publicIpEndpoint?.let { endpoint ->
                     Text(
@@ -1388,7 +1383,7 @@ private fun ReviewSection(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {

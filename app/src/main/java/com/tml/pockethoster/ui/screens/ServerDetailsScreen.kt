@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -101,8 +102,10 @@ fun ServerDetailsScreen(
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Opens Profile → Installations from the Readiness card. */
+    /** Opens Installations from the Readiness card. */
     onOpenInstallations: (() -> Unit)? = null,
+    /** Opens full ServerSettingsScreen (RAM, snapshots, automation, Public IP, password). */
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     var editing by rememberSaveable(server.id) { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable(server.id) { mutableStateOf(false) }
@@ -148,6 +151,7 @@ fun ServerDetailsScreen(
                 onOpenMods = onOpenMods,
                 onOpenConsole = onOpenConsole,
                 onOpenInstallations = onOpenInstallations,
+                onOpenSettings = onOpenSettings,
                 onBack = onBack,
                 onEdit = { editing = true },
                 onDelete = {
@@ -255,6 +259,7 @@ private fun ServerDetailsContent(
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
     onOpenInstallations: (() -> Unit)?,
+    onOpenSettings: (() -> Unit)?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -344,17 +349,44 @@ private fun ServerDetailsContent(
                         ?: stringResource(R.string.public_ip_disabled),
                 )
             }
-            Button(
-                onClick = onEdit,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.edit_server))
+            if (onOpenSettings != null) {
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Full Settings")
+                }
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Quick Edit Basics")
+                }
+            } else {
+                Button(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.edit_server))
+                }
             }
             OutlinedButton(
                 onClick = onDelete,

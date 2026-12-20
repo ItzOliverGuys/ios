@@ -470,7 +470,7 @@ class ServerRepository(
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
         val rawPresetKey = properties.getProperty(KEY_PUBLIC_IP_PRESET)
-        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true)
+        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true) || rawPresetKey.equals("freefrp_net", ignoreCase = true)
         val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
         val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
         val addr = if (legacyAuthorizedRelay) {
