@@ -66,9 +66,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           native/proot/build-proot.sh "$PWD/proot-out/arm64-v8a" arm64-v8a
-          cp build/proot-native/proot-build-info.txt proot-out/proot-build-info-arm64-v8a.txt
+          cp build/proot-native-arm64-v8a/proot-build-info.txt proot-out/proot-build-info-arm64-v8a.txt
           native/proot/build-proot.sh "$PWD/proot-out/armeabi-v7a" armeabi-v7a
-          cp build/proot-native/proot-build-info.txt proot-out/proot-build-info-armeabi-v7a.txt
+          cp build/proot-native-armeabi-v7a/proot-build-info.txt proot-out/proot-build-info-armeabi-v7a.txt
 
       - name: Verify ELF machine, class and alignment
         run: |
@@ -158,6 +158,10 @@ jobs:
           file hide-android-out/hide_android-armhf.so | grep -q 'ELF 32-bit LSB shared object, ARM'
           readelf -h hide-android-out/hide_android-armhf.so | grep -q 'DYN (Shared object file)'
           readelf --dyn-syms --wide hide-android-out/hide_android-armhf.so | grep -E ' (stat64|lstat64|__xstat64|statx|access|open|opendir|readlink|realpath)$'
+          # time64 entry points that Debian/Ubuntu armhf (t64) binaries call instead of stat/lstat/fstatat
+          for sym in __stat64_time64 __lstat64_time64 __fstatat64_time64; do
+            readelf --dyn-syms --wide hide-android-out/hide_android-armhf.so | grep -qE " $sym\$"
+          done
           sha256sum hide-android-out/*.so | tee hide-android-out/SHA256SUMS
 
       - name: Test the same source natively (x86_64)

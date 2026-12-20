@@ -347,7 +347,6 @@
     <string name="installations_not_arm64">This device/build is not ARM (arm64-v8a or armeabi-v7a). The Linux ARM builds below cannot be installed here.</string>
     <string name="installations_no_launch_note">Installing only downloads, verifies and unpacks files into app storage. Nothing here starts a server yet.</string>
     <string name="installations_notifications_off">Notifications are off, so install progress is shown only on this screen.</string>
-    <string name="installations_unverified">Compatibility unverified on Android ARM</string>
     <string name="installations_installed_version">Installed %1$s · %2$s</string>
     <string name="installations_remove">Remove</string>
     <string name="installations_remove_title">Remove %1$s %2$s?</string>

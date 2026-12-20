@@ -4,6 +4,7 @@ import com.tml.pockethoster.linux.DependencySet
 import com.tml.pockethoster.linux.DependencySets
 import com.tml.pockethoster.linux.DpkgDatabase
 import com.tml.pockethoster.linux.DpkgPackage
+import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.ProotAvailability
 
 enum class DependencyStatus(val label: String) {
@@ -40,7 +41,12 @@ data class DependencyLine(
     val canCancel: Boolean,
     val canResume: Boolean,
     val notes: List<String>,
+    /** The distribution's dpkg architecture these packages must have (arm64 or armhf). */
+    val expectedArch: GuestArch = GuestArch.ARM64,
 ) {
+    /** Shown as the line's architecture, e.g. "arm64" or "armhf". */
+    val architecture: String get() = expectedArch.dpkgArch
+
     val title: String get() = set.id.title
     val distroName: String get() = set.distro.displayName
 
@@ -65,9 +71,10 @@ object DependencyOverview {
         val distros = installed.filter { it.component.category == ComponentCategory.LINUX_DISTRIBUTION }.map { it.component }.distinct()
         return distros.flatMap { distro ->
             val db = distroPackages[distro] ?: DpkgDatabase.EMPTY
+            val arch = installed.firstOrNull { it.component == distro }?.architecture?.let(GuestArch::forDpkgArch)
             DependencySets.forDistro(distro)
                 .filter { set -> showSet(set, hasVanillaServer, db, jobs) }
-                .map { set -> line(set, db, records, jobs, packageInstall) }
+                .map { set -> line(set, db, records, jobs, packageInstall, arch) }
         }
     }
 
@@ -88,7 +95,10 @@ object DependencyOverview {
         records: List<DependencyRecord>,
         jobs: List<InstallJob>,
         packageInstall: ProotAvailability,
+        /** The distribution's architecture; null reads it from dpkg's own package, else arm64. */
+        arch: GuestArch? = null,
     ): DependencyLine {
+        val expectedArch = arch ?: inferArch(db)
         val packages = set.packages.map { PackageState(it.name, it.purpose, db.get(it.name)?.takeIf { p -> p.installed }) }
         val missing = packages.filter { it.installed == null }.map { it.name }
         val record = records.firstOrNull { it.distro == set.distro && it.setId == set.id.id }
@@ -96,7 +106,7 @@ object DependencyOverview {
             .maxByOrNull { it.updatedAtMillis }
         val active = job?.phase?.active == true
         val available = packageInstall is ProotAvailability.Available
-        val wrongArch = packages.mapNotNull { it.installed }.filter { it.architecture != "arm64" && it.architecture != "all" }
+        val wrongArch = packages.mapNotNull { it.installed }.filter { it.architecture != expectedArch.dpkgArch && it.architecture != "all" }
         val status = when {
             active -> DependencyStatus.IN_PROGRESS
             job?.phase == JobPhase.PAUSED -> DependencyStatus.PAUSED
@@ -138,4 +148,10 @@ object DependencyOverview {
             expectedArch = expectedArch,
         )
     }
+
+    /** The rootfs's native architecture as dpkg (or libc6) records it; arm64 when unknown. */
+    fun inferArch(db: DpkgDatabase): GuestArch =
+        listOf("dpkg", "libc6", "base-files").firstNotNullOfOrNull { name ->
+            db.get(name)?.architecture?.let(GuestArch::forDpkgArch)
+        } ?: GuestArch.ARM64
 }

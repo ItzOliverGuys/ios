@@ -15,14 +15,14 @@ data class DeviceInfo(
 
 object CompatibilityChecker {
     const val TMODLOADER_UNVERIFIED =
-        "Not verified on Android ARM. tModLoader is a .NET program; releases from 2025.09.2.19 on also ship Linux-arm64 " +
+        "tModLoader is a .NET program; releases from 2025.09.2.19 on also ship Linux-arm64 " +
             "native libraries (FNA, SDL2), older ones only x86-64, and Steamworks (libsteam_api) is x86-64 only. Installing " +
             "stores the server files and checks what the device needs."
 
     const val TERRARIA_UNVERIFIED =
         "Runs TerrariaServer.exe from the official Linux package with the distribution's Mono (installed with apt when a " +
             "Terraria server exists) and -nogns, because the package's native libraries are x86-64. Only those managed files " +
-            "(about 5–8 MB) are downloaded from terraria.org. Not yet verified on a phone."
+            "(about 5–8 MB) are downloaded from terraria.org."
 
     /** Bytes an install needs free: the download plus its unpacked size (estimated). */
     fun requiredBytes(artifact: RemoteArtifact): Long? =

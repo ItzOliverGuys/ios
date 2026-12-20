@@ -1,5 +1,6 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.linux.GuestArch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
