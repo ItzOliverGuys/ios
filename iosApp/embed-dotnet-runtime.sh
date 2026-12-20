@@ -31,7 +31,10 @@ for lib in "${PACK}"/native/*.dylib; do
   cp -f "${lib}" "${APP}/Frameworks/"
   # Every arm64 binary must be signed to load; ad-hoc is enough on the simulator.
   if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
-    codesign --force --sign - "${APP}/Frameworks/$(basename "${lib}")"
+    # The pack's dylibs ship ad-hoc signed already; only re-sign when needed, with no
+    # secure timestamp (a clock-skew warning from the timestamp server failed the phase).
+    dest="${APP}/Frameworks/$(basename "${lib}")"
+    codesign --verify "${dest}" 2>/dev/null || codesign --force --sign - --timestamp=none "${dest}"
   fi
 done
 cp -f "${PACK}"/lib/net10.0/*.dll "${APP}/dotnet/"
