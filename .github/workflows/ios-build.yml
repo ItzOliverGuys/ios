@@ -136,3 +136,30 @@ jobs:
             selftest.log
             trial.log
           if-no-files-found: warn
+
+      # Unsigned device IPA for sideloading (AltStore, Sideloadly, TrollStore re-sign it).
+      # Uploaded unzipped (archive: false) so the download is the .ipa itself.
+      - name: Download the Mono runtime pack for iPhone (ios-arm64)
+        run: ./gradlew :shared:downloadMonoRuntimeIosArm64
+
+      - name: Build the app for iPhone (Release, no signing)
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/xcode-device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
+          ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
+          (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
+          ls -la tML-Pocket-Hoster-ios-unsigned.ipa
+
+      - name: Upload unsigned IPA (not zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          path: tML-Pocket-Hoster-ios-unsigned.ipa
+          archive: false
+          if-no-files-found: error
