@@ -161,6 +161,24 @@ class InstallationsOverviewTest {
     }
 
     @Test
+    fun frpClientAppearsInNetworkingSectionAndPrefersStable() {
+        val frpCatalog = catalog + CatalogEntry(
+            ComponentId.FRP_CLIENT,
+            listOf(
+                artifact(ComponentId.FRP_CLIENT, "0.73.0-beta.1", prerelease = true),
+                artifact(ComponentId.FRP_CLIENT, "0.72.1", prerelease = false),
+            ),
+        )
+        val sections = InstallationsOverview.build(frpCatalog, emptyList(), emptyList(), ARM64_DEVICE)
+        val netSection = sections.first { it.category == ComponentCategory.NETWORKING }
+        assertEquals(listOf("frpc"), netSection.lines.map { it.key })
+        val frpLine = netSection.lines.single()
+        assertEquals("0.72.1", frpLine.latest!!.version)
+        assertEquals(LineStatus.NOT_INSTALLED, frpLine.status)
+        assertEquals(setOf(LineAction.INSTALL), frpLine.actions)
+    }
+
+    @Test
     fun catalogErrorsAreShownNotHidden() {
         val ubuntu = lines()["ubuntu-24.04"]!!
         assertTrue(ubuntu.notes.contains("Could not load versions: HTTP 503 from cdimage.ubuntu.com"))

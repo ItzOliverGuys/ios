@@ -160,6 +160,18 @@ object InstallationsOverview {
             preferStable = true,
         )
 
+        val frp = entry(ComponentId.FRP_CLIENT)
+        val frpNotes = listOf(
+            "Reverse-tunnels TCP connections from a public frps relay to your server behind CGNAT. Works for both Terraria and tModLoader.",
+        )
+        lines += line(
+            ComponentId.FRP_CLIENT.id, ComponentId.FRP_CLIENT, ComponentId.FRP_CLIENT.displayName,
+            frp?.artifacts.orEmpty(), installed.filter { it.component == ComponentId.FRP_CLIENT },
+            jobs.filter { it.component == ComponentId.FRP_CLIENT },
+            device, catalog == null, frp?.error, frpNotes,
+            preferStable = true,
+        )
+
         return ComponentCategory.entries.map { cat -> InstallationSection(cat, lines.filter { it.component.category == cat }) }
     }
 

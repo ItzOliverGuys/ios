@@ -132,6 +132,25 @@ class CatalogSourcesTest {
     }
 
     @Test
+    fun frpReleasesPreferLinuxArm64AssetAndSha256Digest() {
+        val json = """[
+            {"tag_name":"v0.73.0-alpha.1","prerelease":true,"draft":false,"html_url":"https://h/p",
+             "assets":[{"name":"frp_0.73.0-alpha.1_linux_arm64.tar.gz","size":12000000,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"https://d/p"}]},
+            {"tag_name":"v0.72.1","prerelease":false,"draft":false,"published_at":"2026-12-11T16:18:37Z","html_url":"https://h/s",
+             "assets":[{"name":"frp_0.72.1_android_arm64.tar.gz","size":13657152,"browser_download_url":"https://d/android"},
+                       {"name":"frp_0.72.1_linux_arm64.tar.gz","size":13700000,"digest":"sha256:${"b".repeat(64)}","browser_download_url":"https://d/linux"}]},
+            {"tag_name":"v0.71.0","prerelease":false,"draft":true,"assets":[{"name":"frp_0.71.0_linux_arm64.tar.gz","size":10,"browser_download_url":"https://d/d"}]}]"""
+        val list = FrpSource.parseReleases(json)
+        assertEquals(listOf("0.73.0-alpha.1", "0.72.1"), list.map { it.version })
+        assertTrue(list[0].prerelease)
+        assertFalse(list[1].prerelease)
+        assertEquals("https://d/linux", list[1].url)
+        assertEquals("arm64", list[1].architecture)
+        assertEquals(ArchiveFormat.TAR_GZ, list[1].format)
+        assertEquals("b".repeat(64), list[1].checksum!!.hex)
+    }
+
+    @Test
     fun versionOrderIsNumeric() {
         assertTrue(VersionOrder.compare("24.04.10", "24.04.9") > 0)
         assertTrue(VersionOrder.compare("13.8+20261123", "13.8+20261101") > 0)

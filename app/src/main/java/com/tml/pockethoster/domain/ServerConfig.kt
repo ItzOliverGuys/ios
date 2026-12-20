@@ -28,6 +28,11 @@ enum class ValidationIssue {
     PASSWORD_INVALID,
     MOTD_TOO_LONG,
     MOTD_INVALID,
+    FRP_SERVER_ADDR_REQUIRED,
+    FRP_SERVER_ADDR_INVALID,
+    FRP_CONTROL_PORT_OUT_OF_RANGE,
+    FRP_REMOTE_PORT_OUT_OF_RANGE,
+    FRP_TOKEN_INVALID,
 }
 
 data class WorldSettings(
@@ -59,6 +64,8 @@ data class ServerConfig(
     val password: String = "",
     /** Message of the day written to serverconfig.txt (`motd=`); empty writes none. */
     val motd: String = "",
+    /** Public IP reverse tunnel configuration (frpc); disabled by default. */
+    val publicIp: PublicIpConfig = PublicIpConfig(),
 )
 
 data class ServerDraft(
@@ -75,6 +82,8 @@ data class ServerDraft(
     val dotnetRuntime: String? = null,
     /** RAM allocation chosen in the wizard; null means Automatic. */
     val memoryLimitMb: Int? = null,
+    /** Public IP reverse tunnel configuration chosen in the wizard. */
+    val publicIp: PublicIpConfig = PublicIpConfig(),
 )
 
 object ServerConfigValidator {
@@ -87,6 +96,8 @@ object ServerConfigValidator {
     const val MAX_PORT = 65535
     const val MAX_PASSWORD_LENGTH = 64
     const val MAX_MOTD_LENGTH = 120
+    const val MAX_FRP_ADDR_LENGTH = 253
+    const val MAX_FRP_TOKEN_LENGTH = 256
 
     fun validateName(value: String): ValidationIssue? {
         val trimmed = value.trim()
@@ -141,6 +152,45 @@ object ServerConfigValidator {
         else -> null
     }
 
+    fun validateFrpServerAddr(value: String): ValidationIssue? {
+        val trimmed = value.trim()
+        return when {
+            trimmed.isEmpty() -> ValidationIssue.FRP_SERVER_ADDR_REQUIRED
+            trimmed.length > MAX_FRP_ADDR_LENGTH ||
+                trimmed.any { it.isWhitespace() || it.isISOControl() || it == '"' || it == '\\' } ->
+                ValidationIssue.FRP_SERVER_ADDR_INVALID
+            else -> null
+        }
+    }
+
+    fun validateFrpPort(value: Int): ValidationIssue? =
+        if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
+
+    fun validateFrpRemotePort(value: Int): ValidationIssue? =
+        if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
+
+    fun validateFrpToken(value: String): ValidationIssue? = when {
+        value.length > MAX_FRP_TOKEN_LENGTH ||
+            value.any { it.isISOControl() || it == '"' || it == '\\' } ->
+            ValidationIssue.FRP_TOKEN_INVALID
+        else -> null
+    }
+
+    fun validatePublicIp(config: PublicIpConfig): List<ValidationIssue> {
+        if (!config.enabled) return emptyList()
+        val issues = mutableListOf<ValidationIssue>()
+        validateFrpServerAddr(config.effectiveAddr())?.let(issues::add)
+        validateFrpPort(config.serverPort)?.let(issues::add)
+        val remotePort = config.remotePort
+        if (remotePort == null) {
+            issues += ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
+        } else {
+            validateFrpRemotePort(remotePort)?.let(issues::add)
+        }
+        validateFrpToken(config.effectiveToken())?.let(issues::add)
+        return issues
+    }
+
     fun validate(draft: ServerDraft): List<ValidationIssue> {
         val issues = mutableListOf<ValidationIssue>()
         validateName(draft.name)?.let(issues::add)
@@ -148,6 +198,7 @@ object ServerConfigValidator {
         validateSeed(draft.seed)?.let(issues::add)
         validateMaxPlayers(draft.maxPlayers)?.let(issues::add)
         validatePort(draft.port)?.let(issues::add)
+        issues.addAll(validatePublicIp(draft.publicIp))
         return issues
     }
 }

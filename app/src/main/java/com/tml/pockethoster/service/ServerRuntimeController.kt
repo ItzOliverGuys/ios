@@ -79,6 +79,8 @@ class ServerRuntimeController(private val appContext: Context) {
                 val updated = prev.copy(
                     state = ServerRunState.STOPPED,
                     statusDetail = prev.statusDetail ?: "Server process ended",
+                    tunnelState = TunnelState.OFF,
+                    tunnelDetail = null,
                 )
                 _status.value = updated
                 syncSnapshot(updated, _consoleLines.value)
@@ -122,6 +124,9 @@ class ServerRuntimeController(private val appContext: Context) {
             startedAtMillis = System.currentTimeMillis(),
             lastExitCode = null,
             serverHasRestartCommand = false,
+            publicAddress = null,
+            tunnelState = TunnelState.OFF,
+            tunnelDetail = null,
         )
         _status.value = initialStatus
         _consoleLines.value = initialLines
@@ -237,6 +242,9 @@ class ServerRuntimeController(private val appContext: Context) {
             startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, 0L),
             lastExitCode = exitCode,
             serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
+            publicAddress = data.getString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS),
+            tunnelState = parseTunnelState(data.getString(ServerProcessProtocol.KEY_TUNNEL_STATE)),
+            tunnelDetail = data.getString(ServerProcessProtocol.KEY_TUNNEL_DETAIL),
         )
         _status.value = nextStatus
         _consoleLines.value = entries
@@ -261,6 +269,9 @@ class ServerRuntimeController(private val appContext: Context) {
             startedAtMillis = data.getLong(ServerProcessProtocol.KEY_STARTED_AT, prev.startedAtMillis),
             lastExitCode = exitCode ?: prev.lastExitCode,
             serverHasRestartCommand = data.getBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, false),
+            publicAddress = data.getString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS),
+            tunnelState = parseTunnelState(data.getString(ServerProcessProtocol.KEY_TUNNEL_STATE)),
+            tunnelDetail = data.getString(ServerProcessProtocol.KEY_TUNNEL_DETAIL),
         )
         _status.value = nextStatus
         syncSnapshot(nextStatus, _consoleLines.value)
@@ -307,11 +318,17 @@ class ServerRuntimeController(private val appContext: Context) {
             lastExitCode = s.lastExitCode,
             consoleLines = lines,
             serverHasRestartCommand = s.serverHasRestartCommand,
+            publicAddress = s.publicAddress,
+            tunnelState = s.tunnelState,
+            tunnelDetail = s.tunnelDetail,
         )
     }
 
     private fun parseState(raw: String?): ServerRunState =
         raw?.let { runCatching { ServerRunState.valueOf(it) }.getOrNull() } ?: ServerRunState.STOPPED
+
+    private fun parseTunnelState(raw: String?): TunnelState =
+        raw?.let { runCatching { TunnelState.valueOf(it) }.getOrNull() } ?: TunnelState.OFF
 
     private companion object {
         const val MAX_UI_LINES = 600

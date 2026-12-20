@@ -8,6 +8,13 @@ enum class ServerRunState {
     ERROR,
 }
 
+enum class TunnelState {
+    OFF,
+    CONNECTING,
+    CONNECTED,
+    ERROR,
+}
+
 data class ConsoleLine(
     val timestamp: String,
     val text: String,
@@ -28,6 +35,9 @@ data class ServerRunStatus(
     val startedAtMillis: Long = 0L,
     val lastExitCode: Int? = null,
     val serverHasRestartCommand: Boolean = false,
+    val publicAddress: String? = null,
+    val tunnelState: TunnelState = TunnelState.OFF,
+    val tunnelDetail: String? = null,
 )
 
 data class ServerRuntimeSnapshot(
@@ -41,6 +51,9 @@ data class ServerRuntimeSnapshot(
     val consoleLines: List<ConsoleLine> = emptyList(),
     /** Set when the running server's own output listed a `restart` command. */
     val serverHasRestartCommand: Boolean = false,
+    val publicAddress: String? = null,
+    val tunnelState: TunnelState = TunnelState.OFF,
+    val tunnelDetail: String? = null,
 )
 
 object ServerProcessProtocol {
@@ -84,4 +97,7 @@ object ServerProcessProtocol {
     /** On a console line: it replaces the previous line (a world-generation progress update). */
     const val KEY_LINE_REPLACES_LAST = "lineReplacesLast"
     const val KEY_HAS_RESTART_COMMAND = "hasRestartCommand"
+    const val KEY_PUBLIC_ADDRESS = "publicAddress"
+    const val KEY_TUNNEL_STATE = "tunnelState"
+    const val KEY_TUNNEL_DETAIL = "tunnelDetail"
 }

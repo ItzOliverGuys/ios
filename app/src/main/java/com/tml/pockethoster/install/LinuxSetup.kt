@@ -14,6 +14,7 @@ enum class LinuxSetupStepId(val title: String) {
     RUNTIME(".NET 8 runtime (linux-arm64)"),
     DEPENDENCIES(".NET 8 dependencies for Debian 13"),
     MONO("Mono runtime for Terraria (Debian 13 packages)"),
+    FRP_CLIENT("frp tunnel client (frpc)"),
 }
 
 enum class LinuxSetupStatus { INSTALLED, NOT_INSTALLED, IN_PROGRESS, PAUSED, FAILED, UNAVAILABLE, WAITING }
@@ -93,6 +94,14 @@ object LinuxSetup {
             ?.filter { it.notInstallableReason == null && (it.channel ?: InstallationsOverview.channelOfVersion(it.version)) == CreateServerRequirements.RUNTIME_CHANNEL }
             ?.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
 
+    fun frpArtifact(catalog: List<CatalogEntry>?): RemoteArtifact? {
+        val list = catalog?.firstOrNull { it.component == ComponentId.FRP_CLIENT }?.artifacts
+            ?.filter { it.notInstallableReason == null }
+            .orEmpty()
+        return list.filter { !it.prerelease }.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
+            ?: list.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
+    }
+
     fun state(
         installed: List<InstalledComponent>,
         jobs: List<InstallJob>,
@@ -102,6 +111,8 @@ object LinuxSetup {
         catalog: List<CatalogEntry>?,
         /** True while a vanilla Terraria server exists: its Mono packages become a step too. */
         includeMono: Boolean = false,
+        /** True while any server enables Public IP hosting: frpc becomes a step too. */
+        includeFrp: Boolean = false,
     ): LinuxSetupState {
         val distro = archiveStep(
             LinuxSetupStepId.DISTRO,
@@ -124,9 +135,24 @@ object LinuxSetup {
         } else {
             null
         }
-        val catalogError = catalog?.filter { it.component == DISTRO || it.component == ComponentId.DOTNET_RUNTIME }
+        val frp = if (includeFrp) {
+            archiveStep(
+                LinuxSetupStepId.FRP_CLIENT,
+                CreateServerRequirements.state(ComponentId.FRP_CLIENT, installed, jobs),
+                jobs.filter { it.isArchive && it.component == ComponentId.FRP_CLIENT },
+                frpArtifact(catalog)?.sizeBytes,
+            )
+        } else {
+            null
+        }
+        val errorComponents = buildSet {
+            add(DISTRO)
+            add(ComponentId.DOTNET_RUNTIME)
+            if (includeFrp) add(ComponentId.FRP_CLIENT)
+        }
+        val catalogError = catalog?.filter { it.component in errorComponents }
             ?.mapNotNull { it.error }?.firstOrNull()
-        return LinuxSetupState(listOfNotNull(distro, runtime, deps, mono), catalogError)
+        return LinuxSetupState(listOfNotNull(distro, runtime, deps, mono, frp), catalogError)
     }
 
     private fun archiveStep(
@@ -213,6 +239,7 @@ object LinuxSetup {
         }
         archive(state.step(LinuxSetupStepId.DISTRO), distroArtifact(catalog))
         archive(state.step(LinuxSetupStepId.RUNTIME), runtimeArtifact(catalog))
+        state.steps.firstOrNull { it.id == LinuxSetupStepId.FRP_CLIENT }?.let { archive(it, frpArtifact(catalog)) }
         fun packages(step: LinuxSetupStep?, install: LinuxSetupAction) {
             when (step?.status) {
                 LinuxSetupStatus.NOT_INSTALLED -> actions += install

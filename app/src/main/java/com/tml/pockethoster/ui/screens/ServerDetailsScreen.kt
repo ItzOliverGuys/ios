@@ -337,6 +337,12 @@ private fun ServerDetailsContent(
                     label = stringResource(R.string.port_label),
                     value = server.world.port.toString(),
                 )
+                DetailRow(
+                    label = stringResource(R.string.public_ip_details_label),
+                    value = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+                        ?.let { stringResource(R.string.public_ip_enabled_value, it) }
+                        ?: stringResource(R.string.public_ip_disabled),
+                )
             }
             Button(
                 onClick = onEdit,

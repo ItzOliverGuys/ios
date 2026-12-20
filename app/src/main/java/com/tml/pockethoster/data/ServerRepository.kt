@@ -1,6 +1,8 @@
 package com.tml.pockethoster.data
 
+import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
+import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -96,6 +98,7 @@ class ServerRepository(
                 linuxEnvironment = draft.linuxEnvironment,
                 dotnetRuntime = draft.dotnetRuntime?.trim()?.takeIf { it.isNotEmpty() },
                 memoryLimitMb = draft.memoryLimitMb?.let(MemoryAllocation::clamp),
+                publicIp = draft.publicIp.let { if (it.enabled) it.ensureRemotePort() else it },
             )
             writeConfig(profileDir, server)
             // The server's own files folder starts empty; nothing is created inside it.
@@ -144,6 +147,7 @@ class ServerRepository(
             memoryLimitMb = existing.memoryLimitMb,
             password = existing.password,
             motd = existing.motd,
+            publicIp = existing.publicIp,
         )
 
         try {
@@ -206,6 +210,28 @@ class ServerRepository(
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         val updated = existing.copy(motd = trimmed)
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    /**
+     * Updates the server's Public IP (`frpc`) reverse tunnel configuration.
+     * @throws IllegalArgumentException when enabled with invalid relay host, port, or token.
+     */
+    fun setPublicIp(id: String, publicIp: PublicIpConfig): ServerConfig {
+        val normalized = if (publicIp.enabled) publicIp.ensureRemotePort() else publicIp
+        val issues = ServerConfigValidator.validatePublicIp(normalized)
+        require(issues.isEmpty()) { "Invalid Public IP configuration: ${issues.joinToString()}" }
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(publicIp = normalized)
         if (updated == existing) return existing
         try {
             writeConfig(profileDir, updated)
@@ -304,6 +330,14 @@ class ServerRepository(
             server.memoryLimitMb?.let { setProperty(KEY_MEMORY_LIMIT_MB, it.toString()) }
             server.password.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_PASSWORD, it) }
             server.motd.takeIf { it.isNotEmpty() }?.let { setProperty(KEY_MOTD, it) }
+            if (server.publicIp != PublicIpConfig()) {
+                setProperty(KEY_PUBLIC_IP_ENABLED, server.publicIp.enabled.toString())
+                setProperty(KEY_PUBLIC_IP_PRESET, server.publicIp.preset.storageKey)
+                setProperty(KEY_PUBLIC_IP_ADDR, server.publicIp.serverAddr)
+                setProperty(KEY_PUBLIC_IP_CONTROL_PORT, server.publicIp.serverPort.toString())
+                setProperty(KEY_PUBLIC_IP_TOKEN, server.publicIp.authToken)
+                server.publicIp.remotePort?.let { setProperty(KEY_PUBLIC_IP_REMOTE_PORT, it.toString()) }
+            }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -401,6 +435,27 @@ class ServerRepository(
             // Optional; an unusable value is treated as no message.
             motd = properties.getProperty(KEY_MOTD).orEmpty()
                 .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
+            publicIp = readPublicIp(properties),
+        )
+    }
+
+    private fun readPublicIp(properties: Properties): PublicIpConfig {
+        val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
+        val preset = FrpRelayPreset.fromStorageKey(properties.getProperty(KEY_PUBLIC_IP_PRESET))
+        val addr = properties.getProperty(KEY_PUBLIC_IP_ADDR) ?: preset.serverAddr
+        val controlPort = properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
+            ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
+            ?: preset.serverPort
+        val token = properties.getProperty(KEY_PUBLIC_IP_TOKEN) ?: preset.authToken
+        val remotePort = properties.getProperty(KEY_PUBLIC_IP_REMOTE_PORT)?.toIntOrNull()
+            ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
+        return PublicIpConfig(
+            enabled = enabled,
+            preset = preset,
+            serverAddr = addr,
+            serverPort = controlPort,
+            authToken = token,
+            remotePort = remotePort,
         )
     }
 
@@ -425,5 +480,11 @@ class ServerRepository(
         const val KEY_MEMORY_LIMIT_MB = "memoryLimitMb"
         const val KEY_PASSWORD = "password"
         const val KEY_MOTD = "motd"
+        const val KEY_PUBLIC_IP_ENABLED = "publicIpEnabled"
+        const val KEY_PUBLIC_IP_PRESET = "publicIpPreset"
+        const val KEY_PUBLIC_IP_ADDR = "publicIpAddr"
+        const val KEY_PUBLIC_IP_CONTROL_PORT = "publicIpControlPort"
+        const val KEY_PUBLIC_IP_TOKEN = "publicIpToken"
+        const val KEY_PUBLIC_IP_REMOTE_PORT = "publicIpRemotePort"
     }
 }

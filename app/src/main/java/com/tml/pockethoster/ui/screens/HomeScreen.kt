@@ -1,5 +1,8 @@
 package com.tml.pockethoster.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -22,10 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +50,7 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
+import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.ui.components.ServerCard
 import com.tml.pockethoster.ui.components.ServerCopyUi
 
@@ -85,7 +91,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { BrandHeader() }
-            item { ConnectionSelectorPlaceholder() }
+            item { ConnectionStatusCard(runStatus = runStatus, servers = servers.orEmpty()) }
             item { CommunityButtonPlaceholder() }
             notice?.let { text -> item(key = "created-notice") { CreatedNoticeCard(text, onDismissNotice) } }
             item { ServersSectionHeader(count = servers?.size ?: 0) }
@@ -185,7 +191,22 @@ private fun BrandHeader() {
 }
 
 @Composable
-private fun ConnectionSelectorPlaceholder() {
+private fun ConnectionStatusCard(runStatus: ServerRunStatus, servers: List<ServerConfig>) {
+    val context = LocalContext.current
+    val activeServer = runStatus.activeServerId?.let { id -> servers.firstOrNull { it.id == id } }
+    val isActive = activeServer != null && runStatus.state in ACTIVE_STATES
+    val copyAddress = runStatus.publicAddress?.takeIf { isActive && runStatus.tunnelState == TunnelState.CONNECTED }
+    val subtitle = when {
+        !isActive -> stringResource(R.string.connection_placeholder)
+        runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null ->
+            stringResource(R.string.connection_tunnel_ready, activeServer!!.name, runStatus.publicAddress)
+        runStatus.tunnelState == TunnelState.CONNECTING && runStatus.publicAddress != null ->
+            stringResource(R.string.connection_tunnel_connecting, activeServer!!.name, runStatus.publicAddress)
+        runStatus.tunnelState == TunnelState.ERROR ->
+            stringResource(R.string.connection_tunnel_error, activeServer!!.name, activeServer.world.port)
+        else ->
+            stringResource(R.string.connection_local_only, activeServer!!.world.port)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -203,7 +224,7 @@ private fun ConnectionSelectorPlaceholder() {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Outlined.Link,
+                        imageVector = if (copyAddress != null) Icons.Outlined.Public else Icons.Outlined.Link,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -219,16 +240,30 @@ private fun ConnectionSelectorPlaceholder() {
                     letterSpacing = 1.sp,
                 )
                 Text(
-                    text = stringResource(R.string.connection_placeholder),
+                    text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            )
+            if (copyAddress != null) {
+                IconButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("Public IP", copyAddress))
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.ss_public_ip_copied, copyAddress),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.ss_public_ip_copy),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
     }
 }

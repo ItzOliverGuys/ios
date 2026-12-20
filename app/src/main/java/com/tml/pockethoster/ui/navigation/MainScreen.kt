@@ -222,9 +222,10 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    // Mono for vanilla Terraria is required only while a Terraria server exists.
+    // Mono for vanilla Terraria is required only while a Terraria server exists; frpc only while a server enables Public IP.
     val hasVanillaServer = servers.orEmpty().any { it.software == ServerSoftware.TERRARIA }
-    val linuxSetup = remember(installs, catalog.entries, hasVanillaServer) {
+    val hasPublicIpServer = servers.orEmpty().any { it.publicIp.enabled }
+    val linuxSetup = remember(installs, catalog.entries, hasVanillaServer, hasPublicIpServer) {
         LinuxSetup.state(
             installed = installs.installed,
             jobs = installs.jobs,
@@ -233,6 +234,7 @@ fun MainScreen(
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
             includeMono = hasVanillaServer,
+            includeFrp = hasPublicIpServer,
         )
     }
 
@@ -715,6 +717,7 @@ fun MainScreen(
                         onBack = { selectedSettingsServerId = null },
                         modifier = Modifier.fillMaxSize(),
                         onOpenMods = { server -> openModsFor(server) },
+                        onOpenInstallations = { showInstallations = true },
                     )
                 }
 

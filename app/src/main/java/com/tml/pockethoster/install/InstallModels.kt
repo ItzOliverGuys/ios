@@ -6,6 +6,7 @@ enum class ComponentCategory(val title: String) {
     DOTNET_RUNTIME(".NET runtimes"),
     TERRARIA("Terraria"),
     TMODLOADER("tModLoader"),
+    NETWORKING("Public IP & Tunneling"),
 }
 
 /**
@@ -28,6 +29,7 @@ enum class ComponentId(
     DOTNET_RUNTIME("dotnet-runtime", ".NET Runtime", ComponentCategory.DOTNET_RUNTIME, true, "runtimes/dotnet", 2.8),
     TERRARIA_SERVER("terraria-server", "Terraria Dedicated Server", ComponentCategory.TERRARIA, true, "software/terraria", 2.5),
     TMODLOADER_SERVER("tmodloader-server", "tModLoader Dedicated Server", ComponentCategory.TMODLOADER, true, "software/tmodloader", 2.6),
+    FRP_CLIENT("frpc", "frp Tunnel Client (frpc)", ComponentCategory.NETWORKING, false, "linux/tools/frp", 2.5),
     ;
 
     companion object {

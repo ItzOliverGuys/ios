@@ -80,6 +80,7 @@ object ReadinessController {
                 runtimeNatives = runtimeNatives,
                 compatStatus = compatStatus,
                 compatReason = compatReason,
+                publicIpEnabled = server.publicIp.enabled,
                 nowMillis = System.currentTimeMillis(),
             ),
         )

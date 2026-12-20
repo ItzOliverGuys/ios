@@ -258,8 +258,47 @@ object TerrariaSource : CatalogSource {
 
 internal val GITHUB_HEADERS = mapOf("Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28")
 
+/**
+ * frp reverse-tunnel client (`frpc`) releases from `fatedier/frp` for Linux ARM64.
+ * Runs inside the server's PRoot environment to expose Terraria and tModLoader servers behind
+ * carrier-grade NAT via a public `frps` relay.
+ */
+object FrpSource : CatalogSource {
+    override val component = ComponentId.FRP_CLIENT
+    const val RELEASES = "https://api.github.com/repos/fatedier/frp/releases?per_page=15"
+    private val ASSET_NAME = Regex("""^frp_[^_]+_linux_arm64\.tar\.gz$""")
+
+    override fun fetch(http: HttpClient): List<RemoteArtifact> = parseReleases(http.getText(RELEASES, GITHUB_HEADERS))
+
+    fun parseReleases(json: String): List<RemoteArtifact> {
+        val releases = JSONArray(json)
+        return (0 until releases.length()).map { releases.getJSONObject(it) }
+            .filter { !it.optBoolean("draft") }
+            .mapNotNull { release ->
+                val assets = release.getJSONArray("assets")
+                val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
+                    .firstOrNull { ASSET_NAME.matches(it.getString("name")) } ?: return@mapNotNull null
+                val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }
+                RemoteArtifact(
+                    component = component,
+                    version = release.getString("tag_name").removePrefix("v"),
+                    architecture = "arm64",
+                    url = asset.getString("browser_download_url"),
+                    sizeBytes = asset.optLong("size").takeIf { it > 0 },
+                    checksum = digest?.let { Checksum.parse(ChecksumAlgorithm.SHA256, it.removePrefix("sha256:")) },
+                    format = ArchiveFormat.TAR_GZ,
+                    sourceName = "GitHub releases (fatedier/frp)",
+                    sourcePage = release.optString("html_url"),
+                    publishedAt = release.optString("published_at").ifBlank { null },
+                    prerelease = release.optBoolean("prerelease"),
+                    platformNote = "Static Linux ARM64 frpc binary, run inside PRoot alongside Terraria or tModLoader.",
+                )
+            }
+    }
+}
+
 object Catalog {
-    val sources: List<CatalogSource> = listOf(DebianSource, UbuntuSource, DotnetSource, TerrariaSource, TModLoaderSource)
+    val sources: List<CatalogSource> = listOf(DebianSource, UbuntuSource, DotnetSource, TerrariaSource, TModLoaderSource, FrpSource)
 
     fun fetchAll(http: HttpClient, sourceList: List<CatalogSource> = sources): List<CatalogEntry> =
         sourceList.map { source ->

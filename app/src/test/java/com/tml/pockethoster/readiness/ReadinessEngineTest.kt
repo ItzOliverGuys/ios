@@ -202,4 +202,17 @@ class ReadinessEngineTest {
     fun unsupportedCompatDataBlocks() {
         assertEquals(ReadinessState.UNSUPPORTED, ReadinessEngine.evaluate(input(compat = CompatStatus.UNSUPPORTED)).state)
     }
+
+    @Test
+    fun publicIpEnabledChecksFrpcInstallation() {
+        val missingFrp = ReadinessEngine.evaluate(input().copy(publicIpEnabled = true))
+        assertEquals(CheckStatus.MISSING, missingFrp.check("frpc").status)
+        assertEquals(ReadinessState.NEEDS_INSTALLATION, missingFrp.state)
+
+        val withFrp = ReadinessEngine.evaluate(
+            input(installed = everything + installed(ComponentId.FRP_CLIENT, "0.72.1")).copy(publicIpEnabled = true),
+        )
+        assertEquals(CheckStatus.PASSED, withFrp.check("frpc").status)
+        assertEquals(ReadinessState.UNVERIFIED, withFrp.state)
+    }
 }

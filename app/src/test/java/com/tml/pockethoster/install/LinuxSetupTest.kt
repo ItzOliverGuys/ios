@@ -193,4 +193,30 @@ class LinuxSetupTest {
         val s = LinuxSetup.state(emptyList(), emptyList(), emptyMap(), emptyList(), ProotAvailability.Available, catalog, includeMono = true)
         assertEquals(LinuxSetupStatus.WAITING, s.step(LinuxSetupStepId.MONO).status)
     }
+
+    @Test
+    fun frpClientIsAStepOnlyWhenAPublicIpServerExists() {
+        val frpCat = catalog + CatalogEntry(ComponentId.FRP_CLIENT, listOf(artifact(ComponentId.FRP_CLIENT, "0.72.1", 13L * 1024 * 1024)))
+        val without = LinuxSetup.state(listOf(debian, dotnet8), emptyList(), mapOf(ComponentId.DEBIAN_13 to allDeps), emptyList(), ProotAvailability.Available, frpCat, includeFrp = false)
+        assertTrue(without.allInstalled)
+        assertTrue(without.steps.none { it.id == LinuxSetupStepId.FRP_CLIENT })
+
+        val missing = LinuxSetup.state(listOf(debian, dotnet8), emptyList(), mapOf(ComponentId.DEBIAN_13 to allDeps), emptyList(), ProotAvailability.Available, frpCat, includeFrp = true)
+        assertFalse(missing.allInstalled)
+        assertEquals(LinuxSetupStatus.NOT_INSTALLED, missing.step(LinuxSetupStepId.FRP_CLIENT).status)
+        val actions = LinuxSetup.nextActions(missing, frpCat, retry = true)
+        assertEquals(1, actions.size)
+        assertEquals(ComponentId.FRP_CLIENT, (actions.single() as LinuxSetupAction.Install).artifact.component)
+
+        val ready = LinuxSetup.state(
+            listOf(debian, dotnet8, installed(ComponentId.FRP_CLIENT, "0.72.1")),
+            emptyList(),
+            mapOf(ComponentId.DEBIAN_13 to allDeps),
+            emptyList(),
+            ProotAvailability.Available,
+            frpCat,
+            includeFrp = true,
+        )
+        assertTrue(ready.allInstalled)
+    }
 }

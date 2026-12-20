@@ -94,6 +94,8 @@ data class ReadinessInput(
     /** From the recommendation engine (compatibility.json), shown alongside, never changed. */
     val compatStatus: CompatStatus,
     val compatReason: String?,
+    /** True when the profile enables Public IP hosting (`frpc`). */
+    val publicIpEnabled: Boolean = false,
     /** True only after a real server execution test on this device. None exists yet. */
     val serverExecutionVerified: Boolean = false,
     val nowMillis: Long,
@@ -168,6 +170,26 @@ object ReadinessEngine {
         checks += when (val p = input.proot) {
             ProotAvailability.Available -> ReadinessCheck("proot", "PRoot", CheckStatus.PASSED, "Bundled PRoot (arm64) is present.")
             is ProotAvailability.Unavailable -> ReadinessCheck("proot", "PRoot", if (arm64 && !p.unsupportedAbi) CheckStatus.FAILED else CheckStatus.UNSUPPORTED, p.reason)
+        }
+
+        // Public IP tunnel client (only checked when Public IP hosting is enabled on the profile)
+        if (input.publicIpEnabled) {
+            val frpcInstalled = input.installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
+            checks += if (frpcInstalled != null) {
+                ReadinessCheck(
+                    "frpc",
+                    "Public IP tunnel (frpc)",
+                    CheckStatus.PASSED,
+                    "Installed (${frpcInstalled.version}, ${frpcInstalled.architecture}).",
+                )
+            } else {
+                ReadinessCheck(
+                    "frpc",
+                    "Public IP tunnel (frpc)",
+                    CheckStatus.MISSING,
+                    "Public IP is enabled, but frpc is not installed. Install it in Profile → Installations.",
+                )
+            }
         }
 
         // Runtime and its packages

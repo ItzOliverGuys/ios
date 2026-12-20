@@ -24,17 +24,24 @@ import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.domain.LinuxEnvironment
+import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
 import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
+import com.tml.pockethoster.linux.FrpClientLocator
+import com.tml.pockethoster.linux.FrpLinuxLaunch
+import com.tml.pockethoster.linux.FrpLogEvent
+import com.tml.pockethoster.linux.FrpLogParser
 import com.tml.pockethoster.linux.HideAndroidShim
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.linux.ProotEnvironment
 import com.tml.pockethoster.linux.ProotRunner
+import com.tml.pockethoster.linux.RootfsPreparer
 import com.tml.pockethoster.linux.TmlLinuxLaunch
 import com.tml.pockethoster.linux.TerrariaLinuxLaunch
 import com.tml.pockethoster.linux.DependencySetId
@@ -85,6 +92,8 @@ class ServerHostService : Service() {
 
     @Volatile private var process: Process? = null
     @Volatile private var processPid: Int? = null
+    @Volatile private var frpProcess: Process? = null
+    @Volatile private var frpPid: Int? = null
     @Volatile private var stdin: Writer? = null
     @Volatile private var currentState: ServerRunState = ServerRunState.STOPPED
     @Volatile private var activeServerId: String? = null
@@ -95,6 +104,9 @@ class ServerHostService : Service() {
     @Volatile private var hasRestartCommand: Boolean = false
     @Volatile private var activePort: Int = 0
     @Volatile private var activeSoftware: ServerSoftware = ServerSoftware.TMODLOADER
+    @Volatile private var publicAddress: String? = null
+    @Volatile private var tunnelState: TunnelState = TunnelState.OFF
+    @Volatile private var tunnelDetail: String? = null
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -166,6 +178,9 @@ class ServerHostService : Service() {
         startedAtMillis = System.currentTimeMillis()
         lastExitCode = null
         hasRestartCommand = false
+        publicAddress = null
+        tunnelState = TunnelState.OFF
+        tunnelDetail = null
         forceStopped.set(false)
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
@@ -206,6 +221,9 @@ class ServerHostService : Service() {
                     startedAtMillis = System.currentTimeMillis()
                     lastExitCode = null
                     hasRestartCommand = false
+                    publicAddress = null
+                    tunnelState = TunnelState.OFF
+                    tunnelDetail = null
                     closeSessionWriter(exit, "Restarted")
                     synchronized(consoleLock) { consoleRing.clear() }
                     openSessionWriter(ServerRuntimePaths.logsDir(filesDir, serverId))
@@ -301,6 +319,8 @@ class ServerHostService : Service() {
         val totalRam = LinuxTools.totalRam(this)
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
         val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb)
+        val frpSetup = prepareFrpTunnel(server, environment, installed)
+        if (server.publicIp.enabled && frpSetup == null) return null
         appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
         appendLine(
             "$APP RAM allocation: ${MemoryAllocation.label(memoryMb)} " +
@@ -331,12 +351,14 @@ class ServerHostService : Service() {
         writePidFile(processPid)
         updateState(ServerRunState.STARTING, "Starting tModLoader…")
         updateNotification(server.name, "Starting · port ${server.world.port}")
+        frpSetup?.let { startFrpTunnel(it) }
 
         val outPump = pump(started.inputStream, isError = false)
         val errPump = pump(started.errorStream, isError = true)
         val exit = started.waitFor()
         outPump.join(3_000)
         errPump.join(3_000)
+        stopFrpTunnel()
         killProcessTree()
         process = null
         processPid = null
@@ -406,6 +428,9 @@ class ServerHostService : Service() {
         val totalRam = LinuxTools.totalRam(this)
         val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam)
         val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb)
+        val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
+        val frpSetup = prepareFrpTunnel(server, environment, installedAll)
+        if (server.publicIp.enabled && frpSetup == null) return null
         appendLine(
             "$APP ${distro.displayName} · Mono ${mono?.version ?: "?"} (${mono?.architecture ?: "?"}) · Terraria ${terraria.version} · ${environment.rootfs.name}",
             isError = false,
@@ -442,12 +467,14 @@ class ServerHostService : Service() {
         writePidFile(processPid)
         updateState(ServerRunState.STARTING, if (worldExists) "Starting Terraria…" else "Generating the world…")
         updateNotification(server.name, "Starting · port ${server.world.port}")
+        frpSetup?.let { startFrpTunnel(it) }
 
         val outPump = pump(started.inputStream, isError = false)
         val errPump = pump(started.errorStream, isError = true)
         val exit = started.waitFor()
         outPump.join(3_000)
         errPump.join(3_000)
+        stopFrpTunnel()
         killProcessTree()
         process = null
         processPid = null
@@ -531,8 +558,13 @@ class ServerHostService : Service() {
                         ConsoleOutput.isServerStartedLine(line)
                     }
                     if (ready && currentState == ServerRunState.STARTING) {
-                        updateState(ServerRunState.RUNNING, "Running on port $activePort")
-                        updateNotification(activeServerName ?: "Server", "Running · port $activePort")
+                        val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
+                            "Running · $publicAddress"
+                        } else {
+                            "Running on port $activePort"
+                        }
+                        updateState(ServerRunState.RUNNING, runningDetail)
+                        updateNotification(activeServerName ?: "Server", runningDetail)
                     }
                     if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
                         hasRestartCommand = true
@@ -611,9 +643,127 @@ class ServerHostService : Service() {
         killProcessTree()
     }
 
-    private fun killProcessTree() {
-        val proc = process
-        val pid = processPid
+    private data class PreparedFrpTunnel(
+        val server: ServerConfig,
+        val endpoint: String,
+        val environment: ProotEnvironment,
+        val configDir: File,
+        val invocation: com.tml.pockethoster.linux.ProotInvocation,
+    )
+
+    private fun prepareFrpTunnel(
+        server: ServerConfig,
+        environment: ProotEnvironment,
+        installed: List<com.tml.pockethoster.install.InstalledComponent>,
+    ): PreparedFrpTunnel? {
+        if (!server.publicIp.enabled) {
+            publicAddress = null
+            tunnelState = TunnelState.OFF
+            tunnelDetail = null
+            return null
+        }
+        val issues = ServerConfigValidator.validatePublicIp(server.publicIp)
+        val endpoint = server.publicIp.publicEndpoint()
+        if (issues.isNotEmpty() || endpoint == null) {
+            fail("Public IP configuration is incomplete or invalid. Check Server settings → Network.")
+            return null
+        }
+        val frpInstall = installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
+        if (frpInstall == null) {
+            fail("frp tunnel client (frpc) is not installed. Install it in Profile → Installations or Server settings → Network.")
+            return null
+        }
+        val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))
+        if (frpcBinary == null) {
+            fail("frpc binary was not found in the installed frp folder. Reinstall frpc in Profile → Installations.")
+            return null
+        }
+        runCatching { RootfsPreparer.prepare(environment.rootfs) }
+        val configDir = File(filesDir, "linux/run/frp-${server.id}").apply { mkdirs() }
+        val configFile = File(configDir, FrpLinuxLaunch.CONFIG_FILE)
+        configFile.writeText(FrpLinuxLaunch.buildConfigToml(server), Charsets.UTF_8)
+        val invocation = FrpLinuxLaunch.build(environment, frpcBinary, configDir)
+        publicAddress = endpoint
+        tunnelState = TunnelState.CONNECTING
+        tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
+        return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
+    }
+
+    private fun startFrpTunnel(prepared: PreparedFrpTunnel) {
+        appendLine("$APP Public IP tunnel (frpc): connecting to ${prepared.server.publicIp.effectiveAddr()}:${prepared.server.publicIp.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
+        prepared.environment.tmpDir.mkdirs()
+        val builder = ProcessBuilder(prepared.invocation.argv).directory(prepared.environment.tmpDir)
+        builder.environment().clear()
+        builder.environment().putAll(prepared.invocation.processEnv)
+        builder.redirectErrorStream(true)
+        val started = try {
+            builder.start()
+        } catch (e: Exception) {
+            tunnelState = TunnelState.ERROR
+            tunnelDetail = "Could not start frpc: ${e.message ?: e.javaClass.simpleName}"
+            appendLine("$APP $tunnelDetail", isError = true)
+            updateState(currentState, statusDetail)
+            return
+        }
+        frpProcess = started
+        frpPid = pidOf(started)
+        writePidFile(frpPid, frpPidFile())
+        runCatching { started.outputStream.close() }
+        updateState(currentState, statusDetail)
+
+        Thread({
+            runCatching {
+                started.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { raw ->
+                        val line = FrpLogParser.stripAnsi(raw).trim()
+                        if (line.isEmpty()) return@forEach
+                        val event = FrpLogParser.parse(line)
+                        appendLine("[frpc] $line", isError = event is FrpLogEvent.Error)
+                        when (event) {
+                            FrpLogEvent.LoggedIn -> {
+                                tunnelState = TunnelState.CONNECTING
+                                tunnelDetail = "Logged in to relay, binding port ${prepared.server.publicIp.remotePort}…"
+                                updateState(currentState, statusDetail)
+                            }
+                            FrpLogEvent.ProxyStarted -> {
+                                tunnelState = TunnelState.CONNECTED
+                                tunnelDetail = "Public IP active: ${prepared.endpoint}"
+                                appendLine("$APP Public IP active! Players can join via IP: ${prepared.endpoint}", isError = false)
+                                val nextDetail = if (currentState == ServerRunState.RUNNING) "Running · ${prepared.endpoint}" else statusDetail
+                                updateState(currentState, nextDetail)
+                                if (currentState == ServerRunState.RUNNING) {
+                                    updateNotification(activeServerName ?: "Server", "Running · ${prepared.endpoint}")
+                                }
+                            }
+                            is FrpLogEvent.Error -> {
+                                tunnelState = TunnelState.ERROR
+                                tunnelDetail = event.detail
+                                appendLine("$APP Tunnel error: ${event.detail}", isError = true)
+                                updateState(currentState, statusDetail)
+                            }
+                            null -> Unit
+                        }
+                    }
+                }
+            }
+        }, "frpc-output").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopFrpTunnel() {
+        killProcessWithPid(frpProcess, frpPid)
+        frpProcess = null
+        frpPid = null
+        frpPidFile().delete()
+        if (tunnelState != TunnelState.OFF) {
+            tunnelState = TunnelState.OFF
+            tunnelDetail = null
+        }
+    }
+
+    private fun killProcessWithPid(proc: Process?, pid: Int?) {
         if (pid != null) {
             val tree = runCatching { ProcessTree.descendants(pid, ProcessTree.snapshot()) }.getOrDefault(emptyList())
             tree.forEach { runCatching { android.os.Process.sendSignal(it, SIGKILL) } }
@@ -625,26 +775,34 @@ class ServerHostService : Service() {
         }
     }
 
+    private fun killProcessTree() {
+        killProcessWithPid(process, processPid)
+        killProcessWithPid(frpProcess, frpPid)
+    }
+
     /** A server left running by a host process Android killed would hold the port: end it. */
     private fun killLeftoverFromPidFile() {
-        val file = pidFile()
-        val pid = runCatching { file.readText().trim().toInt() }.getOrNull() ?: return
-        val cmd = ProcessTree.commandLine(pid)
-        if (cmd != null && cmd.contains(ProotRunner.PROOT_LIB)) {
-            appendLine("$APP Ending a server left running by an earlier session (pid $pid).", isError = false)
-            ProcessTree.descendants(pid, ProcessTree.snapshot()).forEach { runCatching { android.os.Process.sendSignal(it, SIGKILL) } }
-            runCatching { android.os.Process.sendSignal(pid, SIGKILL) }
+        listOf(pidFile(), frpPidFile()).forEach { file ->
+            val pid = runCatching { file.readText().trim().toInt() }.getOrNull() ?: return@forEach
+            val cmd = ProcessTree.commandLine(pid)
+            if (cmd != null && cmd.contains(ProotRunner.PROOT_LIB)) {
+                appendLine("$APP Ending a leftover process from an earlier session (pid $pid).", isError = false)
+                ProcessTree.descendants(pid, ProcessTree.snapshot()).forEach { runCatching { android.os.Process.sendSignal(it, SIGKILL) } }
+                runCatching { android.os.Process.sendSignal(pid, SIGKILL) }
+            }
+            file.delete()
         }
-        file.delete()
     }
 
     private fun pidFile(): File = File(filesDir, "linux/run/server.pid")
 
-    private fun writePidFile(pid: Int?) {
+    private fun frpPidFile(): File = File(filesDir, "linux/run/frp.pid")
+
+    private fun writePidFile(pid: Int?, file: File = pidFile()) {
         pid ?: return
         runCatching {
-            pidFile().parentFile?.mkdirs()
-            pidFile().writeText(pid.toString())
+            file.parentFile?.mkdirs()
+            file.writeText(pid.toString())
         }
     }
 
@@ -698,6 +856,9 @@ class ServerHostService : Service() {
         putBoolean(ServerProcessProtocol.KEY_HAS_EXIT_CODE, lastExitCode != null)
         lastExitCode?.let { putInt(ServerProcessProtocol.KEY_EXIT_CODE, it) }
         putBoolean(ServerProcessProtocol.KEY_HAS_RESTART_COMMAND, hasRestartCommand)
+        putString(ServerProcessProtocol.KEY_PUBLIC_ADDRESS, publicAddress)
+        putString(ServerProcessProtocol.KEY_TUNNEL_STATE, tunnelState.name)
+        putString(ServerProcessProtocol.KEY_TUNNEL_DETAIL, tunnelDetail)
     }
 
     private fun updateState(newState: ServerRunState, detail: String?) {

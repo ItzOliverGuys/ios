@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,7 +70,10 @@ import com.tml.pockethoster.compat.RecommendationEngine
 import com.tml.pockethoster.compat.RecommendationInput
 import com.tml.pockethoster.compat.RequiredComponent
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
+import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -123,6 +128,9 @@ fun CreateServerScreen(
     var seed by rememberSaveable { mutableStateOf("") }
     var maxPlayersText by rememberSaveable { mutableStateOf("8") }
     var portText by rememberSaveable { mutableStateOf("7777") }
+    var publicIpEnabled by rememberSaveable { mutableStateOf(false) }
+    var publicIpPreset by rememberSaveable { mutableStateOf(FrpRelayPreset.FREEFRP) }
+    var publicIpRemotePort by rememberSaveable { mutableStateOf<Int?>(null) }
     // RAM allocation: Automatic (nothing saved) until the user turns it off and picks a value.
     var memoryAutomatic by rememberSaveable { mutableStateOf(true) }
     var memoryChosenMb by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -205,6 +213,15 @@ fun CreateServerScreen(
         return
     }
 
+    fun currentPublicIpConfig(): PublicIpConfig = PublicIpConfig(
+        enabled = publicIpEnabled,
+        preset = publicIpPreset,
+        serverAddr = publicIpPreset.serverAddr,
+        serverPort = publicIpPreset.serverPort,
+        authToken = publicIpPreset.authToken,
+        remotePort = publicIpRemotePort,
+    )
+
     fun draftOrNull(): ServerDraft? {
         val maxPlayers = maxPlayersText.trim().toIntOrNull() ?: return null
         val port = portText.trim().toIntOrNull() ?: return null
@@ -221,6 +238,7 @@ fun CreateServerScreen(
             linuxEnvironment = linux,
             dotnetRuntime = dotnetRuntime,
             memoryLimitMb = if (memoryAutomatic) null else memoryChosenMb?.let(MemoryAllocation::clamp),
+            publicIp = currentPublicIpConfig(),
         )
     }
 
@@ -363,6 +381,22 @@ fun CreateServerScreen(
                             portText = it
                             showErrors = false
                         },
+                        publicIpEnabled = publicIpEnabled,
+                        onPublicIpEnabledChange = { enabled ->
+                            publicIpEnabled = enabled
+                            if (enabled && publicIpRemotePort == null) {
+                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(publicIpPreset.portRange)
+                            }
+                        },
+                        publicIpPreset = publicIpPreset,
+                        onPublicIpPresetChange = { preset ->
+                            publicIpPreset = preset
+                            val rp = publicIpRemotePort
+                            if (rp == null || rp !in preset.portRange) {
+                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(preset.portRange)
+                            }
+                        },
+                        publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         showErrors = showErrors,
                     )
                     else -> ReviewStep(
@@ -378,6 +412,7 @@ fun CreateServerScreen(
                         seed = seed.trim(),
                         maxPlayers = maxPlayersText.trim().toIntOrNull() ?: 0,
                         port = portText.trim().toIntOrNull() ?: 0,
+                        publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         onEditStep = {
                             step = it
                             showErrors = false
@@ -706,6 +741,12 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MAX_MOTD_LENGTH,
     )
     ValidationIssue.MOTD_INVALID -> stringResource(R.string.error_motd_invalid)
+    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(R.string.error_frp_addr_required)
+    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(R.string.error_frp_addr_invalid)
+    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
+    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
+    -> stringResource(R.string.error_frp_port)
+    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(R.string.error_frp_token_invalid)
 }
 
 @Composable
@@ -996,6 +1037,11 @@ private fun WorldStep(
     onMaxPlayersChange: (String) -> Unit,
     portText: String,
     onPortChange: (String) -> Unit,
+    publicIpEnabled: Boolean,
+    onPublicIpEnabledChange: (Boolean) -> Unit,
+    publicIpPreset: FrpRelayPreset,
+    onPublicIpPresetChange: (FrpRelayPreset) -> Unit,
+    publicIpEndpoint: String?,
     showErrors: Boolean,
 ) {
     val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
@@ -1101,6 +1147,67 @@ private fun WorldStep(
             modifier = Modifier.weight(1f),
         )
     }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.create_public_ip_toggle),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.create_public_ip_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = publicIpEnabled,
+                    onCheckedChange = onPublicIpEnabledChange,
+                )
+            }
+            if (publicIpEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.WO25).forEach { preset ->
+                        FilterChip(
+                            selected = publicIpPreset == preset,
+                            onClick = { onPublicIpPresetChange(preset) },
+                            label = {
+                                Text(
+                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "frp.wo25.net",
+                                )
+                            },
+                        )
+                    }
+                }
+                publicIpEndpoint?.let { endpoint ->
+                    Text(
+                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1117,6 +1224,7 @@ private fun ReviewStep(
     seed: String,
     maxPlayers: Int,
     port: Int,
+    publicIpEndpoint: String?,
     onEditStep: (Int) -> Unit,
 ) {
     StepHeading(
@@ -1166,6 +1274,10 @@ private fun ReviewStep(
         )
         ReviewRow(stringResource(R.string.max_players_label), maxPlayers.toString())
         ReviewRow(stringResource(R.string.port_label), port.toString())
+        ReviewRow(
+            stringResource(R.string.public_ip_details_label),
+            publicIpEndpoint ?: stringResource(R.string.public_ip_disabled),
+        )
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),

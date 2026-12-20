@@ -2,6 +2,7 @@ package com.tml.pockethoster.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -78,6 +80,7 @@ import com.tml.pockethoster.service.ConsoleCommands
 import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
+import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ServerRunButtons
 import kotlinx.coroutines.Dispatchers
@@ -275,6 +278,74 @@ fun ConsoleScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
+            val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {
+                runStatus.publicAddress
+            } else {
+                server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+            }
+            if (publicEndpoint != null) {
+                val tunnelColor = when {
+                    !isThisServerActive -> MaterialTheme.colorScheme.onSurfaceVariant
+                    runStatus.tunnelState == TunnelState.CONNECTED -> MaterialTheme.colorScheme.primary
+                    runStatus.tunnelState == TunnelState.ERROR -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                val tunnelText = when {
+                    !isThisServerActive -> "Public IP configured: $publicEndpoint"
+                    runStatus.tunnelState == TunnelState.CONNECTED -> "Public IP active: $publicEndpoint"
+                    runStatus.tunnelState == TunnelState.ERROR -> runStatus.tunnelDetail ?: "Tunnel error ($publicEndpoint)"
+                    runStatus.tunnelState == TunnelState.CONNECTING -> runStatus.tunnelDetail ?: "Connecting $publicEndpoint…"
+                    else -> "Public IP: $publicEndpoint"
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = tunnelColor,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = tunnelText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tunnelColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                cm?.setPrimaryClip(ClipData.newPlainText("Public IP", publicEndpoint))
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.ss_public_ip_copied, publicEndpoint),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = stringResource(R.string.ss_public_ip_copy),
+                                modifier = Modifier.size(15.dp),
+                                tint = tunnelColor,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
             // Per-server saved sessions strip + Copy / Delete actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -387,6 +458,7 @@ fun ConsoleScreen(
                                     line.text.startsWith("> ") -> Color(0xFFB4F04A)
                                     line.text.startsWith(ConsoleCommands.APP_PREFIX) ||
                                         line.text.startsWith("[Hoster]") -> Color(0xFF80D8FF)
+                                    line.text.startsWith("[frpc]") -> Color(0xFF9CCC65)
                                     else -> Color(0xFFE3ECE0)
                                 }
                                 val formatted = if (line.timestamp.isNotEmpty()) {
