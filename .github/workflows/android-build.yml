@@ -348,13 +348,17 @@ jobs:
           ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }}
 
       - name: Decode persistent release keystore (when configured in secrets)
-        if: (matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a') && secrets.RELEASE_KEYSTORE_B64 != ''
+        if: matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a'
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
         run: |
-          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release-signing.jks"
-          chmod 600 "$RUNNER_TEMP/release-signing.jks"
-          echo "POCKETHOSTER_KEYSTORE_PATH=$RUNNER_TEMP/release-signing.jks" >> "$GITHUB_ENV"
+          if [ -n "${RELEASE_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release-signing.jks"
+            chmod 600 "$RUNNER_TEMP/release-signing.jks"
+            echo "POCKETHOSTER_KEYSTORE_PATH=$RUNNER_TEMP/release-signing.jks" >> "$GITHUB_ENV"
+          else
+            echo "No RELEASE_KEYSTORE_B64 secret configured; release APK will use debug signing."
+          fi
 
       - name: Build smooth ${{ matrix.abi }} Release APK (non-debuggable, fast Compose)
         if: matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a'
