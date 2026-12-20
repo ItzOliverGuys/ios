@@ -67,6 +67,13 @@ The settings icon on a server card opens that server's dedicated settings screen
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
 
+### Public IP (frp relay) and the single port
+
+- A server has **one port** (`WorldSettings.port`). The game listens on it, and with Public IP on, `frpc` asks the relay to open the same number, so players join `<relay>:<port>` and Wi-Fi players `<phone IP>:<port>`. `PublicIpConfig.remotePort` only mirrors it; `UnifiedPort.reconcile` folds the separate public port older profiles saved into the single port on load (the saved public port wins when the relay accepts it).
+- Shared relays only open a range of ports (freefrp.com 10000–60000, freefrp.net 10001–50000), so with one of them selected the port must be in that range (`ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE`). A custom relay accepts any port; its own `allowPorts` decides.
+- Custom relay input is cleaned before it is saved or written to `frpc.toml` (`RelayAddress`): `frp://host:7100/` or `host:7100` becomes host + control port 7100, and a token pasted with quotes or spaces is trimmed. Picking Custom never carries over a shared relay's address or token.
+- The `frp.wo25.net` preset was removed: that relay only serves ports its owner authorized. Profiles saved with it load as freefrp.com with freefrp.com's own address, control port and token.
+
 ## Private storage and the system file picker
 
 The app requests no storage permissions (no `MANAGE_EXTERNAL_STORAGE`, no legacy storage access, no root). Everything lives in private app storage:
