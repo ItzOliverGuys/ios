@@ -813,7 +813,11 @@ private fun BasicInfoStep(
             state = state,
             runtimeHint = runtimeHint,
             installsLoaded = installsLoaded,
-            onSelect = { onSoftwareChange(option) },
+            onSelect = {
+                onSoftwareChange(option)
+                // Picking a server whose runtime (Mono / .NET 8) is missing goes straight to Installations.
+                if (runtimeHint != null) onOpenInstallations()
+            },
             onOpenInstallations = onOpenInstallations,
         )
     }

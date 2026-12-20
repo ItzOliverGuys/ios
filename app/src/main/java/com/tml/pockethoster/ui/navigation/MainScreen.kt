@@ -222,8 +222,9 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    // First launch only sets up Debian 13 and what Linux + Steam Workshop need (.NET 8 + deps).
-    // Mono for Terraria and frpc for Public IP are added in Installations with no second popup.
+    // First launch only sets up Debian 13 and the packages Linux + Steam Workshop need. Picking
+    // Terraria or tModLoader in Create sends the user to Installations for Mono or .NET 8, and
+    // frpc for Public IP is added there too, with no second popup.
     val linuxSetup = remember(installs, catalog.entries) {
         LinuxSetup.state(
             installed = installs.installed,
@@ -232,6 +233,7 @@ fun MainScreen(
             records = installs.dependencyRecords,
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
+            includeRuntime = false,
         )
     }
 
@@ -435,8 +437,8 @@ fun MainScreen(
         }
     }
 
-    // Launch-time "Install required components" dialog for Debian 13 and what Linux + Workshop
-    // need (.NET 8 runtime and dependencies). It never re-pops for Mono or frpc.
+    // Launch-time "Install required components" dialog for Debian 13 and the packages Linux +
+    // Workshop need. It never re-pops for .NET 8, Mono or frpc (those live in Installations).
     val linuxDialogShowing = !showInstallations &&
         LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)
     if (linuxDialogShowing) {
