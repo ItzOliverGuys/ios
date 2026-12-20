@@ -212,3 +212,7 @@ A Terraria (vanilla) server runs `TerrariaServer.exe` from the official terraria
 - **Per-server copy:** like tModLoader, Create (or the first Start) copies the installed files into the server's own folder, which holds nothing else from the package.
 - **Launch:** `mono TerrariaServer.exe -nogns -config /srv/server/serverconfig.txt` from the server folder, no LD_PRELOAD, `MONO_GC_PARAMS=max-heap-size=<RAM allocation>m`. `serverconfig.txt` is generated from the server's settings (world path, autocreate size, world name, difficulty, seed, max players, port, password, message of the day), so the world is created on the first Start. The server counts as running at "Listening on port …"; Stop sends `exit` (the world is saved).
 - Mods, Workshop and the mod dependency check are hidden for Terraria servers.
+
+## License
+
+tML Pocket Hoster is licensed under the GNU General Public License v3.0, the same license as [tML Pocket Launcher](https://github.com/FireworkSky/tML-Pocket-Launcher). See [LICENSE](LICENSE).
