@@ -328,9 +328,11 @@ class ServerHostService : Service() {
         val frpSetup = prepareFrpTunnel(server, environment, installed)
         if (server.publicIp.enabled && frpSetup == null && !frpSkipped) return null
         appendLine("$APP ${distro.displayName} · .NET ${dotnet.version} · ${environment.rootfs.name}", isError = false)
+        val gcConserve = TmlLinuxLaunch.gcConserveMemoryLevel(totalRam, is32Bit = is32Bit)
         appendLine(
             "$APP RAM allocation: ${MemoryAllocation.label(memoryMb)} " +
-                "(${if (server.memoryLimitMb == null) "automatic" else "set in Server settings"}; GC heap limit ${MemoryAllocation.hex(memoryMb)})" +
+                "(${if (server.memoryLimitMb == null) "automatic" else "set in Server settings"}; GC heap limit ${MemoryAllocation.hex(memoryMb)}, " +
+                "conserve=$gcConserve, highMem=75%, PGO=off, glibcArenas=2)" +
                 (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
             isError = false,
         )

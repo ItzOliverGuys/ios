@@ -38,4 +38,16 @@ class WorkshopBridgeLaunchTest {
             base, File("/d"), File("/b"), File("/files/workshop-ipc"), File("/dl"), File("/elsewhere/workshop.sock"), "s", null,
         )
     }
+
+    @Test
+    fun bridgeUsesTightFixedMemoryCapAndConservationFlags() {
+        val env64 = WorkshopBridgeLaunch.guestEnv(totalRamBytes = 12L * 1024 * 1024 * 1024, is32Bit = false)
+        assertEquals("0xc000000", env64["DOTNET_GCHeapHardLimit"])
+        assertEquals("9", env64["DOTNET_GCConserveMemory"])
+        assertEquals("0", env64["DOTNET_TieredPGO"])
+        assertEquals("2", env64["MALLOC_ARENA_MAX"])
+
+        val env32 = WorkshopBridgeLaunch.guestEnv(totalRamBytes = 4L * 1024 * 1024 * 1024, is32Bit = true)
+        assertEquals("0xa000000", env32["DOTNET_GCHeapHardLimit"])
+    }
 }

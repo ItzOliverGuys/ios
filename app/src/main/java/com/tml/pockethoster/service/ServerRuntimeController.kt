@@ -12,6 +12,10 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import androidx.core.content.ContextCompat
+import com.tml.pockethoster.runtime.WorkshopBridgeClient
+import com.tml.pockethoster.runtime.WorkshopImageLoader
+import com.tml.pockethoster.runtime.WorkshopQueryCache
+import com.tml.pockethoster.ui.components.ModIconCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,9 +35,6 @@ class ServerRuntimeController(private val appContext: Context) {
 
     private val _consoleLines = MutableStateFlow<List<ConsoleLine>>(emptyList())
     val consoleLines: StateFlow<List<ConsoleLine>> = _consoleLines.asStateFlow()
-
-    private val _snapshot = MutableStateFlow(ServerRuntimeSnapshot())
-    val snapshot: StateFlow<ServerRuntimeSnapshot> = _snapshot.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingLines = ArrayDeque<Pair<ConsoleLine, Boolean>>()
@@ -83,7 +84,6 @@ class ServerRuntimeController(private val appContext: Context) {
                     tunnelDetail = null,
                 )
                 _status.value = updated
-                syncSnapshot(updated, _consoleLines.value)
             }
         }
     }
@@ -107,6 +107,12 @@ class ServerRuntimeController(private val appContext: Context) {
     }
 
     fun startServer(serverId: String, serverName: String, notice: String? = null) {
+        // Reclaim UI bitmap/query caches and shut down :workshop before loading heavy mods.
+        ModIconCache.clear()
+        WorkshopImageLoader.clearMemoryCache()
+        WorkshopQueryCache.clearMemoryCache()
+        WorkshopBridgeClient.stopBridge(appContext)
+
         pendingLines.clear()
         mainHandler.removeCallbacks(flushLinesRunnable)
         flushScheduled = false
@@ -130,7 +136,6 @@ class ServerRuntimeController(private val appContext: Context) {
         )
         _status.value = initialStatus
         _consoleLines.value = initialLines
-        syncSnapshot(initialStatus, initialLines)
 
         val startIntent = Intent(appContext, ServerHostService::class.java).apply {
             action = ServerProcessProtocol.ACTION_START_SERVER
@@ -146,7 +151,6 @@ class ServerRuntimeController(private val appContext: Context) {
             val errLines = (initialLines + ConsoleLine(nowStamp(), "${ConsoleCommands.APP_PREFIX} $message", true)).takeLast(MAX_UI_LINES)
             _status.value = errStatus
             _consoleLines.value = errLines
-            syncSnapshot(errStatus, errLines)
             return
         }
         appContext.bindService(
@@ -180,7 +184,6 @@ class ServerRuntimeController(private val appContext: Context) {
         flushPendingConsoleLines()
         val updated = (_consoleLines.value + ConsoleLine(nowStamp(), text, isError)).takeLast(MAX_UI_LINES)
         _consoleLines.value = updated
-        syncSnapshot(_status.value, updated)
     }
 
     fun sendCommand(command: String) {
@@ -195,7 +198,6 @@ class ServerRuntimeController(private val appContext: Context) {
     fun clearLocalConsole() {
         pendingLines.clear()
         _consoleLines.value = emptyList()
-        syncSnapshot(_status.value, emptyList())
     }
 
     private fun nowStamp(): String =
@@ -248,7 +250,6 @@ class ServerRuntimeController(private val appContext: Context) {
         )
         _status.value = nextStatus
         _consoleLines.value = entries
-        syncSnapshot(nextStatus, entries)
     }
 
     private fun applyStateUpdate(data: Bundle) {
@@ -274,7 +275,6 @@ class ServerRuntimeController(private val appContext: Context) {
             tunnelDetail = data.getString(ServerProcessProtocol.KEY_TUNNEL_DETAIL),
         )
         _status.value = nextStatus
-        syncSnapshot(nextStatus, _consoleLines.value)
     }
 
     private fun enqueueConsoleLine(data: Bundle) {
@@ -304,24 +304,6 @@ class ServerRuntimeController(private val appContext: Context) {
         }
         val trimmed = if (mutable.size > MAX_UI_LINES) mutable.takeLast(MAX_UI_LINES) else mutable
         _consoleLines.value = trimmed
-        syncSnapshot(_status.value, trimmed)
-    }
-
-    private fun syncSnapshot(s: ServerRunStatus, lines: List<ConsoleLine>) {
-        _snapshot.value = ServerRuntimeSnapshot(
-            activeServerId = s.activeServerId,
-            activeServerName = s.activeServerName,
-            activeSessionId = s.activeSessionId,
-            state = s.state,
-            statusDetail = s.statusDetail,
-            startedAtMillis = s.startedAtMillis,
-            lastExitCode = s.lastExitCode,
-            consoleLines = lines,
-            serverHasRestartCommand = s.serverHasRestartCommand,
-            publicAddress = s.publicAddress,
-            tunnelState = s.tunnelState,
-            tunnelDetail = s.tunnelDetail,
-        )
     }
 
     private fun parseState(raw: String?): ServerRunState =

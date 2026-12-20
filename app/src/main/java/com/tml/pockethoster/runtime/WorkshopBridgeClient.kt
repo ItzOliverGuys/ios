@@ -115,6 +115,53 @@ object WorkshopBridgeClient {
         return null
     }
 
+    /**
+     * Stops the `:workshop` bridge process (if running) so 100% of its PRoot + .NET 8 RAM
+     * is freed before a game server loads heavy mods like Calamity. Safe no-op if not running.
+     */
+    fun stopBridge(context: Context) {
+        val appCtx = context.applicationContext
+        val currentAddr = endpointAddress
+        val ipcDir = File(appCtx.filesDir, "workshop-ipc")
+        val socketFile = File(ipcDir, "workshop.sock")
+        val shouldStop = currentAddr != null || socketFile.exists()
+        endpointAddress = null
+        if (!shouldStop) return
+
+        // Try polite socket shutdown first (fast), then force-stop the :workshop service process.
+        Thread(
+            {
+                if (currentAddr != null && socketFile.exists()) {
+                    runCatching {
+                        LocalSocket().use { socket ->
+                            socket.connect(currentAddr)
+                            socket.soTimeout = 1500
+                            val payload = JSONObject()
+                                .put("secret", sessionSecret)
+                                .put("method", "shutdown")
+                                .toString() + "\n"
+                            socket.outputStream.write(payload.toByteArray(Charsets.UTF_8))
+                            socket.outputStream.flush()
+                            BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8)).readLine()
+                        }
+                    }
+                }
+                runCatching {
+                    val stopIntent = Intent(appCtx, WorkshopBridgeService::class.java).apply {
+                        action = WorkshopBridgeService.ACTION_STOP_BRIDGE
+                    }
+                    appCtx.startService(stopIntent)
+                }
+                runCatching { socketFile.delete() }
+                runCatching { File(ipcDir, "workshop.sock.ready").delete() }
+            },
+            "WorkshopBridge-Stop",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     fun isBridgeBundled(context: Context): Boolean = runCatching {
         context.assets.open("workshop/workshop.zip").close()
         true

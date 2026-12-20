@@ -53,4 +53,11 @@ class TerrariaLinuxLaunchTest {
         assertFalse(TerrariaLinuxLaunch.isReadyLine("12.0% - Generating world terrain - 45.3%"))
         assertFalse(TerrariaLinuxLaunch.isReadyLine("Not Listening on port 7777"))
     }
+
+    @Test
+    fun capsGlibcArenasToReduceNativeMemoryOverhead() {
+        val env = TerrariaLinuxLaunch.guestEnv(8 * gib, null)
+        assertEquals("2", env["MALLOC_ARENA_MAX"])
+        assertEquals("131072", env["MALLOC_TRIM_THRESHOLD_"])
+    }
 }

@@ -4,23 +4,34 @@ import java.io.File
 
 /**
  * Builds the PRoot command that runs the Steam Workshop bridge (workshop-bridge/, SteamKit2,
- * built framework-dependent for net8.0) with the shared .NET 8 linux-arm64 runtime inside the
- * Linux distribution. The socket folder and the downloads folder are bound at their own host
- * paths, so the paths the bridge creates and returns are the same on both sides: the app
- * connects to the Unix socket and reads downloaded files at those paths. Pure; unit-tested.
+ * built framework-dependent for net8.0) with the shared .NET 8 linux runtime inside the
+ * Linux distribution.
+ *
+ * Uses a tight fixed GC heap cap (192 MiB on 64-bit, 160 MiB on 32-bit) plus aggressive GC
+ * conservation and glibc arena limits so browsing/downloading mods never wastes gigabytes
+ * of RAM needed by the game server.
  */
 object WorkshopBridgeLaunch {
     const val BRIDGE_GUEST_DIR = "/opt/tml-pocket-hoster/workshop"
     const val ENTRY_DLL = "PocketHoster.Workshop.dll"
+    const val GC_LIMIT_MB_64 = 192
+    const val GC_LIMIT_MB_32 = 160
+
+    fun gcHeapHardLimit(is32Bit: Boolean = false): String =
+        MemoryAllocation.hex(if (is32Bit) GC_LIMIT_MB_32 else GC_LIMIT_MB_64)
 
     fun guestEnv(totalRamBytes: Long?, is32Bit: Boolean = false): Map<String, String> = linkedMapOf(
         "DOTNET_ROOT" to ProotCommandBuilder.DOTNET_GUEST_DIR,
-        // Smaller than the server's: the bridge only queries Steam and downloads files.
-        "DOTNET_GCHeapHardLimit" to DotnetProbe.gcHeapHardLimit(totalRamBytes, is32Bit),
+        "DOTNET_GCHeapHardLimit" to gcHeapHardLimit(is32Bit),
         "DOTNET_gcServer" to "0",
+        "DOTNET_GCConserveMemory" to "9",
+        "DOTNET_GCHighMemPercent" to "0x46",
+        "DOTNET_TieredPGO" to "0",
         "DOTNET_CLI_TELEMETRY_OPTOUT" to "1",
         "DOTNET_NOLOGO" to "1",
         "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" to "1",
+        "MALLOC_ARENA_MAX" to "2",
+        "MALLOC_TRIM_THRESHOLD_" to "65536",
     )
 
     fun build(
