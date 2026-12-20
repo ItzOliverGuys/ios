@@ -576,6 +576,7 @@ class ServerHostService : Service() {
                         }
                         updateState(ServerRunState.RUNNING, runningDetail)
                         updateNotification(activeServerName ?: "Server", runningDetail)
+                        announcePublicIpWhenReady()
                     }
                     if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
                         hasRestartCommand = true
@@ -764,6 +765,24 @@ class ServerHostService : Service() {
         }, "frpc-output").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    /**
+     * The tunnel usually connects while the server is still starting (Terraria can spend minutes
+     * generating the world), so its "Public IP active" line scrolls far up. Repeat the address
+     * once the server is ready, where players and hosts actually look.
+     */
+    private fun announcePublicIpWhenReady() {
+        val address = publicAddress ?: return
+        when (tunnelState) {
+            TunnelState.CONNECTED ->
+                appendLine("$APP Server ready. Players can join via Public IP: $address", isError = false)
+            TunnelState.CONNECTING ->
+                appendLine("$APP Server ready on port $activePort. Public IP $address works once the tunnel connects.", isError = false)
+            TunnelState.ERROR ->
+                appendLine("$APP Server ready on port $activePort, but the Public IP tunnel failed: ${tunnelDetail ?: "see [frpc] lines above"}", isError = true)
+            TunnelState.OFF -> Unit
         }
     }
 
