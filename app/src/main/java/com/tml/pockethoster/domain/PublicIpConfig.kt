@@ -24,13 +24,13 @@ enum class FrpRelayPreset(
         authToken = "public.freefrp.com",
         portRange = 10000..60000,
     ),
-    WO25(
-        storageKey = "wo25",
-        label = "frp.wo25.net (27100)",
-        serverAddr = "frp.wo25.net",
-        serverPort = 27100,
-        authToken = "xqzr",
-        portRange = 32000..32499,
+    FREEFRP_NET(
+        storageKey = "freefrp_net",
+        label = "freefrp.net (frp.freefrp.net:7000)",
+        serverAddr = "frp.freefrp.net",
+        serverPort = 7000,
+        authToken = "freefrp.net",
+        portRange = 10001..50000,
     ),
     CUSTOM(
         storageKey = "custom",

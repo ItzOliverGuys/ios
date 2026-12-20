@@ -80,6 +80,8 @@ import com.tml.pockethoster.runtime.WorkshopBridgeClient
 import com.tml.pockethoster.runtime.WorkshopContentInstaller
 import com.tml.pockethoster.runtime.WorkshopImageLoader
 import com.tml.pockethoster.runtime.WorkshopItemSummary
+import com.tml.pockethoster.runtime.WorkshopQueryCache
+import com.tml.pockethoster.runtime.WorkshopQueryResult
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,18 +139,6 @@ fun SteamWorkshopPanel(
     var page by rememberSaveable(mode) { mutableIntStateOf(1) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var items by remember { mutableStateOf<List<WorkshopItemSummary>>(emptyList()) }
-    var totalResults by remember { mutableStateOf(0L) }
-
-    var downloadingId by remember { mutableStateOf<String?>(null) }
-    var downloadProgress by remember { mutableStateOf(0f) }
-    var downloadStatus by remember { mutableStateOf<String?>(null) }
-
-    var inspectingItem by remember { mutableStateOf<WorkshopItemSummary?>(null) }
-    var inspectingDetailsLoading by remember { mutableStateOf(false) }
-
     val activeAppId = if (mode == WorkshopBrowseMode.MODS) {
         WorkshopBridgeClient.APP_TMODLOADER
     } else {
@@ -157,20 +147,73 @@ fun SteamWorkshopPanel(
     val activeCategory = if (mode == WorkshopBrowseMode.MODS) null else pluginCategory.categoryTag
     val isPluginInstall = mode == WorkshopBrowseMode.PLUGINS && activeAppId == WorkshopBridgeClient.APP_TMODLOADER
 
+    val queryKey = remember(activeAppId, activeCategory, selectedSort, submittedSearch, page) {
+        WorkshopQueryCache.queryKey(activeAppId, activeCategory, selectedSort, submittedSearch, page)
+    }
+    val initialCached = remember(queryKey) { WorkshopQueryCache.peekMemory(queryKey) }
+
+    var isLoading by remember { mutableStateOf(false) }
+    var isRefreshingInBackground by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var items by remember(queryKey) { mutableStateOf(initialCached?.result?.items.orEmpty()) }
+    var totalResults by remember(queryKey) { mutableStateOf(initialCached?.result?.total ?: 0L) }
+    var lastLoadedReloadNonce by remember { mutableIntStateOf(reloadNonce) }
+
+    var downloadingId by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var downloadStatus by remember { mutableStateOf<String?>(null) }
+
+    var inspectingItem by remember { mutableStateOf<WorkshopItemSummary?>(null) }
+    var inspectingDetailsLoading by remember { mutableStateOf(false) }
+
     val bridgeBundled = remember(context) { WorkshopBridgeClient.isBridgeBundled(context) }
 
-    LaunchedEffect(activeAppId, activeCategory, selectedSort, submittedSearch, page, reloadNonce, linuxReady) {
-        if (!linuxReady || !bridgeBundled) return@LaunchedEffect
-        isLoading = true
+    LaunchedEffect(queryKey, reloadNonce, linuxReady) {
+        WorkshopImageLoader.init(context.cacheDir)
+        val forceRefresh = reloadNonce != lastLoadedReloadNonce
+        lastLoadedReloadNonce = reloadNonce
+
+        // 1. Check memory + disk cache first for instant display even before Steam answers
+        val cached = withContext(Dispatchers.IO) {
+            WorkshopQueryCache.get(context.cacheDir, queryKey)
+        }
+        if (cached != null) {
+            items = cached.result.items
+            totalResults = cached.result.total
+            errorMessage = null
+            if (cached.isFresh && !forceRefresh) {
+                isLoading = false
+                isRefreshingInBackground = false
+                return@LaunchedEffect
+            }
+        }
+
+        if (!linuxReady || !bridgeBundled) {
+            isLoading = false
+            isRefreshingInBackground = false
+            return@LaunchedEffect
+        }
+
+        if (cached != null) {
+            isRefreshingInBackground = true
+            isLoading = false
+        } else {
+            isLoading = true
+            isRefreshingInBackground = false
+        }
         errorMessage = null
         val trimmed = submittedSearch.trim()
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 if (trimmed.matches(Regex("^[0-9]{6,20}$"))) {
-                    val single = WorkshopBridgeClient.getDetails(context, activeAppId, trimmed)
-                    listOf(single) to 1L
+                    val single = WorkshopQueryCache.getDetails(activeAppId, trimmed)
+                        .takeIf { !forceRefresh }
+                        ?: WorkshopBridgeClient.getDetails(context, activeAppId, trimmed).also {
+                            WorkshopQueryCache.putDetails(it)
+                        }
+                    WorkshopQueryResult(appId = activeAppId, total = 1L, items = listOf(single))
                 } else {
-                    val res = WorkshopBridgeClient.query(
+                    WorkshopBridgeClient.query(
                         context = context,
                         appId = activeAppId,
                         sort = selectedSort,
@@ -180,16 +223,21 @@ fun SteamWorkshopPanel(
                         category = activeCategory,
                         version = if (activeAppId == WorkshopBridgeClient.APP_TMODLOADER) "1.4.4" else null,
                     )
-                    res.items to res.total
                 }
             }
         }
         isLoading = false
-        result.onSuccess { (list, total) ->
-            items = list
-            totalResults = total
+        isRefreshingInBackground = false
+        result.onSuccess { res ->
+            items = res.items
+            totalResults = res.total
+            withContext(Dispatchers.IO) {
+                WorkshopQueryCache.put(context.cacheDir, queryKey, res)
+            }
         }.onFailure { err ->
-            errorMessage = err.message ?: "Failed to query Steam Workshop"
+            if (items.isEmpty()) {
+                errorMessage = err.message ?: "Failed to query Steam Workshop"
+            }
         }
     }
 
@@ -463,6 +511,10 @@ fun SteamWorkshopPanel(
             }
         }
 
+        if (isRefreshingInBackground) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
         // Results area
         when {
             isLoading && items.isEmpty() -> {
@@ -548,15 +600,24 @@ fun SteamWorkshopPanel(
                             anyDownloading = downloadingId != null,
                             onDownload = { startDownload(item, includeDependencies = true) },
                             onClick = {
-                                inspectingItem = item
-                                inspectingDetailsLoading = true
-                                scope.launch {
-                                    val full = withContext(Dispatchers.IO) {
-                                        runCatching { WorkshopBridgeClient.getDetails(context, item.appId, item.id) }.getOrNull()
-                                    }
+                                val cachedFull = WorkshopQueryCache.getDetails(item.appId, item.id)
+                                if (cachedFull != null) {
+                                    inspectingItem = cachedFull
                                     inspectingDetailsLoading = false
-                                    if (full != null && inspectingItem?.id == item.id) {
-                                        inspectingItem = full
+                                } else {
+                                    inspectingItem = item
+                                    inspectingDetailsLoading = true
+                                    scope.launch {
+                                        val full = withContext(Dispatchers.IO) {
+                                            runCatching { WorkshopBridgeClient.getDetails(context, item.appId, item.id) }.getOrNull()
+                                        }
+                                        inspectingDetailsLoading = false
+                                        if (full != null) {
+                                            WorkshopQueryCache.putDetails(full)
+                                            if (inspectingItem?.id == item.id) {
+                                                inspectingItem = full
+                                            }
+                                        }
                                     }
                                 }
                             },
@@ -915,9 +976,15 @@ private fun WorkshopDetailSheet(
 
 @Composable
 private fun WorkshopThumbnail(url: String, size: Dp) {
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = url) {
+    val context = LocalContext.current
+    val initial = remember(url) { WorkshopImageLoader.peekBitmap(url, maxDimensionPx = 192) }
+    val bmp by produceState<Bitmap?>(initialValue = initial, key1 = url) {
+        if (initial != null) {
+            value = initial
+            return@produceState
+        }
         value = if (url.isBlank()) null else withContext(Dispatchers.IO) {
-            WorkshopImageLoader.loadBitmap(url, maxDimensionPx = 256)
+            WorkshopImageLoader.loadBitmap(url, maxDimensionPx = 192, cacheDir = context.cacheDir)
         }
     }
     val shape = RoundedCornerShape(14.dp)
@@ -951,9 +1018,15 @@ private fun WorkshopThumbnail(url: String, size: Dp) {
 
 @Composable
 private fun WorkshopBanner(url: String) {
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = url) {
+    val context = LocalContext.current
+    val initial = remember(url) { WorkshopImageLoader.peekBitmap(url, maxDimensionPx = 640) }
+    val bmp by produceState<Bitmap?>(initialValue = initial, key1 = url) {
+        if (initial != null) {
+            value = initial
+            return@produceState
+        }
         value = if (url.isBlank()) null else withContext(Dispatchers.IO) {
-            WorkshopImageLoader.loadBitmap(url, maxDimensionPx = 720)
+            WorkshopImageLoader.loadBitmap(url, maxDimensionPx = 640, cacheDir = context.cacheDir)
         }
     }
     if (bmp != null) {

@@ -347,11 +347,32 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleDebugAndroidTest -PtargetAbi=${{ matrix.abi }}
 
+      - name: Decode persistent release keystore (when configured in secrets)
+        if: matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${RELEASE_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release-signing.jks"
+            chmod 600 "$RUNNER_TEMP/release-signing.jks"
+            echo "POCKETHOSTER_KEYSTORE_PATH=$RUNNER_TEMP/release-signing.jks" >> "$GITHUB_ENV"
+          else
+            echo "No RELEASE_KEYSTORE_B64 secret configured; release APK will use debug signing."
+          fi
+
       - name: Build smooth ${{ matrix.abi }} Release APK (non-debuggable, fast Compose)
         if: matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a'
+        env:
+          POCKETHOSTER_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          POCKETHOSTER_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          POCKETHOSTER_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease -PtargetAbi=${{ matrix.abi }}
+
+      - name: Wipe temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-signing.jks"
 
       - name: Prepare APK artifact(s)
         run: |

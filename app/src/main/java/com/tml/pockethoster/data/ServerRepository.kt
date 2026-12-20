@@ -3,6 +3,7 @@ package com.tml.pockethoster.data
 import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -148,6 +149,7 @@ class ServerRepository(
             password = existing.password,
             motd = existing.motd,
             publicIp = existing.publicIp,
+            automation = existing.automation,
         )
 
         try {
@@ -232,6 +234,25 @@ class ServerRepository(
         val existing = runCatching { readConfig(profileDir) }.getOrNull()
             ?: throw IOException("Server profile is missing or corrupted")
         val updated = existing.copy(publicIp = normalized)
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    /** Updates the server's reliability and automation settings (watchdog, auto-save, snapshots). */
+    fun setAutomation(id: String, automation: ServerAutomationConfig): ServerConfig {
+        val normalized = automation.copy(
+            autoSaveIntervalMinutes = ServerAutomationConfig.normalizeAutoSaveMinutes(automation.autoSaveIntervalMinutes),
+        )
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = existing.copy(automation = normalized)
         if (updated == existing) return existing
         try {
             writeConfig(profileDir, updated)
@@ -338,6 +359,12 @@ class ServerRepository(
                 setProperty(KEY_PUBLIC_IP_TOKEN, server.publicIp.authToken)
                 server.publicIp.remotePort?.let { setProperty(KEY_PUBLIC_IP_REMOTE_PORT, it.toString()) }
             }
+            if (server.automation != ServerAutomationConfig()) {
+                setProperty(KEY_AUTO_RESTART_CRASH, server.automation.autoRestartOnCrash.toString())
+                setProperty(KEY_AUTO_SAVE_MINUTES, server.automation.autoSaveIntervalMinutes.toString())
+                setProperty(KEY_AUTO_SNAPSHOT_START, server.automation.autoSnapshotOnStart.toString())
+                setProperty(KEY_RESTART_AFTER_WORLDGEN, server.automation.restartAfterFirstWorldGen.toString())
+            }
         }
 
         val target = File(serverDir, CONFIG_FILE_NAME)
@@ -436,17 +463,34 @@ class ServerRepository(
             motd = properties.getProperty(KEY_MOTD).orEmpty()
                 .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
             publicIp = readPublicIp(properties),
+            automation = readAutomation(properties),
         )
     }
 
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
-        val preset = FrpRelayPreset.fromStorageKey(properties.getProperty(KEY_PUBLIC_IP_PRESET))
-        val addr = properties.getProperty(KEY_PUBLIC_IP_ADDR) ?: preset.serverAddr
-        val controlPort = properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
-            ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
-            ?: preset.serverPort
-        val token = properties.getProperty(KEY_PUBLIC_IP_TOKEN) ?: preset.authToken
+        val rawPresetKey = properties.getProperty(KEY_PUBLIC_IP_PRESET)
+        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true)
+        val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
+        val rawAddr = properties.getProperty(KEY_PUBLIC_IP_ADDR)
+        val addr = if (legacyAuthorizedRelay) {
+            preset.serverAddr
+        } else {
+            rawAddr?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null } ?: preset.serverAddr
+        }
+        val controlPort = if (legacyAuthorizedRelay) {
+            preset.serverPort
+        } else {
+            properties.getProperty(KEY_PUBLIC_IP_CONTROL_PORT)?.toIntOrNull()
+                ?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
+                ?: preset.serverPort
+        }
+        val rawToken = properties.getProperty(KEY_PUBLIC_IP_TOKEN)
+        val token = if (legacyAuthorizedRelay) {
+            preset.authToken
+        } else {
+            rawToken?.takeIf { ServerConfigValidator.validateFrpToken(it) == null } ?: preset.authToken
+        }
         val remotePort = properties.getProperty(KEY_PUBLIC_IP_REMOTE_PORT)?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
         return PublicIpConfig(
@@ -456,6 +500,20 @@ class ServerRepository(
             serverPort = controlPort,
             authToken = token,
             remotePort = remotePort,
+        )
+    }
+
+    private fun readAutomation(properties: Properties): ServerAutomationConfig {
+        val autoRestart = properties.getProperty(KEY_AUTO_RESTART_CRASH)?.toBooleanStrictOrNull() ?: false
+        val autoSave = properties.getProperty(KEY_AUTO_SAVE_MINUTES)?.toIntOrNull()
+            ?.let(ServerAutomationConfig::normalizeAutoSaveMinutes) ?: 0
+        val autoSnap = properties.getProperty(KEY_AUTO_SNAPSHOT_START)?.toBooleanStrictOrNull() ?: true
+        val restartWg = properties.getProperty(KEY_RESTART_AFTER_WORLDGEN)?.toBooleanStrictOrNull() ?: false
+        return ServerAutomationConfig(
+            autoRestartOnCrash = autoRestart,
+            autoSaveIntervalMinutes = autoSave,
+            autoSnapshotOnStart = autoSnap,
+            restartAfterFirstWorldGen = restartWg,
         )
     }
 
@@ -486,5 +544,9 @@ class ServerRepository(
         const val KEY_PUBLIC_IP_CONTROL_PORT = "publicIpControlPort"
         const val KEY_PUBLIC_IP_TOKEN = "publicIpToken"
         const val KEY_PUBLIC_IP_REMOTE_PORT = "publicIpRemotePort"
+        const val KEY_AUTO_RESTART_CRASH = "autoRestartOnCrash"
+        const val KEY_AUTO_SAVE_MINUTES = "autoSaveIntervalMinutes"
+        const val KEY_AUTO_SNAPSHOT_START = "autoSnapshotOnStart"
+        const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen"
     }
 }

@@ -559,11 +559,17 @@ private fun EditServerScreen(
     val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
     val seedIssue = ServerConfigValidator.validateSeed(seed)
     val maxPlayers = maxPlayersText.trim().toIntOrNull()
-    val maxPlayersIssue = maxPlayers?.let(ServerConfigValidator::validateMaxPlayers)
-        ?: ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    val maxPlayersIssue = if (maxPlayers == null) {
+        ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validateMaxPlayers(maxPlayers)
+    }
     val port = portText.trim().toIntOrNull()
-    val portIssue = port?.let(ServerConfigValidator::validatePort)
-        ?: ValidationIssue.PORT_OUT_OF_RANGE
+    val portIssue = if (port == null) {
+        ValidationIssue.PORT_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validatePort(port)
+    }
 
     fun draftOrNull(): ServerDraft? {
         val players = maxPlayersText.trim().toIntOrNull() ?: return null

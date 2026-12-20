@@ -10,7 +10,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ComponentCallbacks2
+import com.tml.pockethoster.runtime.WorkshopImageLoader
+import com.tml.pockethoster.runtime.WorkshopQueryCache
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.ui.components.ModIconCache
 import com.tml.pockethoster.ui.navigation.MainScreen
 import com.tml.pockethoster.ui.theme.AppearancePreferences
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
@@ -38,6 +42,15 @@ class MainActivity : ComponentActivity() {
                     openInstallationsJobId = openInstallationsJobId.value,
                 )
             }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            ModIconCache.clear()
+            WorkshopImageLoader.clearMemoryCache()
+            WorkshopQueryCache.clearMemoryCache()
         }
     }
 

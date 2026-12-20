@@ -74,7 +74,12 @@ import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.ServerConfig
 import androidx.compose.material3.LinearProgressIndicator
 import com.tml.pockethoster.provider.ServerDocumentsProvider
+import com.tml.pockethoster.runtime.WorkshopBridgeClient
 import com.tml.pockethoster.runtime.WorkshopDependencyInstaller
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import com.tml.pockethoster.runtime.ModUpdateCandidate
+import com.tml.pockethoster.runtime.WorkshopImageLoader
+import com.tml.pockethoster.runtime.WorkshopUpdateChecker
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.ModDetailBottomSheet
 import com.tml.pockethoster.ui.components.ModFilter
@@ -111,6 +116,7 @@ fun ModsScreen(
     modifier: Modifier = Modifier,
     openOnWorkshop: Boolean = false,
     workshopSearch: String? = null,
+    isTabActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,6 +142,10 @@ fun ModsScreen(
     var pendingEnableModIdAfterDeps by remember { mutableStateOf<String?>(null) }
     var isDownloadingDeps by remember { mutableStateOf(false) }
     var depDownloadProgress by remember { mutableStateOf<String?>(null) }
+    var availableUpdates by remember { mutableStateOf<List<ModUpdateCandidate>>(emptyList()) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var isApplyingUpdates by remember { mutableStateOf(false) }
+    var updateProgressText by remember { mutableStateOf<String?>(null) }
     var inspectingModId by remember { mutableStateOf<String?>(null) }
     var showPacksDialog by remember { mutableStateOf(false) }
     var showCopySelectionDialog by remember { mutableStateOf(false) }
@@ -216,16 +226,19 @@ fun ModsScreen(
         }
     }
 
-    // One-time promotion of existing per-server mods into the shared library
-    LaunchedEffect(filesDir) {
-        withContext(Dispatchers.IO) {
-            ServerRuntimePaths.migrateExistingServerModsToLibrary(filesDir)
+    // Pre-warm Steam Workshop bridge silently ONLY when the user actually opens the Mods tab
+    // (never during off-screen tab pre-warming while sitting on Home).
+    LaunchedEffect(isTabActive, linuxReady) {
+        WorkshopImageLoader.init(context.cacheDir)
+        if (isTabActive && linuxReady) {
+            WorkshopBridgeClient.warmUpAsync(context)
         }
-        refreshTick++
     }
 
+    // Single-pass loader: runs one-time migration once per process before reading cached metadata.
     LaunchedEffect(selectedServer?.id, refreshTick) {
         val loaded = withContext(Dispatchers.IO) {
+            ServerRuntimePaths.migrateExistingServerModsToLibraryOnce(filesDir)
             selectedServer?.let { ServerRuntimePaths.ensureSubdirectories(filesDir, it.id) }
             val loadedMods = modRepo.listMods()
             val loadedPacks = if (selectedServer != null) modRepo.listModPacks() else emptyList()
@@ -568,6 +581,40 @@ fun ModsScreen(
                             Text(stringResource(R.string.mods_import))
                         }
 
+                        val hasWorkshopMods = mods.any { !it.workshopId.isNullOrBlank() }
+                        if (linuxReady && hasWorkshopMods) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (isCheckingUpdates || isApplyingUpdates) return@OutlinedButton
+                                    isCheckingUpdates = true
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                WorkshopUpdateChecker.checkLibraryUpdates(context, mods, libraryMemory)
+                                            }
+                                        }
+                                        isCheckingUpdates = false
+                                        res.onSuccess { found ->
+                                            availableUpdates = found
+                                            feedbackBanner = if (found.isEmpty()) {
+                                                "All Steam Workshop mods in your Shared Library are up to date." to false
+                                            } else {
+                                                "${found.size} mod update(s) available on Steam Workshop." to false
+                                            }
+                                        }.onFailure { err ->
+                                            feedbackBanner = "Update check failed: ${err.message}" to true
+                                        }
+                                    }
+                                },
+                                enabled = !isCheckingUpdates && !isApplyingUpdates,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isCheckingUpdates) "Checking…" else "Check Updates")
+                            }
+                        }
+
                         if (selectedServer != null) {
                             OutlinedButton(
                                 onClick = { showPacksDialog = true },
@@ -623,6 +670,91 @@ fun ModsScreen(
                                 Icon(Icons.Outlined.ClearAll, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(stringResource(R.string.mods_disable_all))
+                            }
+                        }
+                    }
+
+                    if (isApplyingUpdates && updateProgressText != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = updateProgressText.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    } else if (availableUpdates.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${availableUpdates.size} mod update(s) available",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = availableUpdates.take(3).joinToString(", ") {
+                                            "${it.displayName} (${it.installedVersion} → ${it.latestVersion})"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (isApplyingUpdates) return@TextButton
+                                        val batch = availableUpdates
+                                        isApplyingUpdates = true
+                                        updateProgressText = "Updating ${batch.size} mod(s)…"
+                                        scope.launch {
+                                            val (okCount, failed) = withContext(Dispatchers.IO) {
+                                                WorkshopUpdateChecker.applyUpdates(
+                                                    context = context,
+                                                    updates = batch,
+                                                    activeServerId = selectedServer?.id,
+                                                    onProgress = { msg -> updateProgressText = msg },
+                                                )
+                                            }
+                                            isApplyingUpdates = false
+                                            updateProgressText = null
+                                            availableUpdates = emptyList()
+                                            feedbackBanner = if (failed.isEmpty()) {
+                                                "Updated $okCount mod(s) in Shared Library." to false
+                                            } else {
+                                                "Updated $okCount, ${failed.size} failed (${failed.first()})" to true
+                                            }
+                                            runCatching { ServerDocumentsProvider.notifyAll(context) }
+                                            refreshTick++
+                                            onModsChanged()
+                                        }
+                                    },
+                                ) {
+                                    Text("Update All", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

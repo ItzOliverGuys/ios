@@ -64,7 +64,11 @@ import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.linux.MemoryAllocation
+import com.tml.pockethoster.linux.ServerTelemetry
 import com.tml.pockethoster.service.ServerRunState
+import com.tml.pockethoster.service.ServerRunStatus
+import kotlinx.coroutines.delay
 import com.tml.pockethoster.ui.model.ServerCardMenu
 import com.tml.pockethoster.ui.model.ServerCardStatus
 import com.tml.pockethoster.ui.model.ServerInitials
@@ -97,6 +101,7 @@ fun ServerCard(
     onOpenDetails: () -> Unit,
     onDelete: () -> Unit,
     runState: ServerRunState = ServerRunState.STOPPED,
+    activeRunStatus: ServerRunStatus? = null,
     linuxReady: Boolean = false,
     hasTmlInstalled: Boolean = false,
     copyState: ServerCopyUi = ServerCopyUi.Missing,
@@ -246,6 +251,37 @@ fun ServerCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (activeRunStatus != null && (runState == ServerRunState.RUNNING || runState == ServerRunState.STARTING)) {
+                        var nowMs by remember(activeRunStatus.startedAtMillis) { mutableStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(activeRunStatus.startedAtMillis, runState) {
+                            while (true) {
+                                nowMs = System.currentTimeMillis()
+                                delay(15_000L)
+                            }
+                        }
+                        val telemetryText = buildList {
+                            if (activeRunStatus.rssBytes > 0L) {
+                                val used = MemoryAllocation.formatBytes(activeRunStatus.rssBytes)
+                                val limit = if (activeRunStatus.memoryLimitMb > 0) " / ${MemoryAllocation.label(activeRunStatus.memoryLimitMb)}" else ""
+                                add("RAM $used$limit")
+                            }
+                            if (runState == ServerRunState.RUNNING) {
+                                add("${activeRunStatus.onlinePlayers}/${server.world.maxPlayers} players")
+                            }
+                            if (activeRunStatus.startedAtMillis > 0L) {
+                                add(ServerTelemetry.formatUptime(nowMs - activeRunStatus.startedAtMillis))
+                            }
+                        }.joinToString(" · ")
+                        if (telemetryText.isNotEmpty()) {
+                            Text(
+                                text = telemetryText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     val publicEndpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
                     if (publicEndpoint != null) {

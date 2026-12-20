@@ -1127,11 +1127,17 @@ private fun WorldStep(
     val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
     val seedIssue = ServerConfigValidator.validateSeed(seed)
     val maxPlayers = maxPlayersText.trim().toIntOrNull()
-    val maxPlayersIssue = maxPlayers?.let(ServerConfigValidator::validateMaxPlayers)
-        ?: ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    val maxPlayersIssue = if (maxPlayers == null) {
+        ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validateMaxPlayers(maxPlayers)
+    }
     val port = portText.trim().toIntOrNull()
-    val portIssue = port?.let(ServerConfigValidator::validatePort)
-        ?: ValidationIssue.PORT_OUT_OF_RANGE
+    val portIssue = if (port == null) {
+        ValidationIssue.PORT_OUT_OF_RANGE
+    } else {
+        ServerConfigValidator.validatePort(port)
+    }
 
     StepHeading(
         title = stringResource(R.string.step_world_title),
@@ -1265,13 +1271,13 @@ private fun WorldStep(
             }
             if (publicIpEnabled) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.WO25).forEach { preset ->
+                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.FREEFRP_NET).forEach { preset ->
                         FilterChip(
                             selected = publicIpPreset == preset,
                             onClick = { onPublicIpPresetChange(preset) },
                             label = {
                                 Text(
-                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "frp.wo25.net",
+                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "freefrp.net",
                                 )
                             },
                         )
