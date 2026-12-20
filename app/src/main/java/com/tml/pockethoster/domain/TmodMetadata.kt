@@ -82,9 +82,7 @@ object TerrariaTextCleaner {
 
     fun stripTags(raw: String): String {
         if (raw.isEmpty()) return ""
-        var text = raw.replace("
-", "
-")
+        var text = raw.replace("\r\n", "\n")
         repeat(3) {
             val next = colorTagRegex.replace(text, "$1")
             if (next == text) return@repeat
@@ -94,9 +92,7 @@ object TerrariaTextCleaner {
         text = imgBlockRegex.replace(text, "")
         text = listBulletRegex.replace(text, "• ")
         text = bbCodeRegex.replace(text, "")
-        text = excessBlankLinesRegex.replace(text, "
-
-")
+        text = excessBlankLinesRegex.replace(text, "\n\n")
         return text.trim()
     }
 }
