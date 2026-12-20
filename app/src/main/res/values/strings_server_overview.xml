@@ -41,8 +41,9 @@
     <string name="ss_public_ip_addr_label">Relay address (host or IP)</string>
     <string name="ss_public_ip_control_port_label">Relay control port</string>
     <string name="ss_public_ip_token_label">Relay auth token (optional)</string>
-    <string name="ss_public_ip_remote_port_label">Public remote port</string>
-    <string name="ss_public_ip_remote_port_hint">Range %1$d–%2$d. Non-round ports reduce collisions on shared relays.</string>
+    <string name="ss_public_ip_addr_hint">Host or IP. relay.example.com:7000 also sets the control port.</string>
+    <string name="ss_port_hint_shared_relay">Players join on this port, on your Wi-Fi and through the relay. This relay opens %1$d–%2$d; non-round ports collide less.</string>
+    <string name="ss_port_hint_custom_relay">Players join on this port, on your Wi-Fi and through your relay. Your frps must allow it (allowPorts).</string>
     <string name="ss_public_ip_randomize_port">Pick random port</string>
     <string name="ss_public_ip_join_label">Join via IP</string>
     <string name="ss_public_ip_copy">Copy address</string>
@@ -52,6 +53,8 @@
     <string name="error_frp_addr_required">Relay address is required</string>
     <string name="error_frp_addr_invalid">Relay address cannot contain spaces or quotes</string>
     <string name="error_frp_port">Port must be between 1 and 65535</string>
+    <string name="error_port_relay_range">This relay only opens ports %1$d–%2$d</string>
+    <string name="error_port_relay_range_generic">This port is outside the relay\'s open ports</string>
     <string name="error_frp_token_invalid">Auth token contains unsupported characters</string>
     <string name="ss_password_on">Password on</string>
     <string name="ss_password_off">No password</string>
