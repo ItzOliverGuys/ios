@@ -4,8 +4,9 @@
 #    runtime pack that :shared downloads from nuget.org at build time; never committed).
 #  - dotnet/: the base class library assemblies from the same pack, plus PocketHost.Bootstrap.dll
 #    (the app's own managed entry point, built from iosApp/Bootstrap) and the Microsoft packages it
-#    references (System.Security.Permissions, System.Windows.Extensions), which .NET Framework code
-#    such as Terraria's embedded Newtonsoft.Json needs and the base class library lacks; Mono.Cecil,
+#    references (System.Security.Permissions, System.Windows.Extensions, System.IO.Packaging), which .NET Framework code
+#    such as Terraria's embedded Newtonsoft.Json and the runtime pack's WindowsBase facade need and
+#    the base class library lacks; Mono.Cecil,
 #    with which the bootstrap patches the app's own copy of the downloaded server; and our inert
 #    System.Windows.Forms stand-in (iosApp/Compat), which some server methods mention.
 # Globalization data: none to copy. The .NET 10 iOS runtime packs ship no ICU data file (no
@@ -58,7 +59,7 @@ for dep in "${BOOTSTRAP_DIR}"/*.dll; do
     *) cp -f "${dep}" "${APP}/dotnet/" ;;
   esac
 done
-for required in System.Security.Permissions.dll Mono.Cecil.dll System.Windows.Forms.dll; do
+for required in System.Security.Permissions.dll System.IO.Packaging.dll Mono.Cecil.dll System.Windows.Forms.dll; do
   if [ ! -f "${APP}/dotnet/${required}" ]; then
     echo "error: ${required} missing from ${BOOTSTRAP_DIR} (restore/build iosApp/Bootstrap)"
     exit 1

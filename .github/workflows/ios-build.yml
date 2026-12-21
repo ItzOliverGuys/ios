@@ -102,6 +102,7 @@ jobs:
           test -f "$APP/dotnet/System.Private.CoreLib.dll"
           test -f "$APP/dotnet/PocketHost.Bootstrap.dll"
           test -f "$APP/dotnet/System.Security.Permissions.dll"
+          test -f "$APP/dotnet/System.IO.Packaging.dll"
           # CoreLib AOT image (--aot=interp): the interpreter's trampolines on Apple silicon (in Frameworks/, signed).
           test -f "$APP/Frameworks/System.Private.CoreLib.dll.dylib"
           # The bootstrap's server patcher (Mono.Cecil) and the inert System.Windows.Forms stand-in.
@@ -119,7 +120,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/xcode/Build/Products/Debug-iphonesimulator/PocketHoster.app
 
-      - name: Experiment - vanilla Terraria 1.4.4.9 session on the simulator (does not fail the build)
+      - name: Experiment - vanilla Terraria 1.4.6.2 session on the simulator (does not fail the build)
         # Install from terraria.org, start (world generation), "say", a client hello from the probe,
         # "save", stop, then a second start + stop in the same app process. Every console line is
         # printed. The simulator allows things an iPhone does not, so this does not prove a device.
@@ -131,7 +132,7 @@ jobs:
         run: |
           python3 .github/scripts/terraria-probe.py 7777 2100 > probe.log 2>&1 &
           PROBE=$!
-          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-terraria-trial 1.4.4.9 2>&1 | tee trial.log
+          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-terraria-trial 1.4.6.2 2>&1 | tee trial.log
           kill "$PROBE" 2>/dev/null || true
           echo "--- client probe"; cat probe.log || true
           # The trial server's files are in the user-visible Documents folder (what the Files app shows).
@@ -225,6 +226,7 @@ jobs:
           # The interpreter needs the AOT-compiled CoreLib on iPhone; it must be in Frameworks/ (signed when sideloaded).
           test -f ipa/Payload/PocketHoster.app/Frameworks/System.Private.CoreLib.dll.dylib
           test -f ipa/Payload/PocketHoster.app/dotnet/Mono.Cecil.dll
+          test -f ipa/Payload/PocketHoster.app/dotnet/System.IO.Packaging.dll
           test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa

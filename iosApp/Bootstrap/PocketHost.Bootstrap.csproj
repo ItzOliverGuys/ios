@@ -31,6 +31,13 @@
       PocketHost.Bootstrap.dll and bundled by embed-dotnet-runtime.sh. Microsoft's MIT-licensed package.
     -->
     <PackageReference Include="System.Security.Permissions" Version="10.0.16" />
+    <!--
+      The runtime pack's WindowsBase is a facade forwarding System.IO.FileFormatException to
+      System.IO.Packaging, which the base class library also lacks. TerrariaServer 1.4.6.2's
+      WorldFile.GetAllMetadata constructs that exception, so loading it throws TypeLoadException
+      without this. Microsoft's MIT-licensed package.
+    -->
+    <PackageReference Include="System.IO.Packaging" Version="10.0.16" />
     <!-- Rewrites the app's own copy of TerrariaServer.exe at run time (TerrariaPatcher.cs). MIT. -->
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
