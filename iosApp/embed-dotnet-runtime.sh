@@ -71,7 +71,7 @@ done
 # mono_global_codeman_reserve). The supported setup is MONO_AOT_MODE_INTERP with CoreLib
 # compiled by the matching AOT cross compiler with --aot=interp: that image carries the
 # trampolines and wrappers, and all managed code (CoreLib included) still runs in the
-# interpreter. It goes to Frameworks/ and Mono finds it with --aot-path (see tph_mono_init).
+# interpreter. It goes to Frameworks/, with a symlink from dotnet/ where Mono's AOT loader looks.
 CROSS="${SRCROOT}/../shared/build/mono-runtime/${RID}/aot-cross/tools/mono-aot-cross"
 case "${PLATFORM_NAME}" in
   iphonesimulator) CLANG_TARGET="arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-15.0}-simulator" ;;
@@ -116,9 +116,11 @@ fi
 if [ -f "${AOT_DYLIB}" ]; then
   # Frameworks/, not dotnet/: iOS runs only signed code, and the tools that re-sign a sideloaded
   # app (AltStore, Sideloadly, SideStore, ...) sign the dylibs in Frameworks/. The app tells Mono
-  # to look there (--aot-path, see tph_mono_init).
+  # loads it through the dotnet/ symlink below (see tph_mono_init).
   rm -f "${APP}/dotnet/System.Private.CoreLib.dll.dylib"
   cp -f "${AOT_DYLIB}" "${APP}/Frameworks/"
+  # Mono's AOT loader opens "<CoreLib>.dylib" next to CoreLib: point it at the signed copy.
+  ln -sf "../Frameworks/System.Private.CoreLib.dll.dylib" "${APP}/dotnet/System.Private.CoreLib.dll.dylib"
   if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
     codesign --force --sign - --timestamp=none "${APP}/Frameworks/System.Private.CoreLib.dll.dylib"
   fi

@@ -188,7 +188,7 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
     /*
      * The image is built by the app build (embed-dotnet-runtime.sh) into Frameworks/, where the
      * signing tools that re-sign a sideloaded app sign every dylib (iOS loads no unsigned code), and
-     * Mono is told to look there with --aot-path. An older layout kept it next to CoreLib.
+     * dotnet/System.Private.CoreLib.dll.dylib is a symlink to it, where Mono's AOT loader looks.
      */
     char corelib_aot[TPH_PATH_MAX];
     int aot_in_frameworks = 0;
@@ -201,12 +201,9 @@ static int tph_mono_init(const char *bcl_dir, const char *native_dirs, const cha
     if (stat(corelib_aot, &st) == 0) {
         snprintf(tph_aot_image, sizeof(tph_aot_image), "%s", corelib_aot);
         fprintf(stderr, "[tph-mono] execution mode: interpreter with AOT-compiled CoreLib (MONO_AOT_MODE_INTERP), image %s\n", corelib_aot);
-        if (aot_in_frameworks) {
-            char option[TPH_PATH_MAX + 16];
-            snprintf(option, sizeof(option), "--aot-path=%s", aot_dir);
-            char *options[] = { option };
-            mono_jit_parse_options(1, options);
-        }
+        /* Mono's AOT loader opens "<CoreLib path>.dylib". The app build puts the image in Frameworks/
+         * (signed by sideloading tools) and links dotnet/System.Private.CoreLib.dll.dylib to it, so the
+         * loader finds it there. (mono_jit_parse_options rejects --aot-path and exits the process.) */
         mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP);
     } else {
         /* No CoreLib image: interpreter-only works only where writable+executable memory is allowed. */
