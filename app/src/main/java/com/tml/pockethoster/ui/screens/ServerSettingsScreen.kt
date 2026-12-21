@@ -144,8 +144,13 @@ fun ServerSettingsScreen(
     onOpenMods: (ServerConfig) -> Unit = {},
     /** Opens Profile → Installations if user wants to inspect or install frpc there. */
     onOpenInstallations: () -> Unit = {},
-    /** Opens Settings → Cloud Group Sync for account and group management. */
+    /** Opens Shared Servers (Friend Access) for account and group management. */
     onOpenCloudSync: () -> Unit = {},
+    /** Opens directly on the Friend Access & Cloud Sync sub-page when true. */
+    initialOpenCloudSync: Boolean = false,
+    /** Increments whenever sync account/group state changes externally. */
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
 ) {
     var server by remember(serverId) { mutableStateOf<ServerConfig?>(null) }
     var loading by remember(serverId) { mutableStateOf(true) }
@@ -188,6 +193,9 @@ fun ServerSettingsScreen(
                 onOpenMods = onOpenMods,
                 onOpenInstallations = onOpenInstallations,
                 onOpenCloudSync = onOpenCloudSync,
+                initialOpenCloudSync = initialOpenCloudSync,
+                syncRefreshTick = syncRefreshTick,
+                onSyncStateChanged = onSyncStateChanged,
                 onBack = onBack,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -382,17 +390,22 @@ private fun ServerSettingsPages(
     onOpenMods: (ServerConfig) -> Unit,
     onOpenInstallations: () -> Unit,
     onOpenCloudSync: () -> Unit,
+    initialOpenCloudSync: Boolean = false,
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var server by remember(initial.id) { mutableStateOf(initial) }
-    var page by rememberSaveable(initial.id) { mutableStateOf<SettingsPage?>(null) }
+    var page by rememberSaveable(initial.id, initialOpenCloudSync) {
+        mutableStateOf<SettingsPage?>(if (initialOpenCloudSync) SettingsPage.CLOUD_SYNC else null)
+    }
     var phoneTotal by remember { mutableStateOf<Long?>(null) }
     var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
     var syncLink by remember(initial.id) { mutableStateOf<ServerSyncLink?>(null) }
     LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
-    LaunchedEffect(initial.id, page) {
+    LaunchedEffect(initial.id, page, syncRefreshTick) {
         syncLink = withContext(Dispatchers.IO) { SyncStore(context.filesDir).getLinkForServer(initial.id) }
         if (server.software.supportsMods) {
             modCounts = withContext(Dispatchers.IO) {
@@ -435,8 +448,10 @@ private fun ServerSettingsPages(
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
         SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
             server = server,
+            syncRefreshTick = syncRefreshTick,
             onOpenCloudSyncAccount = onOpenCloudSync,
-            onBack = { page = null },
+            onSyncStateChanged = onSyncStateChanged,
+            onBack = { if (initialOpenCloudSync) onBack() else page = null },
             modifier = modifier,
         )
     }
@@ -499,7 +514,7 @@ private fun SettingsOverview(
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                UiSectionLabel(title = "Cloud Group Sync")
+                UiSectionLabel(title = "Friend Access & Cloud Sync")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
@@ -508,11 +523,11 @@ private fun SettingsOverview(
                 ) {
                     SettingsNavRow(
                         icon = Icons.Outlined.CloudSync,
-                        title = "Group World & Mod Sync",
+                        title = "Shared Hosting & Sync",
                         summary = syncLink?.let {
-                            val interval = if (it.syncIntervalMinutes == 0) "sync on stop" else "auto-sync ${it.syncIntervalMinutes}m"
-                            "${it.groupName} · rev ${it.localWorldRevision} · $interval"
-                        } ?: "Not linked · share this world with a group",
+                            val interval = if (it.syncIntervalMinutes == 0) "backup on stop" else "auto-backup ${it.syncIntervalMinutes}m"
+                            "Shared as '${it.groupName}' · v${it.localWorldRevision} · $interval"
+                        } ?: "Share this server with friends (Aternos-style)",
                         onClick = { onOpen(SettingsPage.CLOUD_SYNC) },
                     )
                 }

@@ -70,10 +70,11 @@ fun SettingsScreen(
     onAppearanceChange: (AppAppearanceConfig) -> Unit,
     onOpenInstallations: () -> Unit,
     onOpenCloudSync: () -> Unit = {},
+    syncRefreshTick: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val syncSession = remember(context) { SyncStore(context.filesDir).loadSession() }
+    val syncSession = remember(context, syncRefreshTick) { SyncStore(context.filesDir).loadSession() }
     var showNotices by remember { mutableStateOf(false) }
 
     Box(
@@ -113,9 +114,9 @@ fun SettingsScreen(
             item {
                 SettingsNavCard(
                     icon = Icons.Outlined.CloudSync,
-                    title = "Cloud Group Sync",
-                    subtitle = syncSession?.let { "Signed in as @${it.user.username} · manage groups & world sync" }
-                        ?: "Share one world & modpack with a group (one host at a time)",
+                    title = "Shared Servers (Friend Access)",
+                    subtitle = syncSession?.let { "Signed in as @${it.user.username} · Aternos-style friend hosting" }
+                        ?: "Let friends start your server & sync worlds/mods automatically",
                     onClick = onOpenCloudSync,
                 )
             }

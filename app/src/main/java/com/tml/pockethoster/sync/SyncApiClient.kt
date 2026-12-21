@@ -110,6 +110,10 @@ class SyncApiClient(
         requestJson("DELETE", "/groups/${enc(groupId)}", body = null, auth = true)
     }
 
+    fun removeMember(groupId: String, userId: String) {
+        requestJson("DELETE", "/groups/${enc(groupId)}/members/${enc(userId)}", body = null, auth = true)
+    }
+
     fun claimHost(groupId: String, address: String? = null): SyncLeaseClaim {
         val body = JSONObject().apply {
             if (!address.isNullOrBlank()) put("address", address)

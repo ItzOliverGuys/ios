@@ -74,6 +74,9 @@ class SyncClientAndPackerTest {
         File(worldsDir, "MyWorld.twld").writeText("twld-bytes")
         File(configsDir, "Calamity.json").writeText("{\"bosses\":true}")
 
+        // Fallback resolves imported worlds whose filename differs from configured worldName
+        assertEquals("MyWorld.wld", WorldSyncPacker.resolveWorldFile(worldsDir, "DifferentConfiguredName")?.name)
+
         val zip1 = File(tmp.root, "bundle1.zip")
         val zip2 = File(tmp.root, "bundle2.zip")
         val packed1 = WorldSyncPacker.packWorldBundle(worldsDir, configsDir, "MyWorld", zip1)!!

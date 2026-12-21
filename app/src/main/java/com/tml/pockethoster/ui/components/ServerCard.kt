@@ -22,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
@@ -65,6 +67,8 @@ import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ServerTelemetry
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncGroup
 import com.tml.pockethoster.ui.model.ServerCardMenu
 import com.tml.pockethoster.ui.model.ServerCardStatus
 import com.tml.pockethoster.ui.model.ServerInitials
@@ -103,6 +107,9 @@ fun ServerCard(
     onStop: () -> Unit = {},
     onRestart: () -> Unit = {},
     onForceStop: () -> Unit = {},
+    syncLink: ServerSyncLink? = null,
+    remoteSyncGroup: SyncGroup? = null,
+    onOpenSync: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isTml = server.software == ServerSoftware.TMODLOADER
@@ -307,6 +314,77 @@ fun ServerCard(
                 }
             }
 
+            val remoteHost = remoteSyncGroup?.host?.takeIf { it.active }
+            val hostedByFriend = remoteHost != null && status == ServerCardStatus.OFFLINE
+            if (syncLink != null) {
+                val context = LocalContext.current
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    onClick = {
+                        if (hostedByFriend && !remoteHost?.address.isNullOrBlank()) {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("Server IP", remoteHost!!.address))
+                            Toast.makeText(context, "Copied ${remoteHost.address}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onOpenSync?.invoke()
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hostedByFriend) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hostedByFriend) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        },
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (hostedByFriend) Icons.Outlined.Groups else Icons.Outlined.CloudSync,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val label = when {
+                            hostedByFriend && !remoteHost?.address.isNullOrBlank() ->
+                                "Hosted by @${remoteHost?.username ?: "friend"} · ${remoteHost?.address}"
+                            hostedByFriend ->
+                                "Hosted by @${remoteHost?.username ?: "friend"}"
+                            else ->
+                                "Shared · ${syncLink.groupName}"
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (hostedByFriend) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (hostedByFriend) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (hostedByFriend && !remoteHost?.address.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy IP",
+                                modifier = Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (hostable && controls.showProgress) {
                 Spacer(modifier = Modifier.height(8.dp))
                 RunProgressLine(runState)
@@ -345,7 +423,7 @@ fun ServerCard(
                     }
                     controls.showStart -> Button(
                         onClick = onStart,
-                        enabled = hostable && startEnabled && copying == null,
+                        enabled = hostable && startEnabled && copying == null && !hostedByFriend,
                         modifier = Modifier.weight(1f).height(38.dp),
                         shape = RoundedCornerShape(UiTokens.InnerRadius),
                         contentPadding = compact,
@@ -354,9 +432,18 @@ fun ServerCard(
                             contentColor = MaterialTheme.colorScheme.primary,
                         ),
                     ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            if (hostedByFriend) Icons.Outlined.Groups else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text(stringResource(R.string.action_start), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (hostedByFriend) "Hosted by @${remoteHost?.username ?: "friend"}" else stringResource(R.string.action_start),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     else -> Button(
                         onClick = {},

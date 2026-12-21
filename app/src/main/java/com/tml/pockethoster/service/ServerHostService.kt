@@ -131,6 +131,9 @@ class ServerHostService : Service() {
     @Volatile private var monitorStop = AtomicBoolean(false)
     @Volatile private var activeSyncSession: ActiveSyncSession? = null
     @Volatile private var pendingSyncUpload: Boolean = false
+    @Volatile private var syncSaveBaselineMtime: Long = 0L
+    @Volatile private var syncSaveSawComplete: Boolean = false
+    @Volatile private var syncHeartbeatStop = AtomicBoolean(true)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -368,6 +371,8 @@ class ServerHostService : Service() {
         }
         activeSyncSession = syncSession
         pendingSyncUpload = false
+        syncSaveSawComplete = false
+        val syncHeartbeatThread = syncSession?.let { startSyncHeartbeatThread(it, syncCoordinator) }
 
         var cleanExit = false
         try {
@@ -379,6 +384,8 @@ class ServerHostService : Service() {
             cleanExit = exit != null && !forceStopped.get() && (exit == 0 || currentState == ServerRunState.STOPPING)
             return exit
         } finally {
+            syncHeartbeatStop.set(true)
+            syncHeartbeatThread?.interrupt()
             activeSyncSession = null
             if (syncSession != null) {
                 syncCoordinator.releaseSession(
@@ -775,6 +782,9 @@ class ServerHostService : Service() {
                     if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
                         updateState(currentState, statusDetail)
                     }
+                    if (pendingSyncUpload && (line.contains("Validating world save: 100%", ignoreCase = true) || line.contains("Saved world", ignoreCase = true))) {
+                        syncSaveSawComplete = true
+                    }
                     if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
                         hasRestartCommand = true
                         updateState(currentState, statusDetail)
@@ -787,6 +797,38 @@ class ServerHostService : Service() {
         start()
     }
 
+
+    /**
+     * Keeps the shared host lease alive even during slow first-time tModLoader copies or
+     * world generation before the server process and telemetry loop start.
+     */
+    private fun startSyncHeartbeatThread(
+        session: ActiveSyncSession,
+        coordinator: ServerSyncCoordinator,
+    ): Thread {
+        syncHeartbeatStop = AtomicBoolean(false)
+        val stopFlag = syncHeartbeatStop
+        return Thread(
+            {
+                while (!stopFlag.get() && !forceStopped.get()) {
+                    try {
+                        Thread.sleep(5_000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (stopFlag.get() || forceStopped.get()) break
+                    val liveAddr = if (tunnelState == TunnelState.CONNECTED) publicAddress else null
+                    coordinator.heartbeatIfDue(session, liveAddr, System.currentTimeMillis()) { msg, err ->
+                        appendLine("$APP $msg", isError = err)
+                    }
+                }
+            },
+            "sync-lease-heartbeat",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
         lowMemoryGuard.reset()
@@ -846,18 +888,29 @@ class ServerHostService : Service() {
                     val sync = activeSyncSession
                     if (sync != null) {
                         val now = System.currentTimeMillis()
-                        val liveAddr = if (tunnelState == TunnelState.CONNECTED) publicAddress else null
-                        syncCoordinator.heartbeatIfDue(sync, liveAddr, now) { msg, err ->
-                            appendLine("$APP $msg", isError = err)
-                        }
                         if (currentState == ServerRunState.RUNNING && sync.syncIntervalMinutes > 0) {
-                            if (pendingSyncUpload && now - syncSaveRequestedAt >= 5_000L) {
-                                pendingSyncUpload = false
-                                lastCloudSyncAt = now
-                                syncCoordinator.uploadWorldNow(sync, reason = "auto-sync") { msg, err ->
-                                    appendLine("$APP $msg", isError = err)
+                            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, sync.serverId)
+                            val wldFile = com.tml.pockethoster.sync.WorldSyncPacker.resolveWorldFile(worldsDir, sync.worldFileName)
+                            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+                            if (pendingSyncUpload) {
+                                val elapsed = now - syncSaveRequestedAt
+                                val mtimeChanged = wldFile != null && wldFile.lastModified() > syncSaveBaselineMtime
+                                val readyToUpload = !tmpSaving && (
+                                    (syncSaveSawComplete && elapsed >= 3_000L) ||
+                                        (mtimeChanged && elapsed >= 4_000L) ||
+                                        elapsed >= 25_000L
+                                    )
+                                if (readyToUpload) {
+                                    pendingSyncUpload = false
+                                    syncSaveSawComplete = false
+                                    lastCloudSyncAt = now
+                                    syncCoordinator.uploadWorldNow(sync, reason = "auto-sync") { msg, err ->
+                                        appendLine("$APP $msg", isError = err)
+                                    }
                                 }
-                            } else if (!pendingSyncUpload && now - lastCloudSyncAt >= sync.syncIntervalMinutes * 60_000L) {
+                            } else if (now - lastCloudSyncAt >= sync.syncIntervalMinutes * 60_000L) {
+                                syncSaveBaselineMtime = wldFile?.lastModified() ?: 0L
+                                syncSaveSawComplete = false
                                 syncSaveRequestedAt = now
                                 pendingSyncUpload = true
                                 appendLine("$APP Cloud Sync: saving world before upload…", isError = false)

@@ -115,6 +115,10 @@ import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncApiClient
+import com.tml.pockethoster.sync.SyncGroup
+import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.screens.CloudSyncScreen
 import com.tml.pockethoster.ui.screens.InstallationsScreen
 import com.tml.pockethoster.ui.screens.ModsScreen
@@ -166,6 +170,10 @@ fun MainScreen(
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
     var showCloudSync by rememberSaveable { mutableStateOf(false) }
+    var openSettingsOnSync by rememberSaveable { mutableStateOf(false) }
+    var syncRefreshTick by remember { mutableIntStateOf(0) }
+    var syncLinks by remember { mutableStateOf<Map<String, ServerSyncLink>>(emptyMap()) }
+    var remoteGroupsById by remember { mutableStateOf<Map<String, SyncGroup>>(emptyMap()) }
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -225,6 +233,23 @@ fun MainScreen(
         selectedServerId = null
         runtimeController.startServer(server.id, server.name, notice)
         openConsoleServerId = server.id
+    }
+
+    // Refresh Cloud Sync links + live host statuses whenever Home is shown or sync state changes
+    LaunchedEffect(syncRefreshTick, selectedTab, showCloudSync, runStatus.state) {
+        val store = SyncStore(context.filesDir)
+        val loadedLinks = withContext(Dispatchers.IO) { store.loadAllLinks() }
+        syncLinks = loadedLinks.associateBy { it.serverId }
+        if (loadedLinks.isNotEmpty() && store.loadSession() != null) {
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching { SyncApiClient(store).listGroups() }.getOrNull()
+            }
+            if (fetched != null) {
+                remoteGroupsById = fetched.associateBy { it.id }
+            }
+        } else {
+            remoteGroupsById = emptyMap()
+        }
     }
 
     // First launch only sets up Debian 13 and the packages Linux + Steam Workshop need. Picking
@@ -660,11 +685,36 @@ fun MainScreen(
                     )
                 }
 
-                // Overlay 1a: Cloud Group Sync
+                // Overlay 1a: Shared Servers (Friend Access / Cloud Group Sync)
                 showCloudSync -> {
-                    BackHandler { showCloudSync = false }
+                    BackHandler {
+                        showCloudSync = false
+                        syncRefreshTick++
+                    }
                     CloudSyncScreen(
-                        onBack = { showCloudSync = false },
+                        servers = serverList,
+                        repository = repository,
+                        onServersChanged = {
+                            scope.launch {
+                                val reloaded = withContext(Dispatchers.IO) { runCatching { repository.loadServers() }.getOrNull() }
+                                if (reloaded != null) servers = reloaded
+                                syncRefreshTick++
+                            }
+                        },
+                        onSyncStateChanged = { syncRefreshTick++ },
+                        onOpenServerSync = { server ->
+                            showCloudSync = false
+                            openSettingsOnSync = true
+                            selectedSettingsServerId = server.id
+                        },
+                        onStartServer = { server ->
+                            showCloudSync = false
+                            requestStartServer(server)
+                        },
+                        onBack = {
+                            showCloudSync = false
+                            syncRefreshTick++
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -764,11 +814,18 @@ fun MainScreen(
                                 if (server.id == updated.id) updated else server
                             }
                         },
-                        onBack = { selectedSettingsServerId = null },
+                        onBack = {
+                            selectedSettingsServerId = null
+                            openSettingsOnSync = false
+                            syncRefreshTick++
+                        },
                         modifier = Modifier.fillMaxSize(),
                         onOpenMods = { server -> openModsFor(server) },
                         onOpenInstallations = { showInstallations = true },
                         onOpenCloudSync = { showCloudSync = true },
+                        initialOpenCloudSync = openSettingsOnSync,
+                        syncRefreshTick = syncRefreshTick,
+                        onSyncStateChanged = { syncRefreshTick++ },
                     )
                 }
 
@@ -880,7 +937,17 @@ fun MainScreen(
                                                             filesServerId = server.id
                                                             selectedTab = MainTab.Files
                                                         },
-                                                        onOpenServerSettings = { selectedSettingsServerId = it.id },
+                                                        onOpenServerSettings = {
+                                                            openSettingsOnSync = false
+                                                            selectedSettingsServerId = it.id
+                                                        },
+                                                        onOpenCloudSync = { showCloudSync = true },
+                                                        onOpenServerSync = { server ->
+                                                            openSettingsOnSync = true
+                                                            selectedSettingsServerId = server.id
+                                                        },
+                                                        syncLinks = syncLinks,
+                                                        remoteGroupsById = remoteGroupsById,
                                                         onCreateServer = { showCreate = true },
                                                         runStatus = runStatus,
                                                         linuxReady = linuxSetup.allInstalled,
@@ -928,6 +995,7 @@ fun MainScreen(
                                                         onAppearanceChange = onAppearanceChange,
                                                         onOpenInstallations = { showInstallations = true },
                                                         onOpenCloudSync = { showCloudSync = true },
+                                                        syncRefreshTick = syncRefreshTick,
                                                     )
                                                 }
                                             }

@@ -24,15 +24,35 @@ data class PackedWorldBundle(
 object WorldSyncPacker {
     private const val MAX_EXTRACT_BYTES = 512L * 1024L * 1024L
 
+    /**
+     * Resolves the `.wld` file to sync for a server. Prefers `<worldFileName>.wld`, then a
+     * case-insensitive match, then falls back to the most recently modified non-empty `.wld`
+     * in [worldsDir] so imported worlds still upload cleanly.
+     */
+    fun resolveWorldFile(worldsDir: File, worldFileName: String): File? {
+        if (!worldsDir.isDirectory) return null
+        val exact = File(worldsDir, "$worldFileName.wld")
+        if (exact.isFile && exact.length() > 0L) return exact
+
+        val wldFiles = worldsDir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L && it.name.lowercase(Locale.US).endsWith(".wld") }
+            .orEmpty()
+        if (wldFiles.isEmpty()) return null
+
+        val targetLower = "$worldFileName.wld".lowercase(Locale.US)
+        return wldFiles.firstOrNull { it.name.lowercase(Locale.US) == targetLower }
+            ?: wldFiles.maxByOrNull { it.lastModified() }
+    }
+
     fun packWorldBundle(
         worldsDir: File,
         modConfigsDir: File?,
         worldFileName: String,
         outputZip: File,
     ): PackedWorldBundle? {
-        val wld = File(worldsDir, "$worldFileName.wld")
-        if (!wld.isFile || wld.length() == 0L) return null
-        val twld = File(worldsDir, "$worldFileName.twld").takeIf { it.isFile && it.length() > 0L }
+        val wld = resolveWorldFile(worldsDir, worldFileName) ?: return null
+        val baseName = wld.name.removeSuffix(".wld")
+        val twld = File(worldsDir, "$baseName.twld").takeIf { it.isFile && it.length() > 0L }
 
         val entries = mutableListOf<Pair<String, File>>()
         entries += "Worlds/${wld.name}" to wld
