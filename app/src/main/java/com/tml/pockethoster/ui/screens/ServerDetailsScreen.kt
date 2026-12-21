@@ -65,7 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.domain.PortInput
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
@@ -344,7 +346,7 @@ private fun ServerDetailsContent(
                 )
                 DetailRow(
                     label = stringResource(R.string.public_ip_details_label),
-                    value = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+                    value = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
                         ?.let { stringResource(R.string.public_ip_enabled_value, it) }
                         ?: stringResource(R.string.public_ip_disabled),
                 )
@@ -596,16 +598,12 @@ private fun EditServerScreen(
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val port = portText.trim().toIntOrNull()
-    val portIssue = if (port == null) {
-        ValidationIssue.PORT_OUT_OF_RANGE
-    } else {
-        ServerConfigValidator.validatePort(port)
-    }
+    // One port: with Public IP on a shared relay it must also be one that relay opens.
+    val portIssue = UnifiedPort.issue(portText, server.publicIp)
 
     fun draftOrNull(): ServerDraft? {
         val players = maxPlayersText.trim().toIntOrNull() ?: return null
-        val portNumber = portText.trim().toIntOrNull() ?: return null
+        val portNumber = PortInput.parse(portText) ?: return null
         return ServerDraft(
             name = name,
             software = server.software,
@@ -621,7 +619,7 @@ private fun EditServerScreen(
 
     fun save() {
         val draft = draftOrNull()
-        if (draft == null || ServerConfigValidator.validate(draft).isNotEmpty()) {
+        if (draft == null || portIssue != null || ServerConfigValidator.validate(draft).isNotEmpty()) {
             showErrors = true
             return
         }

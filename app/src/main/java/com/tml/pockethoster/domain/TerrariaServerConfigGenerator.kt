@@ -43,7 +43,7 @@ object TerrariaServerConfigGenerator {
                 appendLine("seed=${server.world.seed.trim()}")
             }
             appendLine("maxplayers=${server.world.maxPlayers}")
-            appendLine("port=${server.world.port}")
+            appendLine("port=${ServerPort.of(server)}")
             appendLine("password=${server.password}")
             if (server.motd.isNotBlank()) {
                 appendLine("motd=${server.motd.trim()}")
@@ -56,5 +56,18 @@ object TerrariaServerConfigGenerator {
             appendLine("secure=1")
             appendLine("priority=1")
         }
+    }
+}
+
+/**
+ * The server's single port, the one number three places must agree on: serverconfig.txt
+ * `port=` (the game listens there; neither launch command passes `-port`, so the config is the
+ * only source), and frpc.toml `localPort` and `remotePort`. Pure; unit-tested.
+ */
+object ServerPort {
+    fun of(server: ServerConfig): Int {
+        val port = server.world.port
+        require(port in ServerConfigValidator.MIN_PORT..ServerConfigValidator.MAX_PORT) { "Server port is not configured" }
+        return port
     }
 }

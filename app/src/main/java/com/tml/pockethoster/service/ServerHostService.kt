@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
+import android.net.wifi.WifiManager
 import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
@@ -26,8 +27,6 @@ import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.data.WorldSnapshotStore
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.LinuxEnvironment
-import com.tml.pockethoster.domain.FrpRelayPreset
-import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
@@ -36,10 +35,13 @@ import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.FrpClientLocator
+import com.tml.pockethoster.linux.FrpcVersion
 import com.tml.pockethoster.linux.FrpLinuxLaunch
 import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.domain.PublicIpIssueText
 import com.tml.pockethoster.linux.HideAndroidShim
 import com.tml.pockethoster.linux.LowMemorySaveGuard
 import com.tml.pockethoster.linux.MemoryAllocation
@@ -94,6 +96,7 @@ class ServerHostService : Service() {
     private val forceStopped = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var sessionWriter: ConsoleSessionStore.ActiveSessionWriter? = null
     @Volatile private var activeSessionId: String? = null
 
@@ -684,59 +687,65 @@ class ServerHostService : Service() {
         runCatching {
             stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { line ->
-                    appendLine(line, isError)
-                    if (TmlLinuxLaunch.isPreloadFailure(line)) {
-                        appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
-                    }
-                    val ready = if (activeSoftware == ServerSoftware.TERRARIA) {
-                        TerrariaLinuxLaunch.isReadyLine(line) || ConsoleOutput.isServerStartedLine(line)
-                    } else {
-                        ConsoleOutput.isServerStartedLine(line)
-                    }
-                    if (ready && currentState == ServerRunState.STARTING) {
-                        val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
-                            "Running · $publicAddress"
-                        } else {
-                            "Running · ${LocalNetwork.lanEndpoint(activePort)}"
-                        }
-                        updateState(ServerRunState.RUNNING, runningDetail)
-                        updateNotification(activeServerName ?: "Server", runningDetail)
-                        announcePublicIpWhenReady()
-                        if (!worldExistedBeforeStart &&
-                            activeAutomation.restartAfterFirstWorldGen &&
-                            firstWorldGenRestartTriggered.compareAndSet(false, true)
-                        ) {
-                            appendLine(
-                                "$APP First-time world generation complete. Saving and restarting cleanly to free WorldGen RAM…",
-                                isError = false,
-                            )
-                            Thread(
-                                {
-                                    runCatching { Thread.sleep(2_000L) }
-                                    if (currentState == ServerRunState.RUNNING && !forceStopped.get()) {
-                                        requestGracefulStop(restart = true)
-                                    }
-                                },
-                                "worldgen-clean-restart",
-                            ).apply {
-                                isDaemon = true
-                                start()
-                            }
-                        }
-                    }
-                    if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
-                        updateState(currentState, statusDetail)
-                    }
-                    if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
-                        hasRestartCommand = true
-                        updateState(currentState, statusDetail)
-                    }
+                    // Keep draining even if handling one line fails: a server whose stdout pipe
+                    // is not read blocks in Console.WriteLine, game thread included.
+                    runCatching { handleServerLine(line, isError) }
                 }
             }
         }
     }, if (isError) "server-stderr" else "server-stdout").apply {
         isDaemon = true
         start()
+    }
+
+    private fun handleServerLine(line: String, isError: Boolean) {
+        appendLine(line, isError)
+        if (TmlLinuxLaunch.isPreloadFailure(line)) {
+            appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
+        }
+        val ready = if (activeSoftware == ServerSoftware.TERRARIA) {
+            TerrariaLinuxLaunch.isReadyLine(line) || ConsoleOutput.isServerStartedLine(line)
+        } else {
+            ConsoleOutput.isServerStartedLine(line)
+        }
+        if (ready && currentState == ServerRunState.STARTING) {
+            val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
+                "Running · $publicAddress"
+            } else {
+                "Running · ${LocalNetwork.lanEndpoint(activePort)}"
+            }
+            updateState(ServerRunState.RUNNING, runningDetail)
+            updateNotification(activeServerName ?: "Server", runningDetail)
+            announcePublicIpWhenReady()
+            if (!worldExistedBeforeStart &&
+                activeAutomation.restartAfterFirstWorldGen &&
+                firstWorldGenRestartTriggered.compareAndSet(false, true)
+            ) {
+                appendLine(
+                    "$APP First-time world generation complete. Saving and restarting cleanly to free WorldGen RAM…",
+                    isError = false,
+                )
+                Thread(
+                    {
+                        runCatching { Thread.sleep(2_000L) }
+                        if (currentState == ServerRunState.RUNNING && !forceStopped.get()) {
+                            requestGracefulStop(restart = true)
+                        }
+                    },
+                    "worldgen-clean-restart",
+                ).apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+        if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
+            updateState(currentState, statusDetail)
+        }
+        if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
+            hasRestartCommand = true
+            updateState(currentState, statusDetail)
+        }
     }
 
 
@@ -869,10 +878,8 @@ class ServerHostService : Service() {
         val server: ServerConfig,
         val endpoint: String,
         val environment: ProotEnvironment,
-        val frpcBinary: File,
         val configDir: File,
         val invocation: com.tml.pockethoster.linux.ProotInvocation,
-        val rerollAttempt: Int = 0,
     )
 
     private fun prepareFrpTunnel(
@@ -886,17 +893,23 @@ class ServerHostService : Service() {
             tunnelDetail = null
             return null
         }
-        val issues = ServerConfigValidator.validatePublicIp(server.publicIp)
-        val endpoint = server.publicIp.publicEndpoint()
+        val publicIp = server.publicIp
+        val issues = ServerConfigValidator.validatePublicIp(publicIp, server.world.port)
+        val endpoint = publicIp.publicEndpoint(server.world.port)
         if (issues.isNotEmpty() || endpoint == null) {
-            fail("Public IP configuration is incomplete or invalid. Check Server settings → Network.")
+            val reasons = PublicIpIssueText.describe(issues, publicIp, server.world.port)
+            fail("Public IP configuration is incomplete or invalid ($reasons). Check Server settings → Network.")
             return null
         }
         val targetArch = LinuxTools.targetArch(this)
-        val frpInstall = installed.firstOrNull {
+        val frpInstalls = installed.filter {
             it.component == ComponentId.FRP_CLIENT &&
                 (targetArch == null || it.architecture == targetArch.dpkgArch || it.architecture == "arm")
-        } ?: installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
+        }.ifEmpty { installed.filter { it.component == ComponentId.FRP_CLIENT } }
+        // Prefer the frpc that matches freefrp.com's frps version (see FrpcVersion).
+        val frpInstall = FrpcVersion.pick(frpInstalls.map { it.version })
+            ?.let { picked -> frpInstalls.firstOrNull { it.version == picked } }
+            ?: frpInstalls.firstOrNull()
         if (frpInstall == null) {
             skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
             return null
@@ -924,11 +937,12 @@ class ServerHostService : Service() {
                 isError = true,
             )
         }
+        FrpcVersion.note(frpInstall.version)?.let { appendLine("$APP $it", isError = true) }
         val invocation = FrpLinuxLaunch.build(environment, frpcBinary, configDir)
         publicAddress = endpoint
         tunnelState = TunnelState.CONNECTING
-        tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
-        return PreparedFrpTunnel(server, endpoint, environment, frpcBinary, configDir, invocation, rerollAttempt = 0)
+        tunnelDetail = "Connecting to ${publicIp.effectiveAddr()}:${publicIp.effectiveControlPort()}…"
+        return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
     }
 
     /** Public IP is enabled but cannot run: say so and host locally instead of refusing to start. */
@@ -941,7 +955,8 @@ class ServerHostService : Service() {
     }
 
     private fun startFrpTunnel(prepared: PreparedFrpTunnel) {
-        appendLine("$APP Public IP tunnel (frpc): connecting to ${prepared.server.publicIp.effectiveAddr()}:${prepared.server.publicIp.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
+        val relay = prepared.server.publicIp
+        appendLine("$APP Public IP tunnel (frpc): connecting to ${relay.effectiveAddr()}:${relay.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
         prepared.environment.tmpDir.mkdirs()
         val builder = ProcessBuilder(prepared.invocation.argv).directory(prepared.environment.tmpDir)
         builder.environment().clear()
@@ -963,75 +978,14 @@ class ServerHostService : Service() {
         updateState(currentState, statusDetail)
 
         Thread({
+            var loggedInOnce = false
             runCatching {
                 started.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { raw ->
-                        val line = FrpLogParser.stripAnsi(raw).trim()
-                        if (line.isEmpty()) return@forEach
-                        val event = FrpLogParser.parse(line)
-                        appendLine("[frpc] $line", isError = event is FrpLogEvent.Error)
-                        when (event) {
-                            FrpLogEvent.LoggedIn -> {
-                                tunnelState = TunnelState.CONNECTING
-                                tunnelDetail = "Logged in to relay, binding port ${prepared.server.publicIp.remotePort}…"
-                                updateState(currentState, statusDetail)
-                            }
-                            FrpLogEvent.ProxyStarted -> {
-                                tunnelState = TunnelState.CONNECTED
-                                tunnelDetail = "Public IP active: ${prepared.endpoint}"
-                                appendLine("$APP Public IP active! Players can join via IP: ${prepared.endpoint}", isError = false)
-                                val nextDetail = if (currentState == ServerRunState.RUNNING) "Running · ${prepared.endpoint}" else statusDetail
-                                updateState(currentState, nextDetail)
-                                if (currentState == ServerRunState.RUNNING) {
-                                    updateNotification(activeServerName ?: "Server", "Running · ${prepared.endpoint}")
-                                }
-                            }
-                            is FrpLogEvent.Error -> {
-                                if (event.portInUse &&
-                                    prepared.server.publicIp.preset != FrpRelayPreset.CUSTOM &&
-                                    prepared.rerollAttempt < MAX_FRP_PORT_REROLLS &&
-                                    runningFlag.get() &&
-                                    currentState != ServerRunState.STOPPING && !forceStopped.get()
-                                ) {
-                                    val nextPort = PublicIpPorts.pickNonRoundPort(prepared.server.publicIp.preset.portRange)
-                                    val nextPublicIp = prepared.server.publicIp.copy(remotePort = nextPort)
-                                    val updatedServer = runCatching {
-                                        ServerRepository(filesDir).setPublicIp(prepared.server.id, nextPublicIp)
-                                    }.getOrElse { prepared.server.copy(publicIp = nextPublicIp) }
-                                    val nextEndpoint = updatedServer.publicIp.publicEndpoint()
-                                    if (nextEndpoint != null) {
-                                        appendLine(
-                                            "$APP Remote port ${prepared.server.publicIp.remotePort} is already in use; automatically switching to $nextEndpoint…",
-                                            isError = false,
-                                        )
-                                        val configFile = File(prepared.configDir, FrpLinuxLaunch.CONFIG_FILE)
-                                        configFile.writeText(FrpLinuxLaunch.buildConfigToml(updatedServer), Charsets.UTF_8)
-                                        configFile.setReadable(false, false); configFile.setReadable(true, true)
-                                        configFile.setWritable(false, false); configFile.setWritable(true, true)
-                                        activeFrpConfigFile = configFile
-                                        val nextInvocation = FrpLinuxLaunch.build(prepared.environment, prepared.frpcBinary, prepared.configDir)
-                                        val nextPrepared = prepared.copy(
-                                            server = updatedServer,
-                                            endpoint = nextEndpoint,
-                                            invocation = nextInvocation,
-                                            rerollAttempt = prepared.rerollAttempt + 1,
-                                        )
-                                        killProcessWithPid(started, frpPid)
-                                        publicAddress = nextEndpoint
-                                        tunnelState = TunnelState.CONNECTING
-                                        tunnelDetail = "Port in use — retrying on $nextEndpoint…"
-                                        updateState(currentState, statusDetail)
-                                        startFrpTunnel(nextPrepared)
-                                        return@useLines
-                                    }
-                                }
-                                tunnelState = TunnelState.ERROR
-                                tunnelDetail = event.detail
-                                appendLine("$APP Tunnel error: ${event.detail}", isError = true)
-                                updateState(currentState, statusDetail)
-                            }
-                            null -> Unit
-                        }
+                        // One bad line must never stop this reader: frpc writes its log to this
+                        // pipe, and a pipe nobody drains blocks frpc's logging and then its tunnel.
+                        runCatching { handleFrpLine(raw, prepared, loggedInOnce) }
+                            .onSuccess { if (it) loggedInOnce = true }
                     }
                 }
             }
@@ -1039,6 +993,56 @@ class ServerHostService : Service() {
             isDaemon = true
             start()
         }
+    }
+
+    /** Handles one frpc output line. Returns true once frpc has logged in to the relay. */
+    private fun handleFrpLine(raw: String, prepared: PreparedFrpTunnel, loggedInBefore: Boolean): Boolean {
+        val line = FrpLogParser.stripAnsi(raw).trim()
+        if (line.isEmpty()) return loggedInBefore
+        val event = FrpLogParser.parse(line)
+        appendLine(
+            "[frpc] $line",
+            isError = event is FrpLogEvent.Error || event is FrpLogEvent.LocalServiceUnreachable || event is FrpLogEvent.SessionTrouble,
+        )
+        when (event) {
+            FrpLogEvent.Connecting -> if (loggedInBefore) {
+                tunnelState = TunnelState.CONNECTING
+                tunnelDetail = "Relay connection dropped; reconnecting…"
+                appendLine(
+                    "$APP Relay: the connection to ${FreeFrpRelay.LABEL} dropped and frpc is reconnecting. " +
+                        "Anyone joining or playing through the Public IP right now is cut off and must rejoin.",
+                    isError = true,
+                )
+                updateState(currentState, statusDetail)
+            }
+            FrpLogEvent.LoggedIn -> {
+                tunnelState = TunnelState.CONNECTING
+                tunnelDetail = "Logged in to relay, binding port ${prepared.server.world.port}…"
+                updateState(currentState, statusDetail)
+                return true
+            }
+            FrpLogEvent.ProxyStarted -> {
+                tunnelState = TunnelState.CONNECTED
+                tunnelDetail = "Public IP active: ${prepared.endpoint}"
+                appendLine("$APP ${FrpLinuxLaunch.startedLine(prepared.server)}", isError = false)
+                appendLine("$APP Public IP active! Players can join via IP: ${prepared.endpoint}", isError = false)
+                val nextDetail = if (currentState == ServerRunState.RUNNING) "Running · ${prepared.endpoint}" else statusDetail
+                updateState(currentState, nextDetail)
+                if (currentState == ServerRunState.RUNNING) {
+                    updateNotification(activeServerName ?: "Server", "Running · ${prepared.endpoint}")
+                }
+            }
+            is FrpLogEvent.LocalServiceUnreachable -> appendLine("$APP Relay: ${event.detail}", isError = true)
+            is FrpLogEvent.SessionTrouble -> appendLine("$APP Relay: ${event.detail}", isError = true)
+            is FrpLogEvent.Error -> {
+                tunnelState = TunnelState.ERROR
+                tunnelDetail = event.detail
+                appendLine("$APP Tunnel error: ${event.detail}", isError = true)
+                updateState(currentState, statusDetail)
+            }
+            null -> Unit
+        }
+        return loggedInBefore
     }
 
     /**
@@ -1052,8 +1056,14 @@ class ServerHostService : Service() {
         when {
             address == null || tunnelState == TunnelState.OFF ->
                 appendLine("$APP Server ready. Players on the same Wi-Fi can join via IP: $local", isError = false)
-            tunnelState == TunnelState.CONNECTED ->
+            tunnelState == TunnelState.CONNECTED -> {
                 appendLine("$APP Server ready. Players can join via Public IP: $address (same Wi-Fi: $local)", isError = false)
+                appendLine(
+                    "$APP If a join through the Public IP stalls (for example on \"Receiving tile data\"), try a join on the same Wi-Fi at $local. " +
+                        "If that works, the server is fine and the relay path is the problem; the [frpc] and Relay lines here say why.",
+                    isError = false,
+                )
+            }
             tunnelState == TunnelState.CONNECTING ->
                 appendLine("$APP Server ready. Same Wi-Fi: $local. Public IP $address works once the tunnel connects.", isError = false)
             else ->
@@ -1062,6 +1072,16 @@ class ServerHostService : Service() {
     }
 
     private fun stopFrpTunnel() {
+        // Ask frpc to close its relay session first (SIGTERM makes it log out), so freefrp.com
+        // frees this server's proxy name and port at once instead of after a keepalive timeout;
+        // a restart can then claim the same port. SIGKILL follows for anything still running.
+        val fPid = frpPid
+        val fProc = frpProcess
+        if (fPid != null && fProc != null && fProc.isAlive) {
+            val tree = runCatching { ProcessTree.descendants(fPid, ProcessTree.snapshot()) }.getOrDefault(emptyList())
+            tree.forEach { runCatching { android.os.Process.sendSignal(it, SIGTERM) } }
+            runCatching { fProc.waitFor(1_500, TimeUnit.MILLISECONDS) }
+        }
         killProcessWithPid(frpProcess, frpPid)
         frpProcess = null
         frpPid = null
@@ -1283,10 +1303,31 @@ class ServerHostService : Service() {
             }
         }
         if (wakeLock?.isHeld == false) wakeLock?.acquire(12 * 60 * 60 * 1000L)
+        acquireWifiLock()
     }
 
     private fun releaseWakeLock() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    }
+
+    /**
+     * Keeps Wi-Fi out of power-save while a server runs, so the radio does not batch or delay
+     * packets when the screen goes off (LAN players and the relay connection both ride on it).
+     * Needs only WAKE_LOCK, which the app already holds.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        runCatching {
+            val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
+            if (wifiLock == null) {
+                // HIGH_PERF keeps Wi-Fi out of power-save with the screen off. Android 14 deprecates
+                // it and may ignore it; LOW_LATENCY would only apply with the app in front.
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "tMLPocketHoster:Server").apply { setReferenceCounted(false) }
+            }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        }
     }
 
     private fun openSessionWriter(logsDir: File) {
@@ -1308,9 +1349,9 @@ class ServerHostService : Service() {
         const val CHANNEL_ID = "pockethoster_server_channel"
         const val NOTIFICATION_ID = 4201
         const val MAX_CONSOLE_LINES = 600
-        const val MAX_FRP_PORT_REROLLS = 3
         const val STOP_TIMEOUT_MS = 45_000L
         const val SIGKILL = 9
+        const val SIGTERM = 15
         const val MIB = 1024L * 1024L
         const val SHIM_DIR = "linux/tools/hide_android"
     }
