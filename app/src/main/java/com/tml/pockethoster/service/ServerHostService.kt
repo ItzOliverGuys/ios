@@ -58,6 +58,9 @@ import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.VersionOrder
 import com.tml.pockethoster.data.ServerCopySpec
 import com.tml.pockethoster.runtime.TmlPackageManager
+import com.tml.pockethoster.sync.ActiveSyncSession
+import com.tml.pockethoster.sync.ServerSyncCoordinator
+import com.tml.pockethoster.sync.SyncApiException
 import java.io.File
 import java.io.FileWriter
 import java.io.InputStream
@@ -126,6 +129,8 @@ class ServerHostService : Service() {
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
     private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
+    @Volatile private var activeSyncSession: ActiveSyncSession? = null
+    @Volatile private var pendingSyncUpload: Boolean = false
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -327,6 +332,16 @@ class ServerHostService : Service() {
             appendLine("$APP Fatal error: ${error.javaClass.simpleName}: ${error.message}", isError = true)
             updateState(ServerRunState.ERROR, error.message ?: "Unexpected failure")
         } finally {
+            activeSyncSession?.let { syncSession ->
+                activeSyncSession = null
+                runCatching {
+                    ServerSyncCoordinator(filesDir).releaseSession(
+                        session = syncSession,
+                        uploadFinalWorld = false,
+                        onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                    )
+                }
+            }
             killProcessTree()
             runningFlag.set(false)
             releaseWakeLock()
@@ -342,7 +357,40 @@ class ServerHostService : Service() {
             ?: return fail("Server profile disappeared before launch.")
         activePort = server.world.port
         activeSoftware = server.software
-        if (server.software == ServerSoftware.TERRARIA) return runTerrariaOnce(server)
+
+        val syncCoordinator = ServerSyncCoordinator(filesDir)
+        val syncSession = try {
+            syncCoordinator.prepareForHost(server) { msg, err -> appendLine("$APP $msg", isError = err) }
+        } catch (err: SyncApiException) {
+            return fail(err.message)
+        } catch (err: Exception) {
+            return fail("Cloud Sync failed: ${err.message ?: err.javaClass.simpleName}")
+        }
+        activeSyncSession = syncSession
+        pendingSyncUpload = false
+
+        var cleanExit = false
+        try {
+            val exit = if (server.software == ServerSoftware.TERRARIA) {
+                runTerrariaOnce(server)
+            } else {
+                runTModLoaderOnce(server)
+            }
+            cleanExit = exit != null && !forceStopped.get() && (exit == 0 || currentState == ServerRunState.STOPPING)
+            return exit
+        } finally {
+            activeSyncSession = null
+            if (syncSession != null) {
+                syncCoordinator.releaseSession(
+                    session = syncSession,
+                    uploadFinalWorld = cleanExit,
+                    onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                )
+            }
+        }
+    }
+
+    private fun runTModLoaderOnce(server: com.tml.pockethoster.domain.ServerConfig): Int? {
 
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
@@ -748,6 +796,9 @@ class ServerHostService : Service() {
             {
                 var lastBroadcastRss = -1L
                 var lastAutoSaveAt = System.currentTimeMillis()
+                var lastCloudSyncAt = System.currentTimeMillis()
+                var syncSaveRequestedAt = 0L
+                val syncCoordinator = ServerSyncCoordinator(filesDir)
                 while (!stopFlag.get() && !forceStopped.get()) {
                     try {
                         Thread.sleep(4_000L)
@@ -789,6 +840,29 @@ class ServerHostService : Service() {
                             lastAutoSaveAt = now
                             appendLine("$APP Auto-save triggered (every ${saveMins}m).", isError = false)
                             writeStdin("save")
+                        }
+                    }
+
+                    val sync = activeSyncSession
+                    if (sync != null) {
+                        val now = System.currentTimeMillis()
+                        val liveAddr = if (tunnelState == TunnelState.CONNECTED) publicAddress else null
+                        syncCoordinator.heartbeatIfDue(sync, liveAddr, now) { msg, err ->
+                            appendLine("$APP $msg", isError = err)
+                        }
+                        if (currentState == ServerRunState.RUNNING && sync.syncIntervalMinutes > 0) {
+                            if (pendingSyncUpload && now - syncSaveRequestedAt >= 5_000L) {
+                                pendingSyncUpload = false
+                                lastCloudSyncAt = now
+                                syncCoordinator.uploadWorldNow(sync, reason = "auto-sync") { msg, err ->
+                                    appendLine("$APP $msg", isError = err)
+                                }
+                            } else if (!pendingSyncUpload && now - lastCloudSyncAt >= sync.syncIntervalMinutes * 60_000L) {
+                                syncSaveRequestedAt = now
+                                pendingSyncUpload = true
+                                appendLine("$APP Cloud Sync: saving world before upload…", isError = false)
+                                writeStdin("save")
+                            }
                         }
                     }
                 }

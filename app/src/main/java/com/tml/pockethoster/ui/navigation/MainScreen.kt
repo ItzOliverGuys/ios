@@ -115,6 +115,7 @@ import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
+import com.tml.pockethoster.ui.screens.CloudSyncScreen
 import com.tml.pockethoster.ui.screens.InstallationsScreen
 import com.tml.pockethoster.ui.screens.ModsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
@@ -164,6 +165,7 @@ fun MainScreen(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
+    var showCloudSync by rememberSaveable { mutableStateOf(false) }
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -658,6 +660,15 @@ fun MainScreen(
                     )
                 }
 
+                // Overlay 1a: Cloud Group Sync
+                showCloudSync -> {
+                    BackHandler { showCloudSync = false }
+                    CloudSyncScreen(
+                        onBack = { showCloudSync = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
                 // Overlay 1b: Direct Mod Config Editor (opened from Mods -> Mod Detail -> Edit Config)
                 directEditorTarget != null -> {
                     val (editorServerId, editorPath) = directEditorTarget!!
@@ -757,6 +768,7 @@ fun MainScreen(
                         modifier = Modifier.fillMaxSize(),
                         onOpenMods = { server -> openModsFor(server) },
                         onOpenInstallations = { showInstallations = true },
+                        onOpenCloudSync = { showCloudSync = true },
                     )
                 }
 
@@ -915,6 +927,7 @@ fun MainScreen(
                                                         appearance = appearance,
                                                         onAppearanceChange = onAppearanceChange,
                                                         onOpenInstallations = { showInstallations = true },
+                                                        onOpenCloudSync = { showCloudSync = true },
                                                     )
                                                 }
                                             }

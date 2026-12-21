@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Landscape
@@ -49,6 +50,8 @@ import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.ServerInitialsTile
@@ -141,6 +144,8 @@ fun ServerSettingsScreen(
     onOpenMods: (ServerConfig) -> Unit = {},
     /** Opens Profile → Installations if user wants to inspect or install frpc there. */
     onOpenInstallations: () -> Unit = {},
+    /** Opens Settings → Cloud Group Sync for account and group management. */
+    onOpenCloudSync: () -> Unit = {},
 ) {
     var server by remember(serverId) { mutableStateOf<ServerConfig?>(null) }
     var loading by remember(serverId) { mutableStateOf(true) }
@@ -182,6 +187,7 @@ fun ServerSettingsScreen(
                 onServerUpdated = onServerUpdated,
                 onOpenMods = onOpenMods,
                 onOpenInstallations = onOpenInstallations,
+                onOpenCloudSync = onOpenCloudSync,
                 onBack = onBack,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -301,7 +307,7 @@ private fun SettingsLoadFailed(
 }
 
 /** Which page of Server settings is open: the overview (null) or one row's page. */
-private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK }
+private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK, CLOUD_SYNC }
 
 private fun SettingsRow.page(): SettingsPage = when (this) {
     SettingsRow.GAMEPLAY -> SettingsPage.GAMEPLAY
@@ -375,6 +381,7 @@ private fun ServerSettingsPages(
     onServerUpdated: (ServerConfig) -> Unit,
     onOpenMods: (ServerConfig) -> Unit,
     onOpenInstallations: () -> Unit,
+    onOpenCloudSync: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -383,8 +390,10 @@ private fun ServerSettingsPages(
     var page by rememberSaveable(initial.id) { mutableStateOf<SettingsPage?>(null) }
     var phoneTotal by remember { mutableStateOf<Long?>(null) }
     var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
+    var syncLink by remember(initial.id) { mutableStateOf<ServerSyncLink?>(null) }
     LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
     LaunchedEffect(initial.id, page) {
+        syncLink = withContext(Dispatchers.IO) { SyncStore(context.filesDir).getLinkForServer(initial.id) }
         if (server.software.supportsMods) {
             modCounts = withContext(Dispatchers.IO) {
                 runCatching {
@@ -406,6 +415,7 @@ private fun ServerSettingsPages(
             server = server,
             phoneTotal = phoneTotal,
             modCounts = modCounts,
+            syncLink = syncLink,
             onOpen = { page = it },
             onBack = onBack,
             modifier = modifier,
@@ -423,6 +433,12 @@ private fun ServerSettingsPages(
         SettingsPage.SOFTWARE -> SoftwarePage(server, onBack = { page = null }, modifier = modifier)
         SettingsPage.PERFORMANCE -> PerformancePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
+        SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
+            server = server,
+            onOpenCloudSyncAccount = onOpenCloudSync,
+            onBack = { page = null },
+            modifier = modifier,
+        )
     }
 }
 
@@ -431,6 +447,7 @@ private fun SettingsOverview(
     server: ServerConfig,
     phoneTotal: Long?,
     modCounts: Pair<Int, Int>,
+    syncLink: ServerSyncLink?,
     onOpen: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -479,6 +496,25 @@ private fun SettingsOverview(
                             }
                         }
                     }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UiSectionLabel(title = "Cloud Group Sync")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    SettingsNavRow(
+                        icon = Icons.Outlined.CloudSync,
+                        title = "Group World & Mod Sync",
+                        summary = syncLink?.let {
+                            val interval = if (it.syncIntervalMinutes == 0) "sync on stop" else "auto-sync ${it.syncIntervalMinutes}m"
+                            "${it.groupName} · rev ${it.localWorldRevision} · $interval"
+                        } ?: "Not linked · share this world with a group",
+                        onClick = { onOpen(SettingsPage.CLOUD_SYNC) },
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Inventory2
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.BackgroundAccessCard
 import com.tml.pockethoster.ui.components.ScreenHeader
 import com.tml.pockethoster.ui.rust.RustBackdropBridge
@@ -67,8 +69,11 @@ fun SettingsScreen(
     appearance: AppAppearanceConfig,
     onAppearanceChange: (AppAppearanceConfig) -> Unit,
     onOpenInstallations: () -> Unit,
+    onOpenCloudSync: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val syncSession = remember(context) { SyncStore(context.filesDir).loadSession() }
     var showNotices by remember { mutableStateOf(false) }
 
     Box(
@@ -102,6 +107,16 @@ fun SettingsScreen(
                     title = stringResource(R.string.installations_title),
                     subtitle = stringResource(R.string.installations_entry_description),
                     onClick = onOpenInstallations,
+                )
+            }
+
+            item {
+                SettingsNavCard(
+                    icon = Icons.Outlined.CloudSync,
+                    title = "Cloud Group Sync",
+                    subtitle = syncSession?.let { "Signed in as @${it.user.username} · manage groups & world sync" }
+                        ?: "Share one world & modpack with a group (one host at a time)",
+                    onClick = onOpenCloudSync,
                 )
             }
 
