@@ -59,6 +59,9 @@ class DarwinPaths(
     /** `Documents/tML Pocket Hoster`: holds `servers/`, the only tree the user sees. */
     val serversRoot: String get() = "${documentsDir ?: dataDir}/${ServerStorageLayout.APP_DIR_NAME}"
 
+    /** Fatal-signal crash log, visible in the Files app next to `servers/`. */
+    val crashLogFile: String get() = "$serversRoot/crash.log"
+
     /** Holds `profiles/<uuid>/server.properties`. */
     val profilesRoot: String get() = dataDir
 

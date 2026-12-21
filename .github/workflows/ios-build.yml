@@ -120,6 +120,18 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/xcode/Build/Products/Debug-iphonesimulator/PocketHoster.app
 
+      - name: Verify the app crash log (Debug simulator)
+        timeout-minutes: 5
+        run: |
+          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-crash-test 2>&1 | tee crash-test.log || true
+          DATA=$(xcrun simctl get_app_container "$UDID" com.tml.pockethoster.ios data)
+          CRASH="$DATA/Documents/tML Pocket Hoster/crash.log"
+          test -s "$CRASH"
+          grep -q '=== PocketHoster app crash ===' "$CRASH"
+          grep -q 'backtrace:' "$CRASH"
+          cp "$CRASH" crash.log
+          cat crash.log
+
       - name: Experiment - vanilla Terraria 1.4.6.2 session on the simulator (does not fail the build)
         # Install from terraria.org, start (world generation), "say", a client hello from the probe,
         # "save", stop, then a second start + stop in the same app process. Every console line is
@@ -151,6 +163,8 @@ jobs:
         with:
           name: ios-simulator-logs
           path: |
+            crash-test.log
+            crash.log
             trial.log
             probe.log
             latest.log

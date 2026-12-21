@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import UIKit
 import ComposeApp
@@ -5,9 +6,17 @@ import ComposeApp
 @main
 struct iOSApp: App {
     init() {
+        // Writes Documents/tML Pocket Hoster/crash.log on a fatal signal (including Mono/native crashes).
+        MainViewControllerKt.installCrashLog()
+        let arguments = ProcessInfo.processInfo.arguments
+        #if DEBUG
+        // CI-only: prove the crash handler writes the log, then let the process die as a real crash would.
+        if arguments.contains("--tph-crash-test") {
+            abort()
+        }
+        #endif
         // CI launches the app on the simulator with --tph-selftest to run managed code on the
         // embedded Mono runtime (interpreter mode) and report through stdout, then exit.
-        let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--tph-selftest") {
             let code = MainViewControllerKt.runDarwinSelfTest()
             exit(code)

@@ -16,6 +16,9 @@ compilerOpts = -std=gnu11
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <execinfo.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TPH_PATH_MAX 2048
@@ -24,6 +27,7 @@ static char tph_bcl_dir[TPH_PATH_MAX];
 static char tph_probe_dir[TPH_PATH_MAX];
 static char tph_error[2048];
 static char tph_crash_log[TPH_PATH_MAX];
+static char tph_app_crash_log[TPH_PATH_MAX];
 static char tph_aot_image[TPH_PATH_MAX];
 static MonoDomain *tph_domain = NULL;
 static pthread_mutex_t tph_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -100,6 +104,110 @@ static void tph_unhandled_exception(MonoObject *exc, void *user_data) {
 /** Where tph_unhandled_exception appends a crash (the running server's logs/latest.log); "" for none. */
 static void tph_mono_set_crash_log(const char *path) {
     snprintf(tph_crash_log, sizeof(tph_crash_log), "%s", path ? path : "");
+}
+
+/* ---- app crash log (fatal native signals) ------------------------------------------------ */
+
+static void tph_crash_write(int fd, const char *text, size_t length) {
+    while (length > 0) {
+        ssize_t written = write(fd, text, length);
+        if (written <= 0) return;
+        text += written;
+        length -= (size_t)written;
+    }
+}
+
+static void tph_crash_text(int fd, const char *text) {
+    tph_crash_write(fd, text, strlen(text));
+}
+
+static void tph_crash_uint(int fd, unsigned long value) {
+    char digits[32];
+    int count = 0;
+    if (value == 0) {
+        tph_crash_write(fd, "0", 1);
+        return;
+    }
+    while (value > 0) {
+        digits[count++] = (char)('0' + value % 10);
+        value /= 10;
+    }
+    while (count > 0) tph_crash_write(fd, &digits[--count], 1);
+}
+
+static void tph_crash_hex(int fd, unsigned long value) {
+    static const char digits[] = "0123456789abcdef";
+    char out[2 * sizeof(value)];
+    int count = 0;
+    if (value == 0) {
+        tph_crash_write(fd, "0", 1);
+        return;
+    }
+    while (value > 0) {
+        out[count++] = digits[value & 0xf];
+        value >>= 4;
+    }
+    while (count > 0) tph_crash_write(fd, &out[--count], 1);
+}
+
+static const char *tph_crash_signal_name(int sig) {
+    switch (sig) {
+    case SIGABRT: return "SIGABRT";
+    case SIGBUS: return "SIGBUS";
+    case SIGFPE: return "SIGFPE";
+    case SIGILL: return "SIGILL";
+    case SIGSEGV: return "SIGSEGV";
+    case SIGTRAP: return "SIGTRAP";
+    default: return "signal";
+    }
+}
+
+static void tph_crash_signal_handler(int sig, siginfo_t *info, void *context) {
+    if (tph_app_crash_log[0] != '\0') {
+        int fd = open(tph_app_crash_log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            tph_crash_text(fd, "\n=== PocketHoster app crash ===\nsignal ");
+            tph_crash_uint(fd, (unsigned long)sig);
+            tph_crash_text(fd, " (");
+            tph_crash_text(fd, tph_crash_signal_name(sig));
+            tph_crash_text(fd, "), fault address 0x");
+            tph_crash_hex(fd, (unsigned long)(info != NULL ? info->si_addr : NULL));
+            tph_crash_text(fd, "\nunix time ");
+            tph_crash_uint(fd, (unsigned long)time(NULL));
+            tph_crash_text(fd, "\nbacktrace:\n");
+            void *frames[64];
+            int count = backtrace(frames, 64);
+            if (count > 0) backtrace_symbols_fd(frames, count, fd);
+            tph_crash_text(fd, "=== end crash log ===\n");
+            close(fd);
+        }
+    }
+    /* Let iOS terminate the process as it would without the handler, after the log is written. */
+    struct sigaction reset;
+    memset(&reset, 0, sizeof(reset));
+    reset.sa_handler = SIG_DFL;
+    sigemptyset(&reset.sa_mask);
+    sigaction(sig, &reset, NULL);
+    kill(getpid(), sig);
+    _exit(128 + sig);
+}
+
+/**
+ * Installs handlers for the fatal signals that would otherwise kill the app silently. Writes an
+ * append-only log to [path] (Documents/tML Pocket Hoster/crash.log). Mono installs its own handlers
+ * later with signal chaining enabled, so it passes the signal on to this one.
+ */
+static void tph_install_crash_log(const char *path) {
+    snprintf(tph_app_crash_log, sizeof(tph_app_crash_log), "%s", path ? path : "");
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = tph_crash_signal_handler;
+    action.sa_flags = SA_SIGINFO;
+    sigemptyset(&action.sa_mask);
+    int signals[] = { SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP };
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+        sigaction(signals[i], &action, NULL);
+    }
 }
 
 /** 1 once the runtime has been started in this process (it is never stopped). */
