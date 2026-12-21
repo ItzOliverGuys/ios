@@ -147,7 +147,18 @@ internal sealed class ServerLoadContext : AssemblyLoadContext
                     if (field.IsLiteral || field.FieldType.IsValueType || field.FieldType.IsPointer) continue;
                     try
                     {
-                        if (field.GetValue(null) == null) continue;
+                        var value = field.GetValue(null);
+                        if (value == null) continue;
+                        // Third-party libraries keep timers/finalizers alive through statics (OpenNAT's
+                        // NatDiscoverer); disposing now stops them, and suppressing their finalizers
+                        // prevents them from reading the statics we clear below (1.4.6.2 crashed on stop
+                        // with NullReferenceException in Open.Nat.Finalizer.Finalize).
+                        if (value is IDisposable disposable)
+                        {
+                            try { disposable.Dispose(); }
+                            catch (Exception) { }
+                        }
+                        GC.SuppressFinalize(value);
                         field.SetValue(null, null);
                         cleared++;
                     }
