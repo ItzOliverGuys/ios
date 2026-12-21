@@ -264,17 +264,15 @@ static int tph_mono_exec(const char *assembly_path, int argc, const char **argv)
         tph_set_error("The Mono runtime is not started");
         return -1;
     }
-    MonoThread *thread = mono_thread_attach(tph_domain);
+    mono_thread_attach(tph_domain);
     tph_error[0] = '\0';
     MonoAssembly *assembly = mono_assembly_open(assembly_path, NULL);
     if (assembly == NULL) {
         tph_set_error("Could not open the managed assembly");
-        if (thread != NULL) mono_thread_detach(thread);
         return -1;
     }
     char **args = (char **)calloc((size_t)argc + 2, sizeof(char *));
     if (args == NULL) {
-        if (thread != NULL) mono_thread_detach(thread);
         return -1;
     }
     args[0] = (char *)assembly_path;
@@ -282,7 +280,8 @@ static int tph_mono_exec(const char *assembly_path, int argc, const char **argv)
     /* Called again for every server start: the runtime stays up for the app's lifetime. */
     int code = mono_jit_exec(tph_domain, assembly, argc + 1, args);
     free(args);
-    /* This native thread ends after the run; leave the runtime cleanly. */
-    if (thread != NULL) mono_thread_detach(thread);
+    /* No mono_thread_detach here: after mono_jit_exec the thread is in a blocking state and detach
+     * asserts ("Cannot transition thread ... from STATE_BLOCKING"). Mono cleans an attached thread
+     * up when the native thread exits. */
     return code;
 }

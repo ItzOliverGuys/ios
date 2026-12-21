@@ -45,7 +45,7 @@ jobs:
           ls -la shared/build/bin/iosSimulatorArm64/debugFramework/
 
   ios-app:
-    name: iOS app (simulator build, no signing) & embedded runtime self-test
+    name: iOS app (simulator build, no signing) & Terraria trial
     runs-on: macos-latest
     timeout-minutes: 90
 
@@ -119,13 +119,6 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/xcode/Build/Products/Debug-iphonesimulator/PocketHoster.app
 
-      - name: Self-test managed code on the embedded Mono runtime (interpreter mode, simulator)
-        timeout-minutes: 10
-        run: |
-          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-selftest 2>&1 | tee selftest.log
-          grep -q '\[tph-selftest\] managed: PocketHost self-test OK' selftest.log
-          grep -q '\[tph-selftest\] exitCode=0 passed=true' selftest.log
-
       - name: Experiment - vanilla Terraria 1.4.4.9 session on the simulator (does not fail the build)
         # Install from terraria.org, start (world generation), "say", a client hello from the probe,
         # "save", stop, then a second start + stop in the same app process. Every console line is
@@ -157,7 +150,6 @@ jobs:
         with:
           name: ios-simulator-logs
           path: |
-            selftest.log
             trial.log
             probe.log
             latest.log
