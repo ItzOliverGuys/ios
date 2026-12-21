@@ -1,6 +1,8 @@
 package com.tml.pockethoster.domain
 
 import com.tml.pockethoster.data.ServerRepository
+import java.io.File
+import java.util.Properties
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,7 +55,7 @@ class PublicIpConfigTest {
     }
 
     @Test
-    fun repositoryPersistsPublicIpForTerrariaAndTmodloader() {
+    fun repositoryPersistsPublicIpAndMigratesLegacyBrokenRelays() {
         val filesDir = tempFolder.newFolder("files")
         val repo = ServerRepository(filesDir)
 
@@ -107,6 +109,25 @@ class PublicIpConfigTest {
         assertEquals("140.238.31.98:32147", reloadedTml.publicIp.publicEndpoint())
         assertEquals(32147, updatedTml.publicIp.remotePort)
         assertNull(PublicIpConfig(enabled = true, remotePort = null).publicEndpoint())
+
+        // Legacy relay profiles (wo25, freefrp_net, custom) load as freefrp.com: their stored
+        // address, control port and token are ignored.
+        val propsFile = File(filesDir, "profiles/${tml.id}/server.properties")
+        for (legacyKey in listOf("wo25", "freefrp_net", "custom")) {
+            val props = Properties().apply { propsFile.inputStream().use(::load) }
+            props.setProperty("publicIpPreset", legacyKey)
+            props.setProperty("publicIpAddr", "old.dead.relay")
+            props.setProperty("publicIpControlPort", "27100")
+            props.setProperty("publicIpToken", "dead-token")
+            propsFile.outputStream().use { props.store(it, null) }
+
+            val migrated = ServerRepository(filesDir).loadServer(tml.id)!!
+            assertEquals(FreeFrpRelay.HOST, migrated.publicIp.effectiveAddr())
+            assertEquals(FreeFrpRelay.CONTROL_PORT, migrated.publicIp.effectiveControlPort())
+            assertEquals(FreeFrpRelay.TOKEN, migrated.publicIp.effectiveToken())
+            assertTrue(migrated.world.port in FreeFrpRelay.PORT_RANGE)
+            assertEquals(migrated.world.port, migrated.publicIp.remotePort)
+        }
     }
 
     @Test

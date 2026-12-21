@@ -145,7 +145,7 @@ sealed class FrpLogEvent {
      * opened or written). Players already joining through it stall or drop.
      */
     data class SessionTrouble(val detail: String) : FrpLogEvent()
-    data class Error(val detail: String, val portConflict: Boolean = false) : FrpLogEvent()
+    data class Error(val detail: String, val portConflict: Boolean = false, val portInUse: Boolean = false) : FrpLogEvent()
 }
 
 /** Recognizes key lifecycle lines from `frpc` output (0.68 through 0.72 wording). Pure, unit-tested. */
@@ -188,6 +188,7 @@ object FrpLogParser {
                 FrpLogEvent.Error(
                     "That port is already in use on freefrp.com. Pick another port in Server settings → Network.",
                     portConflict = true,
+                    portInUse = true,
                 )
             "already exists" in lower && "proxy" in lower ->
                 FrpLogEvent.Error(
@@ -267,7 +268,7 @@ object FrpcVersion {
             if (newer && key.first == 0 && key.second >= WRITE_DEADLINE_MINOR) {
                 append(" frpc 0.72+ ends the whole relay session when one upload to the relay stalls for 10 s, which can leave a joining player waiting on tile data.")
             }
-            append(" Install frpc $frps in Profile → Installations for the best match.")
+            append(" Install frpc $frps in Settings → Installations for the best match.")
         }
     }
 

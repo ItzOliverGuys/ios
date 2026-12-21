@@ -43,6 +43,7 @@ import com.tml.pockethoster.linux.FrpLogParser
 import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.PublicIpIssueText
 import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.LowMemorySaveGuard
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
@@ -126,6 +127,7 @@ class ServerHostService : Service() {
     private val firstWorldGenRestartTriggered = AtomicBoolean(false)
     private val playerTracker = ServerTelemetry.PlayerPresenceTracker()
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
+    private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
@@ -171,6 +173,20 @@ class ServerHostService : Service() {
             ServerProcessProtocol.ACTION_STOP_SERVER -> requestGracefulStop(restart = false)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (runningFlag.get() &&
+            currentState == ServerRunState.RUNNING &&
+            lowMemoryGuard.shouldSaveOnTrimMemory(level, System.currentTimeMillis())
+        ) {
+            appendLine(
+                "$APP Android reported low system memory (level $level) — sending protective world save.",
+                isError = true,
+            )
+            writeStdin("save")
+        }
     }
 
     override fun onDestroy() {
@@ -334,14 +350,14 @@ class ServerHostService : Service() {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
         val layout = InstallLayout(filesDir)
         val installed = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         val dotnet = LinuxTools.dotnet8(installed, targetArch)
-            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Profile → Installations.")
+            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Settings → Installations.")
         val dotnetDir = File(filesDir, dotnet.relativePath)
 
         val tml = TmlPackageManager(this).resolveTmlVersion(server.version)
@@ -472,7 +488,7 @@ class ServerHostService : Service() {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
@@ -734,6 +750,7 @@ class ServerHostService : Service() {
 
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
+        lowMemoryGuard.reset()
         monitorStop = AtomicBoolean(false)
         val stopFlag = monitorStop
         return Thread(
@@ -761,6 +778,15 @@ class ServerHostService : Service() {
                             if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
                                 lastBroadcastRss = rss
                                 updateState(currentState, statusDetail)
+                            }
+                            if (currentState == ServerRunState.RUNNING &&
+                                lowMemoryGuard.evaluateRss(rss, activeMemoryLimitMb, System.currentTimeMillis())
+                            ) {
+                                appendLine(
+                                    "$APP High RAM usage (${MemoryAllocation.formatBytes(rss)} / ${MemoryAllocation.label(activeMemoryLimitMb)}) — sending protective world save.",
+                                    isError = true,
+                                )
+                                writeStdin("save")
                             }
                         }
                     }
@@ -885,12 +911,12 @@ class ServerHostService : Service() {
             ?.let { picked -> frpInstalls.firstOrNull { it.version == picked } }
             ?: frpInstalls.firstOrNull()
         if (frpInstall == null) {
-            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Profile → Installations.")
+            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
             return null
         }
         val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))
         if (frpcBinary == null) {
-            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Profile → Installations.")
+            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Settings → Installations.")
             return null
         }
         runCatching { RootfsPreparer.prepare(environment.rootfs) }
