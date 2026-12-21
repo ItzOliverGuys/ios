@@ -121,19 +121,27 @@ class ServerSyncCoordinator(
             ServerSoftware.TMODLOADER
         }
         val safeName = group.name.trim().replace(Regex("""[\p{Cntrl}]"""), "").take(48).ifBlank { "Shared Server" }
-        val safeWorld = (group.world.name ?: group.name)
+        val rawWorldName = group.world.name?.takeIf { !it.equals("null", ignoreCase = true) }
+        val safeWorld = (rawWorldName ?: group.name)
             .trim()
             .replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_")
             .take(48)
             .ifBlank { "SharedWorld" }
+        val safeVersion = group.softwareVersion?.takeIf { !it.equals("null", ignoreCase = true) }
         val created = repository.createServer(
             ServerDraft(
                 name = safeName,
                 software = software,
-                version = group.softwareVersion,
+                version = safeVersion,
                 worldName = safeWorld,
             ),
         )
+        if (software.supportsMods) {
+            ServerRuntimePaths.ensureSubdirectories(filesDir, created.id)
+        } else {
+            ServerRuntimePaths.worldsDir(filesDir, created.id).mkdirs()
+            ServerRuntimePaths.logsDir(filesDir, created.id).mkdirs()
+        }
         store.saveLink(
             ServerSyncLink(
                 serverId = created.id,
@@ -267,10 +275,11 @@ class ServerSyncCoordinator(
 
         var downloadedCustom = 0
         manifest.customMods.forEachIndexed { idx, custom ->
-            val target = File(libraryDir, custom.name)
+            val safeName = safeCustomModFileName(custom.name) ?: return@forEachIndexed
+            val target = File(libraryDir, safeName)
             val alreadyValid = target.isFile && runCatching { WorldSyncPacker.sha256File(target) == custom.sha256 }.getOrDefault(false)
             if (!alreadyValid) {
-                onProgress("Downloading custom mod ${idx + 1}/${manifest.customMods.size}: ${custom.name}…")
+                onProgress("Downloading custom mod ${idx + 1}/${manifest.customMods.size}: $safeName…")
                 api.downloadCustomMod(groupId, custom.sha256, target)
                 downloadedCustom++
             }
@@ -619,7 +628,10 @@ class ServerSyncCoordinator(
         return notes.joinToString(" · ")
     }
 
-    /** Manual push of the local server's mod manifest (and custom non-Workshop `.tmod` blobs) to its group. */
+    /**
+     * Manual push of the local server's mod manifest (and custom non-Workshop `.tmod` blobs) to its group.
+     * Claims a temporary host lease so non-owner friends can also update the shared modpack when offline.
+     */
     fun pushModManifestFromServer(server: ServerConfig): String {
         val link = store.getLinkForServer(server.id)
             ?: throw IllegalStateException("Server is not linked to a cloud group")
@@ -636,20 +648,35 @@ class ServerSyncCoordinator(
         val workshopIds = enabledItems.mapNotNull { it.workshopId?.trim()?.takeIf { id -> id.matches(Regex("\\d+")) } }.distinct()
         val customMods = mutableListOf<SyncCustomMod>()
 
-        enabledItems.filter { it.workshopId.isNullOrBlank() && it.file.isFile }.forEach { mod ->
-            val sha = WorldSyncPacker.sha256File(mod.file)
-            api.uploadCustomMod(link.groupId, mod.file, sha)
-            customMods += SyncCustomMod(name = mod.fileName, sha256 = sha, sizeBytes = mod.file.length())
+        val claim = try {
+            api.claimHost(link.groupId, address = null)
+        } catch (err: SyncApiException) {
+            if (err.statusCode == 409) {
+                val who = err.conflictHost?.username ?: "another friend"
+                throw SyncApiException(409, "$who is currently hosting — wait until they stop before updating mods.", err.conflictHost)
+            }
+            throw err
         }
 
-        val resp = api.putMods(
-            groupId = link.groupId,
-            manifest = SyncModManifest(enabled = enabledIds, workshopIds = workshopIds, customMods = customMods),
-            software = "tmodloader",
-            softwareVersion = server.version,
-        )
-        store.saveLink(link.copy(localModManifestRevision = resp.revision, lastSyncedAtMillis = System.currentTimeMillis()))
-        return "Pushed mod manifest rev ${resp.revision} (${enabledIds.size} enabled, ${workshopIds.size} Workshop, ${customMods.size} custom)"
+        try {
+            enabledItems.filter { it.workshopId.isNullOrBlank() && it.file.isFile }.forEach { mod ->
+                val sha = WorldSyncPacker.sha256File(mod.file)
+                api.uploadCustomMod(link.groupId, mod.file, sha, leaseToken = claim.leaseToken)
+                customMods += SyncCustomMod(name = mod.fileName, sha256 = sha, sizeBytes = mod.file.length())
+            }
+
+            val resp = api.putMods(
+                groupId = link.groupId,
+                manifest = SyncModManifest(enabled = enabledIds, workshopIds = workshopIds, customMods = customMods),
+                software = "tmodloader",
+                softwareVersion = server.version,
+                leaseToken = claim.leaseToken,
+            )
+            store.saveLink(link.copy(localModManifestRevision = resp.revision, lastSyncedAtMillis = System.currentTimeMillis()))
+            return "Pushed mod manifest rev ${resp.revision} (${enabledIds.size} enabled, ${workshopIds.size} Workshop, ${customMods.size} custom)"
+        } finally {
+            runCatching { api.releaseHost(link.groupId, claim.leaseToken) }
+        }
     }
 
     private fun pullModManifestIntoServer(
@@ -670,7 +697,8 @@ class ServerSyncCoordinator(
 
         var downloadedCustom = 0
         manifest.customMods.forEach { custom ->
-            val target = File(libraryDir, custom.name)
+            val safeName = safeCustomModFileName(custom.name) ?: return@forEach
+            val target = File(libraryDir, safeName)
             val alreadyValid = target.isFile && runCatching { WorldSyncPacker.sha256File(target) == custom.sha256 }.getOrDefault(false)
             if (!alreadyValid) {
                 api.downloadCustomMod(groupId, custom.sha256, target)
@@ -693,6 +721,14 @@ class ServerSyncCoordinator(
             )
         }
         return resp
+    }
+
+    private fun safeCustomModFileName(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") || trimmed.contains('\u0000')) {
+            return null
+        }
+        return if (trimmed.lowercase(Locale.US).endsWith(".tmod")) trimmed else null
     }
 
     companion object {

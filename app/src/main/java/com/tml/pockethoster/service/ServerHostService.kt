@@ -95,6 +95,7 @@ class ServerHostService : Service() {
     private val runningFlag = AtomicBoolean(false)
     private val restartRequested = AtomicBoolean(false)
     private val forceStopped = AtomicBoolean(false)
+    private val stopTimedOut = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var sessionWriter: ConsoleSessionStore.ActiveSessionWriter? = null
@@ -230,6 +231,7 @@ class ServerHostService : Service() {
         crashGuard.reset()
         firstWorldGenRestartTriggered.set(false)
         forceStopped.set(false)
+        stopTimedOut.set(false)
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
 
@@ -372,6 +374,7 @@ class ServerHostService : Service() {
         activeSyncSession = syncSession
         pendingSyncUpload = false
         syncSaveSawComplete = false
+        stopTimedOut.set(false)
         val syncHeartbeatThread = syncSession?.let { startSyncHeartbeatThread(it, syncCoordinator) }
 
         var cleanExit = false
@@ -381,7 +384,9 @@ class ServerHostService : Service() {
             } else {
                 runTModLoaderOnce(server)
             }
-            cleanExit = exit != null && !forceStopped.get() && (exit == 0 || currentState == ServerRunState.STOPPING)
+            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
+            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+            cleanExit = exit == 0 && !forceStopped.get() && !stopTimedOut.get() && !tmpSaving
             return exit
         } finally {
             syncHeartbeatStop.set(true)
@@ -976,6 +981,7 @@ class ServerHostService : Service() {
         val proc = process ?: return
         incomingHandler.postDelayed({
             if (process === proc && proc.isAlive) {
+                stopTimedOut.set(true)
                 appendLine("$APP The server did not exit within ${STOP_TIMEOUT_MS / 1000} s; stopping its processes.", isError = true)
                 killProcessTree()
             }

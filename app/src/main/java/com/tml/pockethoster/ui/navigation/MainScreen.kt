@@ -174,6 +174,7 @@ fun MainScreen(
     var syncRefreshTick by remember { mutableIntStateOf(0) }
     var syncLinks by remember { mutableStateOf<Map<String, ServerSyncLink>>(emptyMap()) }
     var remoteGroupsById by remember { mutableStateOf<Map<String, SyncGroup>>(emptyMap()) }
+    var currentSyncUserId by remember { mutableStateOf<String?>(null) }
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -239,8 +240,10 @@ fun MainScreen(
     LaunchedEffect(syncRefreshTick, selectedTab, showCloudSync, runStatus.state) {
         val store = SyncStore(context.filesDir)
         val loadedLinks = withContext(Dispatchers.IO) { store.loadAllLinks() }
+        val activeSession = withContext(Dispatchers.IO) { store.loadSession() }
         syncLinks = loadedLinks.associateBy { it.serverId }
-        if (loadedLinks.isNotEmpty() && store.loadSession() != null) {
+        currentSyncUserId = activeSession?.user?.id
+        if (loadedLinks.isNotEmpty() && activeSession != null) {
             val fetched = withContext(Dispatchers.IO) {
                 runCatching { SyncApiClient(store).listGroups() }.getOrNull()
             }
@@ -701,7 +704,10 @@ fun MainScreen(
                                 syncRefreshTick++
                             }
                         },
-                        onSyncStateChanged = { syncRefreshTick++ },
+                        onSyncStateChanged = {
+                            syncRefreshTick++
+                            modsRefreshTick++
+                        },
                         onOpenServerSync = { server ->
                             showCloudSync = false
                             openSettingsOnSync = true
@@ -824,8 +830,12 @@ fun MainScreen(
                         onOpenInstallations = { showInstallations = true },
                         onOpenCloudSync = { showCloudSync = true },
                         initialOpenCloudSync = openSettingsOnSync,
+                        isServerRunningLocally = anyServerActive && runStatus.activeServerId == settingsServerId,
                         syncRefreshTick = syncRefreshTick,
-                        onSyncStateChanged = { syncRefreshTick++ },
+                        onSyncStateChanged = {
+                            syncRefreshTick++
+                            modsRefreshTick++
+                        },
                     )
                 }
 
@@ -853,10 +863,12 @@ fun MainScreen(
                             }
                         },
                         onServerDeleted = { deletedId ->
+                            SyncStore(context.filesDir).removeLinkForServer(deletedId)
                             servers = servers?.filterNot { it.id == deletedId }
                             selectedServerId = null
                             selectedTab = MainTab.Home
                             modsRefreshTick++
+                            syncRefreshTick++
                         },
                         onBack = { selectedServerId = null },
                         modifier = Modifier.fillMaxSize(),
@@ -948,6 +960,7 @@ fun MainScreen(
                                                         },
                                                         syncLinks = syncLinks,
                                                         remoteGroupsById = remoteGroupsById,
+                                                        currentSyncUserId = currentSyncUserId,
                                                         onCreateServer = { showCreate = true },
                                                         runStatus = runStatus,
                                                         linuxReady = linuxSetup.allInstalled,
@@ -1013,9 +1026,11 @@ fun MainScreen(
                     server = target,
                     repository = repository,
                     onDeleted = { deletedId ->
+                        SyncStore(context.filesDir).removeLinkForServer(deletedId)
                         servers = servers?.filterNot { it.id == deletedId }
                         deleteServerId = null
                         modsRefreshTick++
+                        syncRefreshTick++
                     },
                     onDismiss = { deleteServerId = null },
                 )

@@ -149,16 +149,18 @@ class SyncClientAndPackerTest {
                         .put("ownerId", "u1")
                         .put("inviteCode", "ABCD2345")
                         .put("software", "tmodloader")
+                        .put("softwareVersion", JSONObject.NULL)
                         .put("modManifestRevision", 1)
                         .put("createdAt", 1000L)
-                        .put("host", JSONObject().put("active", false))
+                        .put("host", JSONObject().put("active", true).put("userId", "u2").put("username", "Bob").put("address", JSONObject.NULL))
                         .put(
                             "world",
                             JSONObject()
-                                .put("name", "BossWorld")
+                                .put("name", JSONObject.NULL)
                                 .put("revision", 2)
                                 .put("sha256", uploadedSha ?: JSONObject.NULL)
                                 .put("sizeBytes", uploadedBytes?.size ?: 0)
+                                .put("updatedBy", JSONObject.NULL)
                                 .put("expiresAt", 999999L)
                                 .put(
                                     "expiryWarning",
@@ -232,6 +234,11 @@ class SyncClientAndPackerTest {
             assertTrue(refreshed)
             assertEquals("ref-2", store.loadSession()?.refreshToken)
             assertEquals(1, groups.size)
+            assertNull(groups[0].softwareVersion)
+            assertNull(groups[0].world.name)
+            assertNull(groups[0].world.sha256)
+            assertNull(groups[0].world.updatedBy)
+            assertNull(groups[0].host.address)
             assertNotNull(groups[0].world.expiryWarning)
             assertEquals(4, groups[0].world.expiryWarning?.daysRemaining)
 

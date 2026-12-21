@@ -109,6 +109,7 @@ fun ServerCard(
     onForceStop: () -> Unit = {},
     syncLink: ServerSyncLink? = null,
     remoteSyncGroup: SyncGroup? = null,
+    currentSyncUserId: String? = null,
     onOpenSync: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -315,7 +316,10 @@ fun ServerCard(
             }
 
             val remoteHost = remoteSyncGroup?.host?.takeIf { it.active }
-            val hostedByFriend = remoteHost != null && status == ServerCardStatus.OFFLINE
+            // Do not block our own user ID from reclaiming a stale lease after an app crash.
+            val hostedByFriend = remoteHost != null &&
+                status == ServerCardStatus.OFFLINE &&
+                (currentSyncUserId == null || remoteHost.userId != currentSyncUserId)
             if (syncLink != null) {
                 val context = LocalContext.current
                 Spacer(modifier = Modifier.height(6.dp))

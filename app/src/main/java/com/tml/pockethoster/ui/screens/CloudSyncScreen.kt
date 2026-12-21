@@ -541,9 +541,10 @@ fun CloudSyncScreen(
                                         withContext(Dispatchers.IO) {
                                             val created = coordinator.createLinkedLocalServer(repository, group)
                                             val pullNote = if (group.world.revision > 0 || group.modManifestRevision > 0) {
-                                                runCatching { coordinator.pullLatestToServer(created) }.getOrNull()
+                                                runCatching { coordinator.pullLatestToServer(created) }
+                                                    .getOrElse { err -> "Sync warning: ${err.message ?: err.javaClass.simpleName}" }
                                             } else {
-                                                null
+                                                "No cloud world uploaded yet — start the server to create the first world"
                                             }
                                             created to pullNote
                                         }
@@ -843,14 +844,20 @@ fun CloudSyncScreen(
                                 withContext(Dispatchers.IO) {
                                     val joined = api.joinGroup(trimmed)
                                     var extra = ""
-                                    if (autoAddLocal && store.getLinkForGroup(joined.id) == null) {
+                                    val existingLink = store.getLinkForGroup(joined.id)
+                                    val existingValid = existingLink != null && repository.loadServer(existingLink.serverId) != null
+                                    if (existingLink != null && !existingValid) {
+                                        store.removeLinkForServer(existingLink.serverId)
+                                    }
+                                    if (autoAddLocal && !existingValid) {
                                         val created = coordinator.createLinkedLocalServer(repository, joined)
                                         val pullMsg = if (joined.world.revision > 0 || joined.modManifestRevision > 0) {
-                                            runCatching { coordinator.pullLatestToServer(created) }.getOrNull()
+                                            runCatching { coordinator.pullLatestToServer(created) }
+                                                .getOrElse { err -> "Sync warning: ${err.message ?: err.javaClass.simpleName}" }
                                         } else {
-                                            null
+                                            "No cloud world uploaded yet — start the server to create it."
                                         }
-                                        extra = " Added '${created.name}' to your Servers list." + (pullMsg?.let { " $it" }.orEmpty())
+                                        extra = " Added '${created.name}' to your Servers list. $pullMsg"
                                     }
                                     joined to extra
                                 }
@@ -1010,6 +1017,7 @@ fun CloudSyncScreen(
 @Composable
 fun ServerCloudSyncPage(
     server: ServerConfig,
+    isServerRunningLocally: Boolean = false,
     syncRefreshTick: Int = 0,
     onOpenCloudSyncAccount: () -> Unit,
     onSyncStateChanged: () -> Unit = {},
@@ -1338,13 +1346,29 @@ fun ServerCloudSyncPage(
                             )
                         }
 
-                        if (isHosted && host != null) {
+                        if (host != null && host.active) {
                             Spacer(modifier = Modifier.height(10.dp))
                             LiveHostBanner(
                                 username = host.username ?: "member",
                                 address = host.address,
                                 onCopyAddress = { addr -> copyText(context, "Server IP", addr) },
                             )
+                        }
+
+                        if (isServerRunningLocally) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "This server is running right now — world progress syncs automatically while hosting and on stop. Stop the server to run manual sync actions.",
+                                    modifier = Modifier.padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
                         }
 
                         group?.world?.expiryWarning?.let { warn ->
@@ -1449,7 +1473,7 @@ fun ServerCloudSyncPage(
                                         progressText = null
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && !isServerRunningLocally,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1481,7 +1505,7 @@ fun ServerCloudSyncPage(
                                         progressText = null
                                     }
                                 },
-                                enabled = !busy && hasLocalWorld && !isHosted,
+                                enabled = !busy && !isServerRunningLocally && hasLocalWorld && (!isHosted || host?.userId == session?.user?.id),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1556,7 +1580,7 @@ fun ServerCloudSyncPage(
                                             progressText = null
                                         }
                                     },
-                                    enabled = !busy && (group?.modManifestRevision ?: 0) > 0,
+                                    enabled = !busy && !isServerRunningLocally && (group?.modManifestRevision ?: 0) > 0,
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1583,7 +1607,7 @@ fun ServerCloudSyncPage(
                                             progressText = null
                                         }
                                     },
-                                    enabled = !busy,
+                                    enabled = !busy && !isServerRunningLocally,
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1629,7 +1653,7 @@ fun ServerCloudSyncPage(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(
                             onClick = { confirmUnlink = true },
-                            enabled = !busy,
+                            enabled = !busy && !isServerRunningLocally,
                         ) {
                             Icon(
                                 Icons.Outlined.LinkOff,

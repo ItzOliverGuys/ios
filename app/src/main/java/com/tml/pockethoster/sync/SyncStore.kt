@@ -79,7 +79,11 @@ class SyncStore(filesDir: File) {
                             groupId = groupId,
                             groupName = obj.optString("groupName", groupId),
                             localWorldRevision = obj.optInt("localWorldRevision", 0),
-                            localWorldSha256 = obj.optString("localWorldSha256").trim().ifEmpty { null },
+                            localWorldSha256 = if (obj.isNull("localWorldSha256")) {
+                                null
+                            } else {
+                                obj.optString("localWorldSha256", "").trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                            },
                             localModManifestRevision = obj.optInt("localModManifestRevision", 0),
                             syncIntervalMinutes = obj.optInt(
                                 "syncIntervalMinutes",

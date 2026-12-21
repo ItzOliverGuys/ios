@@ -90,6 +90,7 @@ fun HomeScreen(
     onOpenServerSync: (ServerConfig) -> Unit = {},
     syncLinks: Map<String, ServerSyncLink> = emptyMap(),
     remoteGroupsById: Map<String, SyncGroup> = emptyMap(),
+    currentSyncUserId: String? = null,
     onCreateServer: () -> Unit = {},
     runStatus: ServerRunStatus = ServerRunStatus(),
     linuxReady: Boolean = false,
@@ -184,6 +185,7 @@ fun HomeScreen(
                         onForceStop = onForceStopServer,
                         syncLink = link,
                         remoteSyncGroup = remoteGroup,
+                        currentSyncUserId = currentSyncUserId,
                         onOpenSync = { onOpenServerSync(server) },
                     )
                 }

@@ -148,6 +148,8 @@ fun ServerSettingsScreen(
     onOpenCloudSync: () -> Unit = {},
     /** Opens directly on the Friend Access & Cloud Sync sub-page when true. */
     initialOpenCloudSync: Boolean = false,
+    /** True when this specific server is currently starting, running, or stopping locally. */
+    isServerRunningLocally: Boolean = false,
     /** Increments whenever sync account/group state changes externally. */
     syncRefreshTick: Int = 0,
     onSyncStateChanged: () -> Unit = {},
@@ -194,6 +196,7 @@ fun ServerSettingsScreen(
                 onOpenInstallations = onOpenInstallations,
                 onOpenCloudSync = onOpenCloudSync,
                 initialOpenCloudSync = initialOpenCloudSync,
+                isServerRunningLocally = isServerRunningLocally,
                 syncRefreshTick = syncRefreshTick,
                 onSyncStateChanged = onSyncStateChanged,
                 onBack = onBack,
@@ -391,6 +394,7 @@ private fun ServerSettingsPages(
     onOpenInstallations: () -> Unit,
     onOpenCloudSync: () -> Unit,
     initialOpenCloudSync: Boolean = false,
+    isServerRunningLocally: Boolean = false,
     syncRefreshTick: Int = 0,
     onSyncStateChanged: () -> Unit = {},
     onBack: () -> Unit,
@@ -448,6 +452,7 @@ private fun ServerSettingsPages(
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
         SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
             server = server,
+            isServerRunningLocally = isServerRunningLocally,
             syncRefreshTick = syncRefreshTick,
             onOpenCloudSyncAccount = onOpenCloudSync,
             onSyncStateChanged = onSyncStateChanged,

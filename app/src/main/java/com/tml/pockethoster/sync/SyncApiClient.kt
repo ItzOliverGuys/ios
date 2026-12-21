@@ -125,7 +125,7 @@ class SyncApiClient(
             leaseTtlSeconds = resp.optInt("leaseTtlSeconds", 180),
             host = parseHost(resp.optJSONObject("host")),
             worldRevision = resp.optInt("worldRevision", 0),
-            worldSha256 = resp.optString("worldSha256").trim().ifEmpty { null },
+            worldSha256 = resp.optNullableString("worldSha256"),
             modManifestRevision = resp.optInt("modManifestRevision", 0),
         )
     }
@@ -162,7 +162,7 @@ class SyncApiClient(
         baseRevision: Int,
         worldName: String?,
     ): SyncWorldUploadResult = withAuthRetry { accessToken ->
-        val conn = openConnection("PUT", "/groups/${enc(groupId)}/world")
+        val conn = openConnection("PUT", "/groups/${enc(groupId)}/world", transferTimeout = true)
         conn.doOutput = true
         conn.setFixedLengthStreamingMode(bundle.sizeBytes)
         conn.setRequestProperty("Authorization", "Bearer $accessToken")
@@ -199,7 +199,7 @@ class SyncApiClient(
         destFile: File,
         ifNoneMatchSha256: String? = null,
     ): SyncWorldDownloadResult = withAuthRetry { accessToken ->
-        val conn = openConnection("GET", "/groups/${enc(groupId)}/world")
+        val conn = openConnection("GET", "/groups/${enc(groupId)}/world", transferTimeout = true)
         conn.setRequestProperty("Authorization", "Bearer $accessToken")
         if (!ifNoneMatchSha256.isNullOrBlank()) {
             conn.setRequestProperty("If-None-Match", "\"$ifNoneMatchSha256\"")
@@ -250,8 +250,8 @@ class SyncApiClient(
         val resp = requestJson("GET", "/groups/${enc(groupId)}/mods", body = null, auth = true)
         return SyncModManifestResponse(
             revision = resp.optInt("revision", 0),
-            software = resp.optString("software", "tmodloader"),
-            softwareVersion = resp.optString("softwareVersion").trim().ifEmpty { null },
+            software = resp.optNullableString("software") ?: "tmodloader",
+            softwareVersion = resp.optNullableString("softwareVersion"),
             manifest = parseManifest(resp.optJSONObject("manifest")),
         )
     }
@@ -292,8 +292,8 @@ class SyncApiClient(
         )
         return SyncModManifestResponse(
             revision = resp.optInt("revision", 0),
-            software = resp.optString("software", "tmodloader"),
-            softwareVersion = resp.optString("softwareVersion").trim().ifEmpty { null },
+            software = resp.optNullableString("software") ?: "tmodloader",
+            softwareVersion = resp.optNullableString("softwareVersion"),
             manifest = parseManifest(resp.optJSONObject("manifest")),
         )
     }
@@ -304,7 +304,7 @@ class SyncApiClient(
         sha256: String,
         leaseToken: String? = null,
     ): Boolean = withAuthRetry { accessToken ->
-        val conn = openConnection("PUT", "/groups/${enc(groupId)}/mods/custom/${enc(sha256)}")
+        val conn = openConnection("PUT", "/groups/${enc(groupId)}/mods/custom/${enc(sha256)}", transferTimeout = true)
         conn.doOutput = true
         conn.setFixedLengthStreamingMode(file.length())
         conn.setRequestProperty("Authorization", "Bearer $accessToken")
@@ -325,7 +325,7 @@ class SyncApiClient(
     }
 
     fun downloadCustomMod(groupId: String, sha256: String, destFile: File) = withAuthRetry { accessToken ->
-        val conn = openConnection("GET", "/groups/${enc(groupId)}/mods/custom/${enc(sha256)}")
+        val conn = openConnection("GET", "/groups/${enc(groupId)}/mods/custom/${enc(sha256)}", transferTimeout = true)
         conn.setRequestProperty("Authorization", "Bearer $accessToken")
         try {
             val code = conn.responseCode
@@ -405,13 +405,18 @@ class SyncApiClient(
         return if (auth) withAuthRetry(execute) else execute(null)
     }
 
-    private fun openConnection(method: String, path: String): HttpURLConnection {
+    private fun openConnection(method: String, path: String, transferTimeout: Boolean = false): HttpURLConnection {
         val conn = (URL("$baseUrl$path").openConnection() as HttpURLConnection)
         conn.requestMethod = method
         conn.connectTimeout = connectTimeoutMs
-        conn.readTimeout = readTimeoutMs
+        conn.readTimeout = if (transferTimeout) TRANSFER_TIMEOUT_MS else readTimeoutMs
         conn.setRequestProperty("Accept", "application/json")
+        conn.setRequestProperty("User-Agent", "tML-Pocket-Hoster/sync")
         return conn
+    }
+
+    companion object {
+        private const val TRANSFER_TIMEOUT_MS = 180_000
     }
 
     private fun readBody(conn: HttpURLConnection, code: Int): String {
@@ -451,9 +456,9 @@ class SyncApiClient(
         if (obj == null || !obj.optBoolean("active", false)) return SyncHostStatus(active = false)
         return SyncHostStatus(
             active = true,
-            userId = obj.optString("userId").trim().ifEmpty { null },
-            username = obj.optString("username").trim().ifEmpty { null },
-            address = obj.optString("address").trim().ifEmpty { null },
+            userId = obj.optNullableString("userId"),
+            username = obj.optNullableString("username"),
+            address = obj.optNullableString("address"),
             startedAtMillis = obj.optLong("startedAt", 0L).takeIf { it > 0L },
             leaseExpiresAtMillis = obj.optLong("leaseExpiresAt", 0L).takeIf { it > 0L },
         )
@@ -474,12 +479,12 @@ class SyncApiClient(
             null
         }
         return SyncWorldInfo(
-            name = obj.optString("name").trim().ifEmpty { null },
+            name = obj.optNullableString("name"),
             revision = obj.optInt("revision", 0),
-            sha256 = obj.optString("sha256").trim().ifEmpty { null },
+            sha256 = obj.optNullableString("sha256"),
             sizeBytes = obj.optLong("sizeBytes", 0L),
             updatedAtMillis = if (obj.has("updatedAt") && !obj.isNull("updatedAt")) obj.optLong("updatedAt") else null,
-            updatedBy = obj.optString("updatedBy").trim().ifEmpty { null },
+            updatedBy = obj.optNullableString("updatedBy"),
             expiresAtMillis = if (obj.has("expiresAt") && !obj.isNull("expiresAt")) obj.optLong("expiresAt") else null,
             expiryWarning = warning,
         )
@@ -525,8 +530,8 @@ class SyncApiClient(
             role = obj.optString("role", "member"),
             ownerId = obj.optString("ownerId"),
             inviteCode = obj.optString("inviteCode"),
-            software = obj.optString("software", "tmodloader"),
-            softwareVersion = obj.optString("softwareVersion").trim().ifEmpty { null },
+            software = obj.optNullableString("software") ?: "tmodloader",
+            softwareVersion = obj.optNullableString("softwareVersion"),
             world = parseWorld(obj.optJSONObject("world")),
             modManifestRevision = obj.optInt("modManifestRevision", 0),
             host = parseHost(obj.optJSONObject("host")),
@@ -534,6 +539,16 @@ class SyncApiClient(
             members = members,
             modManifest = obj.optJSONObject("modManifest")?.let(::parseManifest),
         )
+    }
+
+    /**
+     * Android's `org.json.JSONObject.optString(key)` returns the literal string `"null"` when a
+     * JSON field is explicitly `null`. Always check [JSONObject.isNull] first.
+     */
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (isNull(key)) return null
+        val v = optString(key, "").trim()
+        return if (v.isEmpty() || v.equals("null", ignoreCase = true)) null else v
     }
 
     private fun enc(segment: String): String = URLEncoder.encode(segment, "UTF-8")
