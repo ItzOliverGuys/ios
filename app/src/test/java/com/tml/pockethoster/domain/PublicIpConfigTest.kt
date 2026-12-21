@@ -1,6 +1,8 @@
 package com.tml.pockethoster.domain
 
 import com.tml.pockethoster.data.ServerRepository
+import java.io.File
+import java.util.Properties
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,18 +40,20 @@ class PublicIpConfigTest {
         val start = PublicIpConfig(enabled = true, remotePort = 42713)
         assertEquals("140.238.31.98:42713", start.publicEndpoint())
 
-        val highPort = PublicIpConfig(enabled = true, remotePort = 55123)
-        // 55123 is outside freefrp.net's 10001..50000 range, so it re-rolls inside 10001..50000.
-        val net = highPort.withPreset(FrpRelayPreset.FREEFRP_NET, rng)
-        assertEquals("frp.freefrp.net", net.effectiveAddr())
-        assertEquals(7000, net.effectiveControlPort())
-        assertEquals("freefrp.net", net.effectiveToken())
-        assertTrue(net.remotePort!! in 10001..50000)
+        // Switching to CUSTOM clears preset host/token and keeps port inside 1024..65535.
+        val custom = start.withPreset(FrpRelayPreset.CUSTOM, rng)
+        assertEquals("", custom.effectiveAddr())
+        assertEquals(7000, custom.effectiveControlPort())
+        assertEquals("", custom.effectiveToken())
+        assertEquals(42713, custom.remotePort)
 
-        // Switching back to freefrp.com keeps the port since 10001..50000 is inside 10000..60000.
-        val back = net.withPreset(FrpRelayPreset.FREEFRP, rng)
-        assertEquals(net.remotePort, back.remotePort)
+        // Switching back from an out-of-range custom port re-rolls into FREEFRP's 10000..60000 range.
+        val outOfRangeCustom = custom.copy(remotePort = 2048)
+        val back = outOfRangeCustom.withPreset(FrpRelayPreset.FREEFRP, rng)
+        assertTrue(back.remotePort!! in FrpRelayPreset.FREEFRP.portRange)
         assertEquals("140.238.31.98", back.effectiveAddr())
+        assertEquals(8000, back.effectiveControlPort())
+        assertEquals("public.freefrp.com", back.effectiveToken())
     }
 
     @Test
@@ -83,7 +87,7 @@ class PublicIpConfigTest {
     }
 
     @Test
-    fun repositoryPersistsPublicIpForTerrariaAndTmodloader() {
+    fun repositoryPersistsPublicIpAndMigratesLegacyBrokenRelays() {
         val filesDir = tempFolder.newFolder("files")
         val repo = ServerRepository(filesDir)
 
@@ -107,14 +111,13 @@ class PublicIpConfigTest {
             tml.id,
             PublicIpConfig(
                 enabled = true,
-                preset = FrpRelayPreset.FREEFRP_NET,
-                serverAddr = FrpRelayPreset.FREEFRP_NET.serverAddr,
-                serverPort = FrpRelayPreset.FREEFRP_NET.serverPort,
-                authToken = FrpRelayPreset.FREEFRP_NET.authToken,
+                preset = FrpRelayPreset.CUSTOM,
+                serverAddr = "relay.example.org",
+                serverPort = 7000,
+                authToken = "secret-token",
                 remotePort = 32147,
             ),
         )
-        // Editing general server settings preserves Public IP settings.
         repo.updateServer(
             terraria.id,
             ServerDraft(
@@ -134,9 +137,26 @@ class PublicIpConfigTest {
         assertEquals(7778, reloadedTerraria.world.port)
 
         assertTrue(reloadedTml.publicIp.enabled)
-        assertEquals(FrpRelayPreset.FREEFRP_NET, reloadedTml.publicIp.preset)
-        assertEquals("frp.freefrp.net:32147", reloadedTml.publicIp.publicEndpoint())
+        assertEquals(FrpRelayPreset.CUSTOM, reloadedTml.publicIp.preset)
+        assertEquals("relay.example.org:32147", reloadedTml.publicIp.publicEndpoint())
         assertNotNull(updatedTml)
         assertNull(PublicIpConfig(enabled = true, remotePort = null).publicEndpoint())
+
+        // Verify legacy wo25 and freefrp_net profiles auto-migrate cleanly to FREEFRP
+        val propsFile = File(filesDir, "profiles/${tml.id}/server.properties")
+        for (legacyKey in listOf("wo25", "freefrp_net")) {
+            val props = Properties().apply { propsFile.inputStream().use(::load) }
+            props.setProperty("publicIpPreset", legacyKey)
+            props.setProperty("publicIpAddr", "old.dead.relay")
+            props.setProperty("publicIpControlPort", "27100")
+            props.setProperty("publicIpToken", "dead-token")
+            propsFile.outputStream().use { props.store(it, null) }
+
+            val migrated = ServerRepository(filesDir).loadServer(tml.id)!!
+            assertEquals(FrpRelayPreset.FREEFRP, migrated.publicIp.preset)
+            assertEquals(FrpRelayPreset.FREEFRP.serverAddr, migrated.publicIp.serverAddr)
+            assertEquals(FrpRelayPreset.FREEFRP.serverPort, migrated.publicIp.serverPort)
+            assertEquals(FrpRelayPreset.FREEFRP.authToken, migrated.publicIp.authToken)
+        }
     }
 }

@@ -46,6 +46,9 @@ object ServerRuntimePaths {
     fun modsDir(filesDir: File, serverId: String): File =
         File(saveDataDir(filesDir, serverId), "Mods")
 
+    fun modConfigsDir(filesDir: File, serverId: String): File =
+        File(saveDataDir(filesDir, serverId), "ModConfigs")
+
     fun pluginsDir(filesDir: File, serverId: String): File =
         File(saveDataDir(filesDir, serverId), "Plugins")
 

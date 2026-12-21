@@ -96,7 +96,7 @@ object FrpLinuxLaunch {
 sealed class FrpLogEvent {
     data object LoggedIn : FrpLogEvent()
     data object ProxyStarted : FrpLogEvent()
-    data class Error(val detail: String, val portConflict: Boolean = false) : FrpLogEvent()
+    data class Error(val detail: String, val portConflict: Boolean = false, val portInUse: Boolean = false) : FrpLogEvent()
 }
 
 /** Recognizes key lifecycle lines from `frpc` output. Pure, unit-tested. */
@@ -121,6 +121,7 @@ object FrpLogParser {
                 FrpLogEvent.Error(
                     "Remote port is already in use on the relay. Pick another port in Server settings → Network.",
                     portConflict = true,
+                    portInUse = true,
                 )
             "start error" in lower -> FrpLogEvent.Error(line)
             "login to server failed" in lower || "connect to server error" in lower -> FrpLogEvent.Error(line)

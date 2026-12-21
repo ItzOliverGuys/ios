@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.SharedDocument
@@ -95,7 +96,8 @@ private fun FilesBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = UiTokens.sheetContainerColor(),
+        scrimColor = UiTokens.sheetScrimColor(),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(

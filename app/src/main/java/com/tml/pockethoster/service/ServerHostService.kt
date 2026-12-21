@@ -26,6 +26,8 @@ import com.tml.pockethoster.data.TmlServerCopier
 import com.tml.pockethoster.data.WorldSnapshotStore
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.LinuxEnvironment
+import com.tml.pockethoster.domain.FrpRelayPreset
+import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
@@ -39,6 +41,7 @@ import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
 import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.LowMemorySaveGuard
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
@@ -121,6 +124,7 @@ class ServerHostService : Service() {
     private val firstWorldGenRestartTriggered = AtomicBoolean(false)
     private val playerTracker = ServerTelemetry.PlayerPresenceTracker()
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
+    private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
@@ -166,6 +170,20 @@ class ServerHostService : Service() {
             ServerProcessProtocol.ACTION_STOP_SERVER -> requestGracefulStop(restart = false)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (runningFlag.get() &&
+            currentState == ServerRunState.RUNNING &&
+            lowMemoryGuard.shouldSaveOnTrimMemory(level, System.currentTimeMillis())
+        ) {
+            appendLine(
+                "$APP Android reported low system memory (level $level) — sending protective world save.",
+                isError = true,
+            )
+            writeStdin("save")
+        }
     }
 
     override fun onDestroy() {
@@ -329,14 +347,14 @@ class ServerHostService : Service() {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
         val layout = InstallLayout(filesDir)
         val installed = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         val dotnet = LinuxTools.dotnet8(installed, targetArch)
-            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Profile → Installations.")
+            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Settings → Installations.")
         val dotnetDir = File(filesDir, dotnet.relativePath)
 
         val tml = TmlPackageManager(this).resolveTmlVersion(server.version)
@@ -467,7 +485,7 @@ class ServerHostService : Service() {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
@@ -723,6 +741,7 @@ class ServerHostService : Service() {
 
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
+        lowMemoryGuard.reset()
         monitorStop = AtomicBoolean(false)
         val stopFlag = monitorStop
         return Thread(
@@ -750,6 +769,15 @@ class ServerHostService : Service() {
                             if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
                                 lastBroadcastRss = rss
                                 updateState(currentState, statusDetail)
+                            }
+                            if (currentState == ServerRunState.RUNNING &&
+                                lowMemoryGuard.evaluateRss(rss, activeMemoryLimitMb, System.currentTimeMillis())
+                            ) {
+                                appendLine(
+                                    "$APP High RAM usage (${MemoryAllocation.formatBytes(rss)} / ${MemoryAllocation.label(activeMemoryLimitMb)}) — sending protective world save.",
+                                    isError = true,
+                                )
+                                writeStdin("save")
                             }
                         }
                     }
@@ -841,8 +869,10 @@ class ServerHostService : Service() {
         val server: ServerConfig,
         val endpoint: String,
         val environment: ProotEnvironment,
+        val frpcBinary: File,
         val configDir: File,
         val invocation: com.tml.pockethoster.linux.ProotInvocation,
+        val rerollAttempt: Int = 0,
     )
 
     private fun prepareFrpTunnel(
@@ -868,12 +898,12 @@ class ServerHostService : Service() {
                 (targetArch == null || it.architecture == targetArch.dpkgArch || it.architecture == "arm")
         } ?: installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
         if (frpInstall == null) {
-            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Profile → Installations.")
+            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
             return null
         }
         val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))
         if (frpcBinary == null) {
-            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Profile → Installations.")
+            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Settings → Installations.")
             return null
         }
         runCatching { RootfsPreparer.prepare(environment.rootfs) }
@@ -898,7 +928,7 @@ class ServerHostService : Service() {
         publicAddress = endpoint
         tunnelState = TunnelState.CONNECTING
         tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
-        return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
+        return PreparedFrpTunnel(server, endpoint, environment, frpcBinary, configDir, invocation, rerollAttempt = 0)
     }
 
     /** Public IP is enabled but cannot run: say so and host locally instead of refusing to start. */
@@ -957,6 +987,44 @@ class ServerHostService : Service() {
                                 }
                             }
                             is FrpLogEvent.Error -> {
+                                if (event.portInUse &&
+                                    prepared.server.publicIp.preset != FrpRelayPreset.CUSTOM &&
+                                    prepared.rerollAttempt < MAX_FRP_PORT_REROLLS &&
+                                    runningFlag.get() &&
+                                    currentState != ServerRunState.STOPPING && !forceStopped.get()
+                                ) {
+                                    val nextPort = PublicIpPorts.pickNonRoundPort(prepared.server.publicIp.preset.portRange)
+                                    val nextPublicIp = prepared.server.publicIp.copy(remotePort = nextPort)
+                                    val updatedServer = runCatching {
+                                        ServerRepository(filesDir).setPublicIp(prepared.server.id, nextPublicIp)
+                                    }.getOrElse { prepared.server.copy(publicIp = nextPublicIp) }
+                                    val nextEndpoint = updatedServer.publicIp.publicEndpoint()
+                                    if (nextEndpoint != null) {
+                                        appendLine(
+                                            "$APP Remote port ${prepared.server.publicIp.remotePort} is already in use; automatically switching to $nextEndpoint…",
+                                            isError = false,
+                                        )
+                                        val configFile = File(prepared.configDir, FrpLinuxLaunch.CONFIG_FILE)
+                                        configFile.writeText(FrpLinuxLaunch.buildConfigToml(updatedServer), Charsets.UTF_8)
+                                        configFile.setReadable(false, false); configFile.setReadable(true, true)
+                                        configFile.setWritable(false, false); configFile.setWritable(true, true)
+                                        activeFrpConfigFile = configFile
+                                        val nextInvocation = FrpLinuxLaunch.build(prepared.environment, prepared.frpcBinary, prepared.configDir)
+                                        val nextPrepared = prepared.copy(
+                                            server = updatedServer,
+                                            endpoint = nextEndpoint,
+                                            invocation = nextInvocation,
+                                            rerollAttempt = prepared.rerollAttempt + 1,
+                                        )
+                                        killProcessWithPid(started, frpPid)
+                                        publicAddress = nextEndpoint
+                                        tunnelState = TunnelState.CONNECTING
+                                        tunnelDetail = "Port in use — retrying on $nextEndpoint…"
+                                        updateState(currentState, statusDetail)
+                                        startFrpTunnel(nextPrepared)
+                                        return@useLines
+                                    }
+                                }
                                 tunnelState = TunnelState.ERROR
                                 tunnelDetail = event.detail
                                 appendLine("$APP Tunnel error: ${event.detail}", isError = true)
@@ -1240,6 +1308,7 @@ class ServerHostService : Service() {
         const val CHANNEL_ID = "pockethoster_server_channel"
         const val NOTIFICATION_ID = 4201
         const val MAX_CONSOLE_LINES = 600
+        const val MAX_FRP_PORT_REROLLS = 3
         const val STOP_TIMEOUT_MS = 45_000L
         const val SIGKILL = 9
         const val MIB = 1024L * 1024L

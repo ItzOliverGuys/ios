@@ -71,6 +71,7 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.data.LegacyStorageMigration
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.PrivateServerStorage
+import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
 import com.tml.pockethoster.domain.DependencyReport
@@ -119,6 +120,7 @@ import com.tml.pockethoster.ui.screens.ModsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
 import com.tml.pockethoster.ui.screens.ServerSettingsScreen
 import com.tml.pockethoster.ui.screens.SettingsScreen
+import com.tml.pockethoster.ui.screens.TextEditorScreen
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,6 +167,7 @@ fun MainScreen(
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var directEditorTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     // Mods tab state (selected server + optional jump into Steam Workshop)
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
@@ -655,6 +658,25 @@ fun MainScreen(
                     )
                 }
 
+                // Overlay 1b: Direct Mod Config Editor (opened from Mods -> Mod Detail -> Edit Config)
+                directEditorTarget != null -> {
+                    val (editorServerId, editorPath) = directEditorTarget!!
+                    val editorServer = serverList.firstOrNull { it.id == editorServerId }
+                    if (editorServer == null) {
+                        directEditorTarget = null
+                    } else {
+                        val serverFiles = remember(storage, editorServer.id) { ServerFiles(storage, editorServer.id) }
+                        TextEditorScreen(
+                            files = serverFiles,
+                            path = editorPath,
+                            serverName = editorServer.name,
+                            serverRunning = runStatus.activeServerId == editorServer.id && anyServerActive,
+                            onClose = { directEditorTarget = null },
+                            onSaved = { modsRefreshTick++ },
+                        )
+                    }
+                }
+
                 // Overlay 2: Isolated Per-Server Console
                 openConsoleServer != null -> {
                     ConsoleScreen(
@@ -671,6 +693,10 @@ fun MainScreen(
                         onClearConsole = { runtimeController.clearLocalConsole() },
                         onBack = { openConsoleServerId = null },
                         modifier = Modifier.fillMaxSize(),
+                        onOpenSettings = { server ->
+                            openConsoleServerId = null
+                            selectedSettingsServerId = server.id
+                        },
                     )
                 }
 
@@ -766,6 +792,10 @@ fun MainScreen(
                         onBack = { selectedServerId = null },
                         modifier = Modifier.fillMaxSize(),
                         onOpenInstallations = { showInstallations = true },
+                        onOpenSettings = {
+                            selectedServerId = null
+                            selectedSettingsServerId = selectedServer.id
+                        },
                     )
                 }
 
@@ -788,7 +818,6 @@ fun MainScreen(
                                         selectedTab = tab
                                     }
                                 },
-                                onCreate = { showCreate = true },
                             )
                         },
                     ) { innerPadding ->
@@ -840,6 +869,7 @@ fun MainScreen(
                                                             selectedTab = MainTab.Files
                                                         },
                                                         onOpenServerSettings = { selectedSettingsServerId = it.id },
+                                                        onCreateServer = { showCreate = true },
                                                         runStatus = runStatus,
                                                         linuxReady = linuxSetup.allInstalled,
                                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
@@ -848,6 +878,7 @@ fun MainScreen(
                                                         onStopServer = { runtimeController.stopServer() },
                                                         onRestartServer = { requestRestartServer() },
                                                         onForceStopServer = { runtimeController.forceKillServer() },
+                                                        onSendCommand = { runtimeController.sendCommand(it) },
                                                         notice = createdNotice?.text,
                                                         onDismissNotice = { createdNotice = null },
                                                     )
@@ -864,6 +895,7 @@ fun MainScreen(
                                                             selectedTab = MainTab.Files
                                                         },
                                                         onModsChanged = { modsRefreshTick++ },
+                                                        onOpenModConfig = { server, relPath -> directEditorTarget = server.id to relPath },
                                                         onBack = null,
                                                     )
                                                     MainTab.Files -> FilesScreen(
@@ -941,7 +973,6 @@ internal fun serverCopyStates(
 private fun FloatingBottomNav(
     selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
-    onCreate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -951,46 +982,35 @@ private fun FloatingBottomNav(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .widthIn(max = 560.dp)
+                .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .height(88.dp),
+                .height(64.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f),
+            ),
+            shadowElevation = 8.dp,
         ) {
-            Surface(
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(72.dp),
-                shape = RoundedCornerShape(30.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f),
-                ),
-                shadowElevation = 10.dp,
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        BottomNavItem(
-                            tab = tab,
-                            selected = tab == selectedTab,
-                            onClick = { onSelect(tab) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (tab == MainTab.Mods) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
+                MainTab.entries.forEach { tab ->
+                    BottomNavItem(
+                        tab = tab,
+                        selected = tab == selectedTab,
+                        onClick = { onSelect(tab) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
-            CreateNavButton(
-                onClick = onCreate,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
         }
     }
 }
@@ -1002,83 +1022,50 @@ private fun BottomNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Surface(
         modifier = modifier
             .fillMaxHeight()
+            .clip(RoundedCornerShape(18.dp))
             .selectable(
                 selected = selected,
                 onClick = onClick,
                 role = Role.Tab,
             ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        } else {
+            Color.Transparent
+        },
     ) {
-        Icon(
-            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-            contentDescription = null,
-            modifier = Modifier.size(22.dp),
-            tint = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = stringResource(tab.labelRes),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun CreateNavButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .width(76.dp)
-            .height(88.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .selectable(
-                selected = false,
-                onClick = onClick,
-                role = Role.Button,
-            ),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Surface(
-            modifier = Modifier.size(56.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 6.dp,
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(30.dp),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                )
-            }
+            Icon(
+                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                contentDescription = null,
+                modifier = Modifier.size(21.dp),
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(tab.labelRes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            text = stringResource(R.string.nav_create),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
