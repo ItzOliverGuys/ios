@@ -73,10 +73,10 @@ import com.tml.pockethoster.compat.RecommendationEngine
 import com.tml.pockethoster.compat.RecommendationInput
 import com.tml.pockethoster.compat.RequiredComponent
 import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
-import com.tml.pockethoster.domain.PublicIpPorts
+import com.tml.pockethoster.domain.PortInput
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
@@ -141,8 +141,6 @@ fun CreateServerScreen(
     var maxPlayersText by rememberSaveable { mutableStateOf("8") }
     var portText by rememberSaveable { mutableStateOf("7777") }
     var publicIpEnabled by rememberSaveable { mutableStateOf(false) }
-    var publicIpPreset by rememberSaveable { mutableStateOf(FrpRelayPreset.FREEFRP) }
-    var publicIpRemotePort by rememberSaveable { mutableStateOf<Int?>(null) }
     // RAM allocation: Automatic (nothing saved) until the user turns it off and picks a value.
     var memoryAutomatic by rememberSaveable { mutableStateOf(true) }
     var memoryChosenMb by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -269,16 +267,13 @@ fun CreateServerScreen(
 
     fun currentPublicIpConfig(): PublicIpConfig = PublicIpConfig(
         enabled = publicIpEnabled,
-        preset = publicIpPreset,
-        serverAddr = publicIpPreset.serverAddr,
-        serverPort = publicIpPreset.serverPort,
-        authToken = publicIpPreset.authToken,
-        remotePort = publicIpRemotePort,
+        // One port: the relay's public port is the server's port.
+        remotePort = PortInput.parse(portText),
     )
 
     fun draftOrNull(): ServerDraft? {
         val maxPlayers = maxPlayersText.trim().toIntOrNull() ?: return null
-        val port = portText.trim().toIntOrNull() ?: return null
+        val port = PortInput.parse(portText) ?: return null
         return ServerDraft(
             name = name,
             software = software,
@@ -305,7 +300,7 @@ fun CreateServerScreen(
             draft != null && ServerConfigValidator.validateWorldName(draft.worldName) == null &&
                 ServerConfigValidator.validateSeed(draft.seed) == null &&
                 ServerConfigValidator.validateMaxPlayers(draft.maxPlayers) == null &&
-                ServerConfigValidator.validatePort(draft.port) == null
+                UnifiedPort.issue(draft.port, draft.publicIp) == null
         }
         else -> draftOrNull()?.let { ServerConfigValidator.validate(it).isEmpty() } == true
     }
@@ -476,16 +471,11 @@ fun CreateServerScreen(
                         publicIpEnabled = publicIpEnabled,
                         onPublicIpEnabledChange = { enabled ->
                             publicIpEnabled = enabled
-                            if (enabled && publicIpRemotePort == null) {
-                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(publicIpPreset.portRange)
-                            }
-                        },
-                        publicIpPreset = publicIpPreset,
-                        onPublicIpPresetChange = { preset ->
-                            publicIpPreset = preset
-                            val rp = publicIpRemotePort
-                            if (rp == null || rp !in preset.portRange) {
-                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(preset.portRange)
+                            if (enabled) {
+                                // The one port must be one the relay opens.
+                                val current = PortInput.parse(portText)
+                                val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true))
+                                if (fitted != current) portText = fitted.toString()
                             }
                         },
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
@@ -503,7 +493,7 @@ fun CreateServerScreen(
                         difficulty = difficulty,
                         seed = seed.trim(),
                         maxPlayers = maxPlayersText.trim().toIntOrNull() ?: 0,
-                        port = portText.trim().toIntOrNull() ?: 0,
+                        port = PortInput.parse(portText) ?: 0,
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         onEditStep = {
                             step = it
@@ -833,12 +823,8 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MAX_MOTD_LENGTH,
     )
     ValidationIssue.MOTD_INVALID -> stringResource(R.string.error_motd_invalid)
-    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(R.string.error_frp_addr_required)
-    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(R.string.error_frp_addr_invalid)
-    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
-    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
-    -> stringResource(R.string.error_frp_port)
-    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(R.string.error_frp_token_invalid)
+    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE -> stringResource(R.string.error_frp_port)
+    ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> stringResource(R.string.error_port_relay_range_generic)
 }
 
 @Composable
@@ -1184,8 +1170,6 @@ private fun WorldStep(
     onPortChange: (String) -> Unit,
     publicIpEnabled: Boolean,
     onPublicIpEnabledChange: (Boolean) -> Unit,
-    publicIpPreset: FrpRelayPreset,
-    onPublicIpPresetChange: (FrpRelayPreset) -> Unit,
     publicIpEndpoint: String?,
     showErrors: Boolean,
 ) {
@@ -1197,12 +1181,9 @@ private fun WorldStep(
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val port = portText.trim().toIntOrNull()
-    val portIssue = if (port == null) {
-        ValidationIssue.PORT_OUT_OF_RANGE
-    } else {
-        ServerConfigValidator.validatePort(port)
-    }
+    val wizardPublicIp = PublicIpConfig(enabled = publicIpEnabled)
+    val portRange = UnifiedPort.allowedRange(wizardPublicIp)
+    val portIssue = UnifiedPort.issue(portText, wizardPublicIp)
 
     StepHeading(
         title = stringResource(R.string.step_world_title),
@@ -1323,10 +1304,14 @@ private fun WorldStep(
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             isError = showErrors && portIssue != null,
-            supportingText = if (showErrors && portIssue != null) {
-                { ValidationMessage(issueMessage(portIssue)) }
-            } else {
-                null
+            supportingText = when {
+                showErrors && portIssue == ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> {
+                    { ValidationMessage(stringResource(R.string.error_port_relay_range, portRange.first, portRange.last)) }
+                }
+                showErrors && portIssue != null -> {
+                    { ValidationMessage(issueMessage(portIssue)) }
+                }
+                else -> null
             },
             modifier = Modifier.weight(1f),
         )
@@ -1368,13 +1353,6 @@ private fun WorldStep(
                 )
             }
             if (publicIpEnabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = publicIpPreset == FrpRelayPreset.FREEFRP,
-                        onClick = { onPublicIpPresetChange(FrpRelayPreset.FREEFRP) },
-                        label = { Text("freefrp.com (Built-in)") },
-                    )
-                }
                 publicIpEndpoint?.let { endpoint ->
                     Text(
                         text = stringResource(R.string.public_ip_enabled_value, endpoint),

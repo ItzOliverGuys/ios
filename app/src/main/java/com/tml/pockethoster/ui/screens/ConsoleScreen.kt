@@ -564,7 +564,7 @@ fun ConsoleScreen(
             val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {
                 runStatus.publicAddress
             } else {
-                server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+                server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
             }
             if (publicEndpoint != null) {
                 val isTunnelErr = isThisServerActive && runStatus.tunnelState == TunnelState.ERROR

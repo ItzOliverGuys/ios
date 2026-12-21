@@ -267,7 +267,7 @@ fun ServerCard(
                 )
             }
 
-            val publicEndpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+            val publicEndpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
             if (publicEndpoint != null) {
                 val context = LocalContext.current
                 Spacer(modifier = Modifier.height(6.dp))

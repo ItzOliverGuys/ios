@@ -350,7 +350,7 @@ class ServerSyncCoordinator(
             )
         }
 
-        val initialAddr = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+        val initialAddr = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
         onLog("Cloud Sync: claiming host lock for '${link.groupName}'…", false)
         val claim = try {
             api.claimHost(link.groupId, address = initialAddr)
