@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Landscape
@@ -51,6 +52,8 @@ import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.ServerInitialsTile
@@ -143,6 +146,15 @@ fun ServerSettingsScreen(
     onOpenMods: (ServerConfig) -> Unit = {},
     /** Opens Profile → Installations if user wants to inspect or install frpc there. */
     onOpenInstallations: () -> Unit = {},
+    /** Opens Shared Servers (Friend Access) for account and group management. */
+    onOpenCloudSync: () -> Unit = {},
+    /** Opens directly on the Friend Access & Cloud Sync sub-page when true. */
+    initialOpenCloudSync: Boolean = false,
+    /** True when this specific server is currently starting, running, or stopping locally. */
+    isServerRunningLocally: Boolean = false,
+    /** Increments whenever sync account/group state changes externally. */
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
 ) {
     var server by remember(serverId) { mutableStateOf<ServerConfig?>(null) }
     var loading by remember(serverId) { mutableStateOf(true) }
@@ -184,6 +196,11 @@ fun ServerSettingsScreen(
                 onServerUpdated = onServerUpdated,
                 onOpenMods = onOpenMods,
                 onOpenInstallations = onOpenInstallations,
+                onOpenCloudSync = onOpenCloudSync,
+                initialOpenCloudSync = initialOpenCloudSync,
+                isServerRunningLocally = isServerRunningLocally,
+                syncRefreshTick = syncRefreshTick,
+                onSyncStateChanged = onSyncStateChanged,
                 onBack = onBack,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -303,7 +320,7 @@ private fun SettingsLoadFailed(
 }
 
 /** Which page of Server settings is open: the overview (null) or one row's page. */
-private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK }
+private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK, CLOUD_SYNC }
 
 private fun SettingsRow.page(): SettingsPage = when (this) {
     SettingsRow.GAMEPLAY -> SettingsPage.GAMEPLAY
@@ -377,16 +394,25 @@ private fun ServerSettingsPages(
     onServerUpdated: (ServerConfig) -> Unit,
     onOpenMods: (ServerConfig) -> Unit,
     onOpenInstallations: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    initialOpenCloudSync: Boolean = false,
+    isServerRunningLocally: Boolean = false,
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var server by remember(initial.id) { mutableStateOf(initial) }
-    var page by rememberSaveable(initial.id) { mutableStateOf<SettingsPage?>(null) }
+    var page by rememberSaveable(initial.id, initialOpenCloudSync) {
+        mutableStateOf<SettingsPage?>(if (initialOpenCloudSync) SettingsPage.CLOUD_SYNC else null)
+    }
     var phoneTotal by remember { mutableStateOf<Long?>(null) }
     var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
+    var syncLink by remember(initial.id) { mutableStateOf<ServerSyncLink?>(null) }
     LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
-    LaunchedEffect(initial.id, page) {
+    LaunchedEffect(initial.id, page, syncRefreshTick) {
+        syncLink = withContext(Dispatchers.IO) { SyncStore(context.filesDir).getLinkForServer(initial.id) }
         if (server.software.supportsMods) {
             modCounts = withContext(Dispatchers.IO) {
                 runCatching {
@@ -408,6 +434,7 @@ private fun ServerSettingsPages(
             server = server,
             phoneTotal = phoneTotal,
             modCounts = modCounts,
+            syncLink = syncLink,
             onOpen = { page = it },
             onBack = onBack,
             modifier = modifier,
@@ -425,6 +452,15 @@ private fun ServerSettingsPages(
         SettingsPage.SOFTWARE -> SoftwarePage(server, onBack = { page = null }, modifier = modifier)
         SettingsPage.PERFORMANCE -> PerformancePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
+        SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
+            server = server,
+            isServerRunningLocally = isServerRunningLocally,
+            syncRefreshTick = syncRefreshTick,
+            onOpenCloudSyncAccount = onOpenCloudSync,
+            onSyncStateChanged = onSyncStateChanged,
+            onBack = { if (initialOpenCloudSync) onBack() else page = null },
+            modifier = modifier,
+        )
     }
 }
 
@@ -433,6 +469,7 @@ private fun SettingsOverview(
     server: ServerConfig,
     phoneTotal: Long?,
     modCounts: Pair<Int, Int>,
+    syncLink: ServerSyncLink?,
     onOpen: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -481,6 +518,25 @@ private fun SettingsOverview(
                             }
                         }
                     }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UiSectionLabel(title = "Friend Access & Cloud Sync")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    SettingsNavRow(
+                        icon = Icons.Outlined.CloudSync,
+                        title = "Shared Hosting & Sync",
+                        summary = syncLink?.let {
+                            val interval = if (it.syncIntervalMinutes == 0) "backup on stop" else "auto-backup ${it.syncIntervalMinutes}m"
+                            "Shared as '${it.groupName}' · v${it.localWorldRevision} · $interval"
+                        } ?: "Share this server with friends (Aternos-style)",
+                        onClick = { onOpen(SettingsPage.CLOUD_SYNC) },
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

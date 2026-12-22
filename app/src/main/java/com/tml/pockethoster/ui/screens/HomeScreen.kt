@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Public
@@ -36,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +64,8 @@ import com.tml.pockethoster.service.LocalNetwork
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.service.TunnelState
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncGroup
 import com.tml.pockethoster.ui.components.PlayersActionSheet
 import com.tml.pockethoster.ui.components.ServerCard
 import com.tml.pockethoster.ui.components.ServerCopyUi
@@ -82,6 +86,11 @@ fun HomeScreen(
     onOpenConsole: (ServerConfig) -> Unit = {},
     onOpenFiles: (ServerConfig) -> Unit,
     onOpenServerSettings: (ServerConfig) -> Unit,
+    onOpenCloudSync: () -> Unit = {},
+    onOpenServerSync: (ServerConfig) -> Unit = {},
+    syncLinks: Map<String, ServerSyncLink> = emptyMap(),
+    remoteGroupsById: Map<String, SyncGroup> = emptyMap(),
+    currentSyncUserId: String? = null,
     onCreateServer: () -> Unit = {},
     runStatus: ServerRunStatus = ServerRunStatus(),
     linuxReady: Boolean = false,
@@ -118,7 +127,10 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(UiTokens.SectionGap),
         ) {
             item(key = "header") {
-                ServersTopBar(onCreateServer = onCreateServer)
+                ServersTopBar(
+                    onCreateServer = onCreateServer,
+                    onOpenCloudSync = onOpenCloudSync,
+                )
             }
 
             if (anyActive && activeServer != null) {
@@ -152,6 +164,8 @@ fun HomeScreen(
                 servers == null -> item { LoadingServers() }
                 servers.isEmpty() -> item { NoServersHint(onCreateServer = onCreateServer) }
                 else -> items(servers, key = { it.id }) { server ->
+                    val link = syncLinks[server.id]
+                    val remoteGroup = link?.let { remoteGroupsById[it.groupId] }
                     ServerCard(
                         server = server,
                         onOpenDetails = { onOpenServer(server) },
@@ -169,6 +183,10 @@ fun HomeScreen(
                         onStop = onStopServer,
                         onRestart = onRestartServer,
                         onForceStop = onForceStopServer,
+                        syncLink = link,
+                        remoteSyncGroup = remoteGroup,
+                        currentSyncUserId = currentSyncUserId,
+                        onOpenSync = { onOpenServerSync(server) },
                     )
                 }
             }
@@ -177,7 +195,10 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ServersTopBar(onCreateServer: () -> Unit) {
+private fun ServersTopBar(
+    onCreateServer: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +219,26 @@ private fun ServersTopBar(onCreateServer: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        OutlinedButton(
+            onClick = onOpenCloudSync,
+            shape = RoundedCornerShape(50),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.height(38.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Groups,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "Shared",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
         Button(
             onClick = onCreateServer,
             shape = RoundedCornerShape(50),

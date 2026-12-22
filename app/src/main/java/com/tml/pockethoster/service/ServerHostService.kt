@@ -60,6 +60,9 @@ import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.VersionOrder
 import com.tml.pockethoster.data.ServerCopySpec
 import com.tml.pockethoster.runtime.TmlPackageManager
+import com.tml.pockethoster.sync.ActiveSyncSession
+import com.tml.pockethoster.sync.ServerSyncCoordinator
+import com.tml.pockethoster.sync.SyncApiException
 import java.io.File
 import java.io.FileWriter
 import java.io.InputStream
@@ -94,6 +97,7 @@ class ServerHostService : Service() {
     private val runningFlag = AtomicBoolean(false)
     private val restartRequested = AtomicBoolean(false)
     private val forceStopped = AtomicBoolean(false)
+    private val stopTimedOut = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -129,6 +133,11 @@ class ServerHostService : Service() {
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
     private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
+    @Volatile private var activeSyncSession: ActiveSyncSession? = null
+    @Volatile private var pendingSyncUpload: Boolean = false
+    @Volatile private var syncSaveBaselineMtime: Long = 0L
+    @Volatile private var syncSaveSawComplete: Boolean = false
+    @Volatile private var syncHeartbeatStop = AtomicBoolean(true)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -225,6 +234,7 @@ class ServerHostService : Service() {
         crashGuard.reset()
         firstWorldGenRestartTriggered.set(false)
         forceStopped.set(false)
+        stopTimedOut.set(false)
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
 
@@ -330,6 +340,16 @@ class ServerHostService : Service() {
             appendLine("$APP Fatal error: ${error.javaClass.simpleName}: ${error.message}", isError = true)
             updateState(ServerRunState.ERROR, error.message ?: "Unexpected failure")
         } finally {
+            activeSyncSession?.let { syncSession ->
+                activeSyncSession = null
+                runCatching {
+                    ServerSyncCoordinator(filesDir).releaseSession(
+                        session = syncSession,
+                        uploadFinalWorld = false,
+                        onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                    )
+                }
+            }
             killProcessTree()
             runningFlag.set(false)
             releaseWakeLock()
@@ -345,7 +365,47 @@ class ServerHostService : Service() {
             ?: return fail("Server profile disappeared before launch.")
         activePort = server.world.port
         activeSoftware = server.software
-        if (server.software == ServerSoftware.TERRARIA) return runTerrariaOnce(server)
+
+        val syncCoordinator = ServerSyncCoordinator(filesDir)
+        val syncSession = try {
+            syncCoordinator.prepareForHost(server) { msg, err -> appendLine("$APP $msg", isError = err) }
+        } catch (err: SyncApiException) {
+            return fail(err.message)
+        } catch (err: Exception) {
+            return fail("Cloud Sync failed: ${err.message ?: err.javaClass.simpleName}")
+        }
+        activeSyncSession = syncSession
+        pendingSyncUpload = false
+        syncSaveSawComplete = false
+        stopTimedOut.set(false)
+        val syncHeartbeatThread = syncSession?.let { startSyncHeartbeatThread(it, syncCoordinator) }
+
+        var cleanExit = false
+        try {
+            val exit = if (server.software == ServerSoftware.TERRARIA) {
+                runTerrariaOnce(server)
+            } else {
+                runTModLoaderOnce(server)
+            }
+            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
+            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+            cleanExit = exit == 0 && !forceStopped.get() && !stopTimedOut.get() && !tmpSaving
+            return exit
+        } finally {
+            syncHeartbeatStop.set(true)
+            syncHeartbeatThread?.interrupt()
+            activeSyncSession = null
+            if (syncSession != null) {
+                syncCoordinator.releaseSession(
+                    session = syncSession,
+                    uploadFinalWorld = cleanExit,
+                    onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                )
+            }
+        }
+    }
+
+    private fun runTModLoaderOnce(server: com.tml.pockethoster.domain.ServerConfig): Int? {
 
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
@@ -742,12 +802,47 @@ class ServerHostService : Service() {
         if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
             updateState(currentState, statusDetail)
         }
+        if (pendingSyncUpload && (line.contains("Validating world save: 100%", ignoreCase = true) || line.contains("Saved world", ignoreCase = true))) {
+            syncSaveSawComplete = true
+        }
         if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
             hasRestartCommand = true
             updateState(currentState, statusDetail)
         }
     }
 
+
+    /**
+     * Keeps the shared host lease alive even during slow first-time tModLoader copies or
+     * world generation before the server process and telemetry loop start.
+     */
+    private fun startSyncHeartbeatThread(
+        session: ActiveSyncSession,
+        coordinator: ServerSyncCoordinator,
+    ): Thread {
+        syncHeartbeatStop = AtomicBoolean(false)
+        val stopFlag = syncHeartbeatStop
+        return Thread(
+            {
+                while (!stopFlag.get() && !forceStopped.get()) {
+                    try {
+                        Thread.sleep(5_000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (stopFlag.get() || forceStopped.get()) break
+                    val liveAddr = if (tunnelState == TunnelState.CONNECTED) publicAddress else null
+                    coordinator.heartbeatIfDue(session, liveAddr, System.currentTimeMillis()) { msg, err ->
+                        appendLine("$APP $msg", isError = err)
+                    }
+                }
+            },
+            "sync-lease-heartbeat",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
         lowMemoryGuard.reset()
@@ -757,6 +852,9 @@ class ServerHostService : Service() {
             {
                 var lastBroadcastRss = -1L
                 var lastAutoSaveAt = System.currentTimeMillis()
+                var lastCloudSyncAt = System.currentTimeMillis()
+                var syncSaveRequestedAt = 0L
+                val syncCoordinator = ServerSyncCoordinator(filesDir)
                 while (!stopFlag.get() && !forceStopped.get()) {
                     try {
                         Thread.sleep(4_000L)
@@ -798,6 +896,40 @@ class ServerHostService : Service() {
                             lastAutoSaveAt = now
                             appendLine("$APP Auto-save triggered (every ${saveMins}m).", isError = false)
                             writeStdin("save")
+                        }
+                    }
+
+                    val sync = activeSyncSession
+                    if (sync != null) {
+                        val now = System.currentTimeMillis()
+                        if (currentState == ServerRunState.RUNNING && sync.syncIntervalMinutes > 0) {
+                            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, sync.serverId)
+                            val wldFile = com.tml.pockethoster.sync.WorldSyncPacker.resolveWorldFile(worldsDir, sync.worldFileName)
+                            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+                            if (pendingSyncUpload) {
+                                val elapsed = now - syncSaveRequestedAt
+                                val mtimeChanged = wldFile != null && wldFile.lastModified() > syncSaveBaselineMtime
+                                val readyToUpload = !tmpSaving && (
+                                    (syncSaveSawComplete && elapsed >= 3_000L) ||
+                                        (mtimeChanged && elapsed >= 4_000L) ||
+                                        elapsed >= 25_000L
+                                    )
+                                if (readyToUpload) {
+                                    pendingSyncUpload = false
+                                    syncSaveSawComplete = false
+                                    lastCloudSyncAt = now
+                                    syncCoordinator.uploadWorldNow(sync, reason = "auto-sync") { msg, err ->
+                                        appendLine("$APP $msg", isError = err)
+                                    }
+                                }
+                            } else if (now - lastCloudSyncAt >= sync.syncIntervalMinutes * 60_000L) {
+                                syncSaveBaselineMtime = wldFile?.lastModified() ?: 0L
+                                syncSaveSawComplete = false
+                                syncSaveRequestedAt = now
+                                pendingSyncUpload = true
+                                appendLine("$APP Cloud Sync: saving world before upload…", isError = false)
+                                writeStdin("save")
+                            }
                         }
                     }
                 }
@@ -858,6 +990,7 @@ class ServerHostService : Service() {
         val proc = process ?: return
         incomingHandler.postDelayed({
             if (process === proc && proc.isAlive) {
+                stopTimedOut.set(true)
                 appendLine("$APP The server did not exit within ${STOP_TIMEOUT_MS / 1000} s; stopping its processes.", isError = true)
                 killProcessTree()
             }
