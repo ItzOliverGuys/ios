@@ -30,6 +30,21 @@ public static class TmlLauncher
             log.WriteLine("[tml-ios] tModLoader already ran in this app session and cannot start twice in one process. Close the app fully (swipe it away in the app switcher) and start the server again.");
             return 75;
         }
+        // -tphbasedir <dir> (the app's own argument, not tModLoader's): tModLoader makes AppContext.BaseDirectory
+        // its working directory and writes tModLoader-Logs there. On iOS that is inside the read-only app bundle,
+        // so the app points it at the server's own folder (Files app: <server>/tModLoader-Logs).
+        var args = new List<string>(serverArgs);
+        var baseIndex = args.IndexOf("-tphbasedir");
+        if (baseIndex >= 0 && baseIndex + 1 < args.Count)
+        {
+            var baseDir = Path.GetFullPath(args[baseIndex + 1]);
+            args.RemoveRange(baseIndex, 2);
+            Directory.CreateDirectory(baseDir);
+            if (!baseDir.EndsWith(Path.DirectorySeparatorChar)) baseDir += Path.DirectorySeparatorChar;
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", baseDir);
+            log.WriteLine($"[tml-ios] tModLoader logs: {Path.Combine(baseDir, "tModLoader-Logs")}");
+        }
+        serverArgs = args.ToArray();
         HookSlots.Log = log;
         var hooksPath = typeof(HookSlots).Assembly.Location;
         var patched = TmlPatcher.EnsurePatched(installDir, cacheRoot, hooksPath, log);

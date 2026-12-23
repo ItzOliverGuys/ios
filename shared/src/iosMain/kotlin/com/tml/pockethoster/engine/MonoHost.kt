@@ -29,6 +29,7 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.posix.close
 import platform.posix.pipe
 import platform.posix.read
+import platform.posix.setenv
 import platform.posix.write
 
 /**
@@ -50,13 +51,22 @@ object MonoHost {
     /** The AOT-compiled CoreLib image the runtime uses; empty before start or without one. */
     val aotImage: String get() = tph_mono_aot_image()?.toKString().orEmpty()
 
+    /** The GC heap limit the runtime started with (MB), 0 when none was set. */
+    var startedHeapMb: Int = 0
+        private set
+
     /** File a fatal unhandled managed exception is appended to before the app closes ("" for none). */
     fun setCrashLog(path: String) {
         tph_mono_set_crash_log(path)
     }
 
     /** Starts the runtime if it isn't yet; null on success, else why it failed. Call off the main thread. */
-    fun ensureStarted(paths: DarwinPaths): String? {
+    fun ensureStarted(paths: DarwinPaths, maxHeapMb: Int? = null): String? {
+        // The GC heap limit is read once, when the runtime starts: the first server of the app session sets it.
+        if (!isStarted && maxHeapMb != null && maxHeapMb > 0) {
+            setenv("MONO_GC_PARAMS", "max-heap-size=${maxHeapMb}m", 1)
+            startedHeapMb = maxHeapMb
+        }
         val native = "${paths.frameworksDir}:${paths.bundleDir}"
         val rc = tph_mono_init(paths.dotnetDir, native, paths.bundleDir, paths.frameworksDir)
         return if (rc == 0) null else lastError().ifEmpty { "The Mono runtime did not start" }

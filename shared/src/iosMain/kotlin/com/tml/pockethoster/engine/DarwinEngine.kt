@@ -9,6 +9,7 @@ import com.tml.pockethoster.domain.TerrariaServerConfigText
 import com.tml.pockethoster.install.TerrariaServerPackageSpec
 import com.tml.pockethoster.storage.ServerStorageLayout
 import kotlin.concurrent.AtomicInt
+import kotlin.concurrent.AtomicLong
 import kotlin.concurrent.AtomicReference
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.timeIntervalSinceNow
 import platform.Foundation.NSDateFormatter
 import platform.posix.FILE
@@ -61,6 +63,16 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     override val displayName: String = "Darwin engine"
 
     private val installer = IosTerrariaPackageInstaller(paths)
+    private val tmlInstaller = IosTmlInstaller(paths)
+    /** 1 once tModLoader was started in this app session (it can run once per process). */
+    private val tmlRanThisSession = AtomicInt(0)
+    /** 1 while the current run is tModLoader. */
+    private val runIsTml = AtomicInt(0)
+    /** Wall-clock ms of the last server line, and whether the stopping server printed a world save. */
+    private val lastServerLineAt = AtomicLong(0L)
+    private val sawWorldSave = AtomicInt(0)
+    /** The run the app already treated as stopped (tModLoader goes quiet after saving instead of ending). */
+    private val quietStoppedRun = AtomicInt(0)
     private val _state = MutableStateFlow(EngineState())
     private val _console = MutableStateFlow<List<EngineConsoleLine>>(emptyList())
     private val stdin = AtomicReference<Pipe?>(null)
@@ -95,7 +107,34 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     override fun isRuntimeInstalled(request: RuntimeInstallRequest): Boolean = when (request.componentId) {
         RuntimeComponents.TERRARIA_SERVER -> installer.isInstalled(request.version)
+        RuntimeComponents.TMODLOADER_SERVER -> tmlInstaller.isInstalled()
         else -> false
+    }
+
+    /** True once a tModLoader server was started in this app session; another needs an app restart. */
+    val tModLoaderRanThisSession: Boolean get() = tmlRanThisSession.value == 1
+
+    /** The official tModLoader release from GitHub, or a tModLoader.zip the user put in the app's folder. */
+    private fun installTml(onProgress: (InstallProgress) -> Unit, onResult: (EngineResult) -> Unit) {
+        val all = EngineConsoleLine.ALL_SERVERS
+        appLine(
+            if (tmlInstaller.importedZip() != null) "Installing tModLoader from the tModLoader.zip you added to the app's folder…"
+            else "Installing tModLoader: downloading the official release (github.com/tModLoader/tModLoader, tModLoader.zip)…",
+            scope = all,
+        )
+        MonoHost.startThread("tml-install") {
+            val started = NSDate()
+            val result = try {
+                val summary = tmlInstaller.install(onProgress)
+                appLine("$summary in ${elapsed(started)}. It is in tML Pocket Hoster/tModLoader (Files app).", scope = all)
+                EngineResult.Accepted(summary)
+            } catch (e: Exception) {
+                val message = e.message ?: "Installing tModLoader failed"
+                appLine("Installing tModLoader failed: $message", isError = true, scope = all)
+                EngineResult.Failed(message)
+            }
+            onResult(result)
+        }
     }
 
     override fun installRuntime(
@@ -105,7 +144,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     ) {
         when (request.componentId) {
             RuntimeComponents.TERRARIA_SERVER -> Unit
-            RuntimeComponents.TMODLOADER_SERVER -> return onResult(EngineResult.NotAvailable(TMODLOADER_NOT_SUPPORTED))
+            RuntimeComponents.TMODLOADER_SERVER -> return installTml(onProgress, onResult)
             else -> return onResult(EngineResult.NotAvailable("Only the vanilla Terraria server can be installed on iOS."))
         }
         if (request.version !in TerrariaServerPackageSpec.KNOWN_VERSIONS) {
@@ -141,12 +180,17 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     }
 
     override fun start(server: ServerConfig): EngineResult {
-        if (server.software != ServerSoftware.TERRARIA) return EngineResult.NotAvailable(TMODLOADER_NOT_SUPPORTED)
         val unavailable = availability() as? EngineAvailability.Unavailable
         if (unavailable != null) return EngineResult.NotAvailable(unavailable.reason)
-        val version = server.version ?: return EngineResult.Failed("Choose a Terraria version for this server first.")
         if (_state.value.runState in ACTIVE) return EngineResult.Failed("A server is already running.")
-        if (!installer.isInstalled(version)) return EngineResult.Failed("Install Terraria $version first.")
+        val isTml = server.software == ServerSoftware.TMODLOADER
+        val version = if (isTml) "" else server.version ?: return EngineResult.Failed("Choose a Terraria version for this server first.")
+        if (isTml) {
+            if (!tmlInstaller.isInstalled()) return EngineResult.Failed("Install tModLoader first (Settings › Installations).")
+            if (tmlRanThisSession.value == 1) return EngineResult.Failed(TML_RESTART_NEEDED)
+        } else if (!installer.isInstalled(version)) {
+            return EngineResult.Failed("Install Terraria $version first.")
+        }
 
         // The server's own folder in Documents (Android's layout): SaveData/Worlds, serverconfig.txt, logs.
         val worlds = paths.worldsDir(server.id)
@@ -174,20 +218,40 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         val scope = server.id
         stdin.value = input
         lastServerLineWasError.value = 0
+        runIsTml.value = if (isTml) 1 else 0
+        sawWorldSave.value = 0
+        lastServerLineAt.value = nowMs()
+        if (isTml) {
+            tmlRanThisSession.value = 1
+            DarwinFs.mkdirs(ServerStorageLayout.modsDir(paths.serversRoot, server.id))
+        }
+        val heapMb = (server.memoryLimitMb ?: DEFAULT_HEAP_MB).coerceIn(MIN_HEAP_MB, MAX_HEAP_MB)
         _state.value = EngineState(EngineRunState.STARTING, server.id, server.name, "Starting…")
 
         // Native stderr (Mono's own log, the runtime setup) goes to this server's console from now on.
         val captureError = NativeStderr.install()
         NativeStderr.setSink { line -> nativeLine(line, scope) }
 
-        val exe = "${paths.terrariaDir(version)}/${TerrariaServerPackageSpec.ENTRY_EXE}"
-        val serverArgs = listOf(
-            "-nogns", "-config", configPath,
-            // Terraria's own files (favorites.json, config.json) go into the server's SaveData,
-            // like tModLoader's -tmlsavedirectory on Android; otherwise $HOME/.local/share/Terraria.
-            "-savedirectory", paths.saveDataDir(server.id),
-        )
-        appLine("──────── ${server.name} · Terraria $version · start ${stamp()} ────────", scope = scope)
+        val exe = if (isTml) paths.tmlDll else "${paths.terrariaDir(version)}/${TerrariaServerPackageSpec.ENTRY_EXE}"
+        val serverArgs = if (isTml) {
+            listOf(
+                "-server", "-nosteam", "-config", configPath,
+                // Saves, mods (SaveData/Mods) and tModLoader's own settings in the server's folder.
+                "-tmlsavedirectory", paths.saveDataDir(server.id),
+                // The app's own argument (TmlLauncher): tModLoader-Logs in the server's folder, not the read-only app bundle.
+                "-tphbasedir", paths.serverDir(server.id),
+            )
+        } else {
+            listOf(
+                "-nogns", "-config", configPath,
+                // Terraria's own files (favorites.json, config.json) go into the server's SaveData,
+                // like tModLoader's -tmlsavedirectory on Android; otherwise $HOME/.local/share/Terraria.
+                "-savedirectory", paths.saveDataDir(server.id),
+            )
+        }
+        val launcherArgs = if (isTml) listOf("runtml", exe, "${paths.cacheDir}/tml") else listOf("run", exe)
+        val software = if (isTml) "tModLoader" else "Terraria $version"
+        appLine("──────── ${server.name} · $software · start ${stamp()} ────────", scope = scope)
         appLine("Server folder: ${visiblePath(paths.serverDir(server.id))} (Files app: On My iPhone › Pocket Hoster)", scope = scope)
         appLine(
             if (DarwinFs.exists(worldFile)) "World: ${visiblePath(worldFile)} (loads the saved world)"
@@ -202,7 +266,28 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             else "Starting the embedded Mono runtime (interpreter, AOT-compiled CoreLib)${if (MonoHost.isSimulator) " on the iOS simulator" else ""}…",
             scope = scope,
         )
-        appLine("Launch: ${TerrariaServerPackageSpec.ENTRY_EXE} ${serverArgs.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }}", scope = scope)
+        if (!MonoHost.isStarted) {
+            appLine("Memory: the .NET heap may use up to $heapMb MB (set by the first server started in this app session).", scope = scope)
+        } else if (MonoHost.startedHeapMb > 0 && MonoHost.startedHeapMb != heapMb) {
+            appLine(
+                "Memory: this server is set to $heapMb MB, but the runtime already runs with ${MonoHost.startedHeapMb} MB from the first " +
+                    "server of this app session. Close the app fully and reopen it to apply $heapMb MB.",
+                scope = scope,
+            )
+        }
+        if (isTml) {
+            appLine(
+                "Preparing tModLoader for iPhone: the first start rewrites tModLoader to run without JIT, which takes a few minutes. " +
+                    "Later starts reuse it.",
+                scope = scope,
+            )
+            appLine(
+                "tModLoader runs once per app session: after it stops, close the app fully (swipe it away) and reopen it to start a tModLoader server again. " +
+                    "Mods that need IL edits or native detours are listed below as skipped.",
+                scope = scope,
+            )
+        }
+        appLine("Launch: ${exe.substringAfterLast('/')} ${serverArgs.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }}", scope = scope)
 
         val consoleDrained = dispatch_semaphore_create(0)
         MonoHost.startThread("terraria-console") {
@@ -220,7 +305,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         MonoHost.startThread("terraria-server") {
             val started = NSDate()
             val firstStart = !MonoHost.isStarted
-            val startError = MonoHost.ensureStarted(paths)
+            val startError = MonoHost.ensureStarted(paths, heapMb)
             val code = if (startError != null) {
                 appLine("The Mono runtime did not start: $startError", isError = true, scope = scope)
                 -1
@@ -232,13 +317,21 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 MonoHost.setCrashLog(logPath)
                 MonoHost.exec(
                     paths.bootstrapAssembly,
-                    listOf(output.writeFd.toString(), input.readFd.toString(), "run", exe) + serverArgs,
+                    listOf(output.writeFd.toString(), input.readFd.toString()) + launcherArgs + serverArgs,
                     // The bootstrap loads the server, FNA and the embedded libraries into a load context of
                     // its own per run; the native probe only serves the base class library.
                     probeDir = "",
                 )
             }
             MonoHost.setCrashLog("")
+            if (quietStoppedRun.value == run) {
+                // The app already treated this tModLoader run as stopped; a later run may own the console now.
+                appLine("tModLoader's last thread ended (exit code $code).", scope = scope)
+                output.closeWrite()
+                input.closeWrite()
+                input.closeRead()
+                return@startThread
+            }
             stdin.value = null
             output.closeWrite()
             input.closeWrite()
@@ -249,6 +342,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             if (code != 0 && error.isNotEmpty()) appLine(error, isError = true, scope = scope)
             appLine(
                 "Server ended with exit code $code after ${elapsed(started)}" + when {
+                    code == 0 && isTml -> ". Close the app fully and reopen it to start tModLoader again."
                     code == 0 -> ". The app and its runtime keep running; Start runs it again."
                     else -> ". See the lines above for why."
                 },
@@ -277,6 +371,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         _state.update { it.copy(runState = EngineRunState.STOPPING, detail = "Saving the world and stopping…") }
         appLine("Sent '${TerrariaConsoleText.EXIT_COMMAND}': Terraria saves the world, then stops.", scope = scope)
         val run = runNumber.value
+        if (runIsTml.value == 1) watchTmlQuietStop(run, scope)
         MonoHost.startThread("terraria-stop-watch") {
             sleep(STOP_WARNING_SECONDS.toUInt())
             if (runNumber.value == run && _state.value.runState == EngineRunState.STOPPING) {
@@ -290,6 +385,34 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         return EngineResult.Accepted("Stopping")
     }
 
+    /**
+     * tModLoader saves the world on `exit`, then can stay quiet without its main thread ending. Once
+     * the world was saved and nothing was printed for [QUIET_STOP_SECONDS], the server counts as stopped.
+     */
+    private fun watchTmlQuietStop(run: Int, scope: String?) {
+        MonoHost.startThread("tml-stop-watch") {
+            var waited = 0
+            while (waited < QUIET_STOP_MAX_SECONDS) {
+                sleep(2u)
+                waited += 2
+                if (runNumber.value != run || _state.value.runState != EngineRunState.STOPPING) return@startThread
+                val quietFor = (nowMs() - lastServerLineAt.value) / 1000
+                if (sawWorldSave.value == 1 && quietFor >= QUIET_STOP_SECONDS) {
+                    quietStoppedRun.value = run
+                    appLine(
+                        "tModLoader saved the world and has been quiet for $quietFor s: the server counts as stopped. " +
+                            "tModLoader stays loaded until the app restarts; close the app fully and reopen it to start it again.",
+                        scope = scope,
+                    )
+                    stdin.value = null
+                    _state.update { it.copy(runState = EngineRunState.STOPPED, detail = "Stopped (restart the app to run tModLoader again)", lastExitCode = 0) }
+                    closeLog()
+                    return@startThread
+                }
+            }
+        }
+    }
+
     override fun sendCommand(command: String): EngineResult {
         val text = command.trim()
         if (text.isEmpty()) return EngineResult.Failed("Type a command first.")
@@ -300,6 +423,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     }
 
     private fun onServerLine(line: String, scope: String) {
+        lastServerLineAt.value = nowMs()
+        if (line.contains("Saving world", ignoreCase = true) || line.contains("Validating world save", ignoreCase = true)) sawWorldSave.value = 1
         val error = ConsoleLog.isError(line, lastServerLineWasError.value == 1)
         lastServerLineWasError.value = if (error) 1 else 0
         appendLine(EngineConsoleLine(now(), line, error, scope))
@@ -347,6 +472,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         log.getAndSet(null)?.let { fclose(it) }
     }
 
+    private fun nowMs(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+
     private fun now(): String = format("HH:mm:ss")
 
     private fun stamp(): String = format("yyyy-MM-dd HH:mm:ss")
@@ -378,6 +505,17 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         const val APP_PREFIX = "[app]"
         private const val MAX_LINES = 2000
         private const val STOP_WARNING_SECONDS = 90
+        private const val QUIET_STOP_SECONDS = 10
+        private const val QUIET_STOP_MAX_SECONDS = 1800
+
+        /** The .NET heap limit per server (RAM slider), MB. */
+        const val MIN_HEAP_MB = 512
+        const val MAX_HEAP_MB = 3072
+        const val DEFAULT_HEAP_MB = 1536
+
+        const val TML_RESTART_NEEDED =
+            "tModLoader already ran in this app session and can't start twice in one app process. " +
+                "Close the app fully (swipe it away in the app switcher), reopen it, then start the server."
         private val ACTIVE = setOf(EngineRunState.STARTING, EngineRunState.RUNNING, EngineRunState.STOPPING)
 
         const val NO_AOT_IMAGE =
