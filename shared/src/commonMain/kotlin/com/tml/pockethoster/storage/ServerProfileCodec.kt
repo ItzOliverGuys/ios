@@ -1,15 +1,17 @@
 package com.tml.pockethoster.storage
 
-import com.tml.pockethoster.domain.FrpRelayPreset
+import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
+import kotlin.random.Random
 
 /**
  * Reads and writes a server profile (`server.properties`) in the format and with the keys
@@ -69,10 +71,9 @@ object ServerProfileCodec {
         server.motd.takeIf { it.isNotEmpty() }?.let { map[KEY_MOTD] = it }
         if (server.publicIp != PublicIpConfig()) {
             map[KEY_PUBLIC_IP_ENABLED] = server.publicIp.enabled.toString()
-            map[KEY_PUBLIC_IP_PRESET] = server.publicIp.preset.storageKey
-            map[KEY_PUBLIC_IP_ADDR] = server.publicIp.serverAddr
-            map[KEY_PUBLIC_IP_CONTROL_PORT] = server.publicIp.serverPort.toString()
-            map[KEY_PUBLIC_IP_TOKEN] = server.publicIp.authToken
+            // Only freefrp.com remains; its address, control port and token are built in, so
+            // the old relay keys are no longer written (same as Android).
+            map[KEY_PUBLIC_IP_PRESET] = FreeFrpRelay.STORAGE_KEY
             server.publicIp.remotePort?.let { map[KEY_PUBLIC_IP_REMOTE_PORT] = it.toString() }
         }
         if (server.automation != ServerAutomationConfig()) {
@@ -114,47 +115,35 @@ object ServerProfileCodec {
         ) {
             return null
         }
+        val storedPublicIp = readPublicIp(p)
+        // Profiles saved before the port merge may hold a separate relay port; fold it into the
+        // single port. Seeded by ID so every load of an unfixable profile agrees (as on Android).
+        val unifiedPort = UnifiedPort.reconcile(port, storedPublicIp, Random(id.hashCode()))
+        val publicIp = if (storedPublicIp.enabled) storedPublicIp.withPort(unifiedPort) else storedPublicIp
         return ServerConfig(
             id = id,
             name = name,
             software = software,
             version = version,
-            world = WorldSettings(worldName, worldSize, difficulty, seed, maxPlayers, port),
+            world = WorldSettings(worldName, worldSize, difficulty, seed, maxPlayers, unifiedPort),
             createdAt = createdAt,
             linuxEnvironment = LinuxEnvironment.fromStorageKey(p[KEY_LINUX_ENVIRONMENT]),
             dotnetRuntime = p[KEY_DOTNET_RUNTIME]?.trim()?.takeIf { it.isNotEmpty() },
             memoryLimitMb = p[KEY_MEMORY_LIMIT_MB]?.trim()?.toIntOrNull(),
             password = p[KEY_PASSWORD].orEmpty().takeIf { ServerConfigValidator.validatePassword(it) == null }.orEmpty(),
             motd = p[KEY_MOTD].orEmpty().takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
-            publicIp = readPublicIp(p),
+            publicIp = publicIp,
             automation = readAutomation(p),
         )
     }
 
     private fun readPublicIp(p: Map<String, String>): PublicIpConfig {
         val enabled = p[KEY_PUBLIC_IP_ENABLED]?.toBooleanStrictOrNull() ?: false
-        val rawPresetKey = p[KEY_PUBLIC_IP_PRESET]
-        val legacyAuthorizedRelay = rawPresetKey.equals("wo25", ignoreCase = true)
-        val preset = FrpRelayPreset.fromStorageKey(rawPresetKey)
-        val addr = if (legacyAuthorizedRelay) {
-            preset.serverAddr
-        } else {
-            p[KEY_PUBLIC_IP_ADDR]?.takeIf { ServerConfigValidator.validateFrpServerAddr(it) == null } ?: preset.serverAddr
-        }
-        val controlPort = if (legacyAuthorizedRelay) {
-            preset.serverPort
-        } else {
-            p[KEY_PUBLIC_IP_CONTROL_PORT]?.toIntOrNull()?.takeIf { ServerConfigValidator.validateFrpPort(it) == null }
-                ?: preset.serverPort
-        }
-        val token = if (legacyAuthorizedRelay) {
-            preset.authToken
-        } else {
-            p[KEY_PUBLIC_IP_TOKEN]?.takeIf { ServerConfigValidator.validateFrpToken(it) == null } ?: preset.authToken
-        }
+        // Only freefrp.com remains: profiles saved with an older relay load as freefrp.com and
+        // UnifiedPort.reconcile moves a port it does not open into its range.
         val remotePort = p[KEY_PUBLIC_IP_REMOTE_PORT]?.toIntOrNull()
             ?.takeIf { ServerConfigValidator.validateFrpRemotePort(it) == null }
-        return PublicIpConfig(enabled, preset, addr, controlPort, token, remotePort)
+        return PublicIpConfig(enabled = enabled, remotePort = remotePort)
     }
 
     private fun readAutomation(p: Map<String, String>): ServerAutomationConfig = ServerAutomationConfig(

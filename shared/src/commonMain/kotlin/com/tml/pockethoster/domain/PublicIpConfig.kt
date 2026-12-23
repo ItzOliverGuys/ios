@@ -110,8 +110,7 @@ object PortInput {
         if (cleaned.isEmpty() || cleaned.length > 5) return null
         var value = 0
         for (c in cleaned) {
-            val digit = Character.digit(c, 10)
-            if (digit < 0) return null
+            val digit = c.digitToIntOrNull(10) ?: return null
             value = value * 10 + digit
         }
         return value
