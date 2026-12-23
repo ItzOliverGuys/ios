@@ -2,7 +2,6 @@ package com.tml.pockethoster.security
 
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerDraft
@@ -82,30 +81,24 @@ class SecurityHardeningTest {
     }
 
     @Test
-    fun frpTomlEnablesTlsAndBlocksNewlineInjection() {
+    fun frpTomlEnablesTlsAndCarriesOnlyBuiltInRelayValues() {
         val server = ServerConfig(
             id = "sec-test-1",
             name = "Secure",
             software = ServerSoftware.TMODLOADER,
             version = "1.4.4",
-            world = WorldSettings("World", WorldSize.SMALL, WorldDifficulty.NORMAL, "", 8, 7777),
             createdAt = 1L,
-            publicIp = PublicIpConfig(
-                enabled = true,
-                preset = FrpRelayPreset.CUSTOM,
-                serverAddr = "relay.example.com\n[[proxies]]",
-                serverPort = 7000,
-                authToken = "tok\"en\r\nadmin = true",
-                remotePort = 32145,
-            ),
+            world = WorldSettings("World", WorldSize.SMALL, WorldDifficulty.NORMAL, "", 8, 32145),
+            publicIp = PublicIpConfig(enabled = true, remotePort = 32145),
         )
         val toml = FrpLinuxLaunch.buildConfigToml(server)
         val lines = toml.lines().map { it.trim() }
         assertTrue("transport.tls.enable = true" in lines)
-        // Newlines were stripped and quotes escaped, so neither injected key nor extra table header exists
-        assertTrue(lines.none { it.startsWith("admin") })
+        // Only freefrp.com's built-in address and token reach the file; nothing a profile holds
+        // can add keys or tables.
         assertEquals(1, lines.count { it == "[[proxies]]" })
-        assertTrue(lines.any { it.startsWith("auth.token = \"tok\\\"en") })
+        assertTrue("serverAddr = \"140.238.31.98\"" in lines)
+        assertTrue("auth.token = \"public.freefrp.com\"" in lines)
     }
 
     @Test
@@ -117,7 +110,8 @@ class SecurityHardeningTest {
                 name = "PublicTest",
                 software = ServerSoftware.TMODLOADER,
                 worldName = "SafeWorld",
-                publicIp = PublicIpConfig(enabled = true, preset = FrpRelayPreset.FREEFRP_NET, remotePort = 32111),
+                port = 32111,
+                publicIp = PublicIpConfig(enabled = true, remotePort = 32111),
             ),
         )
         // Tamper with server.properties directly on disk to inject quotes/newlines
@@ -128,8 +122,11 @@ class SecurityHardeningTest {
         propsFile.outputStream().use { props.store(it, null) }
 
         val reloaded = ServerRepository(filesDir).loadServer(created.id)!!
-        assertEquals(FrpRelayPreset.FREEFRP_NET.serverAddr, reloaded.publicIp.serverAddr)
-        assertEquals(FrpRelayPreset.FREEFRP_NET.authToken, reloaded.publicIp.authToken)
+        assertEquals("140.238.31.98", reloaded.publicIp.effectiveAddr())
+        assertEquals("public.freefrp.com", reloaded.publicIp.effectiveToken())
+        val toml = FrpLinuxLaunch.buildConfigToml(reloaded)
+        assertFalse(toml.contains("evil"))
+        assertFalse(toml.contains("foo=bar"))
     }
 
     @Test

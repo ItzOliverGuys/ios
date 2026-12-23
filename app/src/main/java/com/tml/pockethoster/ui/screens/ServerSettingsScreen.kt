@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Landscape
@@ -38,13 +39,21 @@ import com.tml.pockethoster.data.WorldSnapshotMeta
 import com.tml.pockethoster.data.WorldSnapshotStore
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.linux.FrpRelayProbe
 import com.tml.pockethoster.linux.MemoryAllocation
-import com.tml.pockethoster.domain.FrpRelayPreset
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.linux.RelayProbeResult
+import com.tml.pockethoster.ui.theme.UiSectionLabel
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.PublicIpPorts
+import com.tml.pockethoster.domain.PortInput
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.service.InstallationsController
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.ServerInitialsTile
@@ -137,6 +146,17 @@ fun ServerSettingsScreen(
     onOpenMods: (ServerConfig) -> Unit = {},
     /** Opens Profile → Installations if user wants to inspect or install frpc there. */
     onOpenInstallations: () -> Unit = {},
+    /** Opens Shared Servers (Friend Access) for account and group management. */
+    onOpenCloudSync: () -> Unit = {},
+    /** Opens directly on the Friend Access & Cloud Sync sub-page when true. */
+    initialOpenCloudSync: Boolean = false,
+    /** True when this specific server is currently starting, running, or stopping locally. */
+    isServerRunningLocally: Boolean = false,
+    /** Live resident memory of this server's process tree in bytes, 0 when it is not running. */
+    liveRamBytes: Long = 0L,
+    /** Increments whenever sync account/group state changes externally. */
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
 ) {
     var server by remember(serverId) { mutableStateOf<ServerConfig?>(null) }
     var loading by remember(serverId) { mutableStateOf(true) }
@@ -178,6 +198,12 @@ fun ServerSettingsScreen(
                 onServerUpdated = onServerUpdated,
                 onOpenMods = onOpenMods,
                 onOpenInstallations = onOpenInstallations,
+                onOpenCloudSync = onOpenCloudSync,
+                initialOpenCloudSync = initialOpenCloudSync,
+                isServerRunningLocally = isServerRunningLocally,
+                liveRamBytes = liveRamBytes,
+                syncRefreshTick = syncRefreshTick,
+                onSyncStateChanged = onSyncStateChanged,
                 onBack = onBack,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -297,7 +323,7 @@ private fun SettingsLoadFailed(
 }
 
 /** Which page of Server settings is open: the overview (null) or one row's page. */
-private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK }
+private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK, CLOUD_SYNC }
 
 private fun SettingsRow.page(): SettingsPage = when (this) {
     SettingsRow.GAMEPLAY -> SettingsPage.GAMEPLAY
@@ -352,13 +378,15 @@ private fun ServerConfig.toDraft(
     port = port,
 )
 
-private fun readPhoneTotalBytes(context: Context): Long? = readPhoneRam(context)?.totalBytes
+private fun readPhoneFreeBytes(context: Context): Long? = readPhoneRam(context)?.availableBytes
 
 @Composable
-private fun memoryLabel(server: ServerConfig, phoneTotal: Long?): String {
+private fun memoryLabel(server: ServerConfig, phoneFree: Long?, liveBytes: Long = 0L): String {
+    // While the server runs, the stat shows what it is actually using right now.
+    if (liveBytes > 0L) return MemoryAllocation.formatBytes(liveBytes)
     val limit = server.memoryLimitMb
     return if (limit == null) {
-        stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)))
+        stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree)))
     } else {
         MemoryAllocation.label(limit)
     }
@@ -371,16 +399,26 @@ private fun ServerSettingsPages(
     onServerUpdated: (ServerConfig) -> Unit,
     onOpenMods: (ServerConfig) -> Unit,
     onOpenInstallations: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    initialOpenCloudSync: Boolean = false,
+    isServerRunningLocally: Boolean = false,
+    liveRamBytes: Long = 0L,
+    syncRefreshTick: Int = 0,
+    onSyncStateChanged: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var server by remember(initial.id) { mutableStateOf(initial) }
-    var page by rememberSaveable(initial.id) { mutableStateOf<SettingsPage?>(null) }
-    var phoneTotal by remember { mutableStateOf<Long?>(null) }
+    var page by rememberSaveable(initial.id, initialOpenCloudSync) {
+        mutableStateOf<SettingsPage?>(if (initialOpenCloudSync) SettingsPage.CLOUD_SYNC else null)
+    }
+    var phoneFree by remember { mutableStateOf<Long?>(null) }
     var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
-    LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
-    LaunchedEffect(initial.id, page) {
+    var syncLink by remember(initial.id) { mutableStateOf<ServerSyncLink?>(null) }
+    LaunchedEffect(Unit) { phoneFree = withContext(Dispatchers.IO) { readPhoneFreeBytes(context) } }
+    LaunchedEffect(initial.id, page, syncRefreshTick) {
+        syncLink = withContext(Dispatchers.IO) { SyncStore(context.filesDir).getLinkForServer(initial.id) }
         if (server.software.supportsMods) {
             modCounts = withContext(Dispatchers.IO) {
                 runCatching {
@@ -400,8 +438,10 @@ private fun ServerSettingsPages(
     when (page) {
         null -> SettingsOverview(
             server = server,
-            phoneTotal = phoneTotal,
+            phoneFree = phoneFree,
             modCounts = modCounts,
+            syncLink = syncLink,
+            liveRamBytes = liveRamBytes,
             onOpen = { page = it },
             onBack = onBack,
             modifier = modifier,
@@ -419,14 +459,25 @@ private fun ServerSettingsPages(
         SettingsPage.SOFTWARE -> SoftwarePage(server, onBack = { page = null }, modifier = modifier)
         SettingsPage.PERFORMANCE -> PerformancePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
+        SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
+            server = server,
+            isServerRunningLocally = isServerRunningLocally,
+            syncRefreshTick = syncRefreshTick,
+            onOpenCloudSyncAccount = onOpenCloudSync,
+            onSyncStateChanged = onSyncStateChanged,
+            onBack = { if (initialOpenCloudSync) onBack() else page = null },
+            modifier = modifier,
+        )
     }
 }
 
 @Composable
 private fun SettingsOverview(
     server: ServerConfig,
-    phoneTotal: Long?,
+    phoneFree: Long?,
     modCounts: Pair<Int, Int>,
+    syncLink: ServerSyncLink?,
+    liveRamBytes: Long,
     onOpen: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -446,19 +497,13 @@ private fun SettingsOverview(
         ) {
             ServerHeaderCard(
                 server = server,
-                memory = memoryLabel(server, phoneTotal),
+                memory = memoryLabel(server, phoneFree, liveRamBytes),
+                memoryIsLive = liveRamBytes > 0L,
                 onClick = { onOpen(SettingsPage.SERVER) },
             )
             ServerSettingsLayout.sections(server.software).forEach { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(section.group.labelRes()),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
+                    UiSectionLabel(title = stringResource(section.group.labelRes()))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -476,12 +521,31 @@ private fun SettingsOverview(
                                 SettingsNavRow(
                                     icon = row.icon(),
                                     title = stringResource(row.titleRes()),
-                                    summary = rowSummary(row, server, phoneTotal, modCounts),
+                                    summary = rowSummary(row, server, phoneFree, modCounts),
                                     onClick = { onOpen(row.page()) },
                                 )
                             }
                         }
                     }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UiSectionLabel(title = "Friend Access & Cloud Sync")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    SettingsNavRow(
+                        icon = Icons.Outlined.CloudSync,
+                        title = "Shared Hosting & Sync",
+                        summary = syncLink?.let {
+                            val interval = if (it.syncIntervalMinutes == 0) "backup on stop" else "auto-backup ${it.syncIntervalMinutes}m"
+                            "Shared as '${it.groupName}' · v${it.localWorldRevision} · $interval"
+                        } ?: "Share this server with friends (Aternos-style)",
+                        onClick = { onOpen(SettingsPage.CLOUD_SYNC) },
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -490,7 +554,7 @@ private fun SettingsOverview(
 }
 
 @Composable
-private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?, modCounts: Pair<Int, Int>): String =
+private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneFree: Long?, modCounts: Pair<Int, Int>): String =
     when (row) {
         SettingsRow.GAMEPLAY -> stringResource(server.world.difficulty.labelRes())
         SettingsRow.WORLD -> stringResource(
@@ -513,10 +577,10 @@ private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?
             stringResource(R.string.ss_performance_fixed, MemoryAllocation.label(it))
         } ?: stringResource(
             R.string.ss_performance_auto,
-            MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)),
+            MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree)),
         )
         SettingsRow.NETWORK -> {
-            val endpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+            val endpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
             val passwordLabel = stringResource(if (server.password.isEmpty()) R.string.ss_password_off else R.string.ss_password_on)
             if (endpoint != null) {
                 stringResource(R.string.ss_network_summary_public, server.world.port, endpoint, passwordLabel)
@@ -527,10 +591,10 @@ private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?
     }
 
 @Composable
-private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -> Unit) {
+private fun ServerHeaderCard(server: ServerConfig, memory: String, memoryIsLive: Boolean = false, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -570,7 +634,7 @@ private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 HeaderStat(stringResource(R.string.ss_stat_version), server.version ?: stringResource(R.string.version_not_selected), Modifier.weight(1f))
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                HeaderStat(stringResource(R.string.ss_stat_memory), memory, Modifier.weight(1f))
+                HeaderStat(stringResource(if (memoryIsLive) R.string.ss_stat_memory_live else R.string.ss_stat_memory), memory, Modifier.weight(1f))
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 HeaderStat(stringResource(R.string.ss_stat_max_players), server.world.maxPlayers.toString(), Modifier.weight(1f))
             }
@@ -610,7 +674,7 @@ private fun SettingsNavRow(icon: ImageVector, title: String, summary: String, on
     ) {
         Surface(
             modifier = Modifier.size(38.dp),
-            shape = RoundedCornerShape(11.dp),
+            shape = RoundedCornerShape(UiTokens.InnerRadius),
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -672,7 +736,7 @@ private fun SettingsSubPage(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(UiTokens.CardRadius),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -688,13 +752,23 @@ private fun SettingsSubPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = UiTokens.ScreenPadding, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(onClick = onBack, enabled = !saving, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = onBack,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
-                Button(onClick = onSave, enabled = !saving, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onSave,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    modifier = Modifier.weight(1f),
+                ) {
                     if (saving) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -875,7 +949,7 @@ private fun WorldSnapshotsSection(server: ServerConfig) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1271,7 +1345,7 @@ private fun PerformancePage(
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(UiTokens.CardRadius),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
@@ -1380,6 +1454,7 @@ private fun NetworkPage(
         InstallationsController.loadCatalog()
     }
 
+    val scope = rememberCoroutineScope()
     val saver = rememberPageSaver(onSaved)
     var maxPlayersText by rememberSaveable(server.id) { mutableStateOf(server.world.maxPlayers.toString()) }
     var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
@@ -1388,62 +1463,43 @@ private fun NetworkPage(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     var publicIpEnabled by rememberSaveable(server.id) { mutableStateOf(server.publicIp.enabled) }
-    var relayPreset by rememberSaveable(server.id) { mutableStateOf(server.publicIp.preset) }
-    var relayAddr by rememberSaveable(server.id) { mutableStateOf(server.publicIp.serverAddr) }
-    var relayControlPortText by rememberSaveable(server.id) { mutableStateOf(server.publicIp.serverPort.toString()) }
-    var relayToken by rememberSaveable(server.id) { mutableStateOf(server.publicIp.authToken) }
-    var remotePortText by rememberSaveable(server.id) { mutableStateOf(server.publicIp.remotePort?.toString().orEmpty()) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
 
-    val maxPlayers = maxPlayersText.trim().toIntOrNull()
+    val maxPlayers = PortInput.parse(maxPlayersText)
     val maxPlayersIssue = if (maxPlayers == null) {
         ValidationIssue.MAX_PLAYERS_OUT_OF_RANGE
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val port = portText.trim().toIntOrNull()
-    val portIssue = if (port == null) {
-        ValidationIssue.PORT_OUT_OF_RANGE
-    } else {
-        ServerConfigValidator.validatePort(port)
-    }
     val passwordIssue = ServerConfigValidator.validatePassword(password)
     val motdIssue = ServerConfigValidator.validateMotd(motd.trim())
 
-    val relayControlPort = relayControlPortText.trim().toIntOrNull()
-    val remotePort = remotePortText.trim().toIntOrNull()
-    val effectiveAddr = if (relayPreset == FrpRelayPreset.CUSTOM) relayAddr.trim() else relayAddr.trim().ifEmpty { relayPreset.serverAddr }
-    val effectiveToken = if (relayPreset == FrpRelayPreset.CUSTOM) relayToken else relayToken.ifEmpty { relayPreset.authToken }
+    // What Save writes: Public IP always uses freefrp.com, so only the toggle is the user's.
+    val draftPublicIp = PublicIpConfig(enabled = publicIpEnabled)
 
-    val frpAddrIssue = if (publicIpEnabled) ServerConfigValidator.validateFrpServerAddr(effectiveAddr) else null
-    val frpControlPortIssue = if (publicIpEnabled) {
-        if (relayControlPort == null) {
-            ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
-        } else {
-            ServerConfigValidator.validateFrpPort(relayControlPort)
-        }
-    } else {
-        null
-    }
-    val frpRemotePortIssue = if (publicIpEnabled) {
-        if (remotePort == null) {
-            ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
-        } else {
-            ServerConfigValidator.validateFrpRemotePort(remotePort)
-        }
-    } else {
-        null
-    }
-    val frpTokenIssue = if (publicIpEnabled) ServerConfigValidator.validateFrpToken(effectiveToken) else null
+    // One port: the game listens on it and, with Public IP on, the relay opens the same number.
+    val port = PortInput.parse(portText)
+    val portIssue = UnifiedPort.issue(portText, draftPublicIp)
+    val portRange = UnifiedPort.allowedRange(draftPublicIp)
 
     val frpInstalled = installs.installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
     val frpJob = installs.jobs.firstOrNull { it.isArchive && it.component == ComponentId.FRP_CLIENT && it.phase.active }
     val frpArtifact = remember(catalog.entries) { LinuxSetup.frpArtifact(catalog.entries) }
 
-    val previewEndpoint = if (publicIpEnabled && effectiveAddr.isNotBlank() && remotePort != null && remotePort in 1..65535) {
-        "$effectiveAddr:$remotePort"
+    var testingRelay by remember { mutableStateOf(false) }
+    var relayProbeResult by remember { mutableStateOf<RelayProbeResult?>(null) }
+
+    val previewEndpoint = if (publicIpEnabled && port != null && portIssue == null) {
+        draftPublicIp.publicEndpoint(port)
     } else {
         null
+    }
+
+    /** Moves the single port into [next]'s open range when it does not fit there. */
+    fun fitPortTo(next: PublicIpConfig) {
+        val current = PortInput.parse(portText)
+        val fitted = UnifiedPort.fit(current, next)
+        if (fitted != current) portText = fitted.toString()
     }
 
     SettingsSubPage(
@@ -1457,22 +1513,11 @@ private fun NetworkPage(
                 maxPlayersIssue != null ||
                 portIssue != null ||
                 passwordIssue != null ||
-                motdIssue != null ||
-                frpAddrIssue != null ||
-                frpControlPortIssue != null ||
-                frpRemotePortIssue != null ||
-                frpTokenIssue != null
+                motdIssue != null
             ) {
                 showErrors = true
             } else {
-                val nextPublicIp = PublicIpConfig(
-                    enabled = publicIpEnabled,
-                    preset = relayPreset,
-                    serverAddr = effectiveAddr,
-                    serverPort = relayControlPort ?: relayPreset.serverPort,
-                    authToken = effectiveToken,
-                    remotePort = remotePort,
-                )
+                val nextPublicIp = draftPublicIp.withPort(port)
                 saver.save {
                     repository.updateServer(server.id, server.toDraft(maxPlayers = maxPlayers, port = port))
                     repository.setPassword(server.id, password)
@@ -1512,16 +1557,7 @@ private fun NetworkPage(
                 onCheckedChange = { checked ->
                     publicIpEnabled = checked
                     showErrors = false
-                    if (checked) {
-                        if (relayAddr.isBlank() && relayPreset != FrpRelayPreset.CUSTOM) {
-                            relayAddr = relayPreset.serverAddr
-                            relayControlPortText = relayPreset.serverPort.toString()
-                            relayToken = relayPreset.authToken
-                        }
-                        if (remotePortText.trim().toIntOrNull() == null) {
-                            remotePortText = PublicIpPorts.pickNonRoundPort(relayPreset.portRange).toString()
-                        }
-                    }
+                    if (checked) fitPortTo(draftPublicIp.copy(enabled = true))
                 },
                 enabled = !saver.saving,
             )
@@ -1574,128 +1610,95 @@ private fun NetworkPage(
             }
 
             Text(
-                text = stringResource(R.string.ss_public_ip_preset_label),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                text = stringResource(R.string.ss_public_ip_relay_fixed, FreeFrpRelay.LABEL, FreeFrpRelay.HOST, FreeFrpRelay.CONTROL_PORT),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FrpRelayPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = relayPreset == preset,
-                        onClick = {
-                            relayPreset = preset
-                            showErrors = false
-                            if (preset != FrpRelayPreset.CUSTOM) {
-                                relayAddr = preset.serverAddr
-                                relayControlPortText = preset.serverPort.toString()
-                                relayToken = preset.authToken
-                            }
-                            val currentRp = remotePortText.trim().toIntOrNull()
-                            if (currentRp == null || currentRp !in preset.portRange) {
-                                remotePortText = PublicIpPorts.pickNonRoundPort(preset.portRange).toString()
-                            }
-                        },
-                        enabled = !saver.saving,
-                        label = { Text(preset.label) },
-                        modifier = Modifier.fillMaxWidth(),
+
+            SinglePortField(
+                portText = portText,
+                onPortTextChange = {
+                    portText = it
+                    showErrors = false
+                },
+                issue = if (showErrors) portIssue else null,
+                range = portRange,
+                publicIp = draftPublicIp,
+                enabled = !saver.saving,
+            )
+
+            // Test Relay Connection: a 3-second TCP connect to freefrp.com's control port, so an
+            // offline relay or a network that blocks it shows up before the server starts.
+            OutlinedButton(
+                onClick = {
+                    testingRelay = true
+                    relayProbeResult = null
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            FrpRelayProbe.probe(FreeFrpRelay.HOST, FreeFrpRelay.CONTROL_PORT, timeoutMs = 3_000)
+                        }
+                        testingRelay = false
+                        relayProbeResult = res
+                    }
+                },
+                enabled = !saver.saving && !testingRelay,
+                shape = RoundedCornerShape(UiTokens.InnerRadius),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (testingRelay) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Testing ${FreeFrpRelay.LABEL} (${FreeFrpRelay.HOST}:${FreeFrpRelay.CONTROL_PORT})…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Lan,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Test Relay Connection")
                 }
             }
 
-            OutlinedTextField(
-                value = remotePortText,
-                onValueChange = {
-                    remotePortText = it
-                    showErrors = false
-                },
-                label = { Text(stringResource(R.string.ss_public_ip_remote_port_label)) },
-                singleLine = true,
-                enabled = !saver.saving,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            remotePortText = PublicIpPorts.pickNonRoundPort(relayPreset.portRange).toString()
-                            showErrors = false
-                        },
-                        enabled = !saver.saving,
+            relayProbeResult?.let { probe ->
+                val isOk = probe is RelayProbeResult.Reachable
+                val probeColor = if (isOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(UiTokens.InnerRadius),
+                    color = if (isOk) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(1.dp, probeColor.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Casino,
-                            contentDescription = stringResource(R.string.ss_public_ip_randomize_port),
+                            imageVector = if (isOk) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = probeColor,
+                            modifier = Modifier.size(18.dp),
                         )
-                    }
-                },
-                isError = showErrors && frpRemotePortIssue != null,
-                supportingText = {
-                    if (showErrors && frpRemotePortIssue != null) {
-                        ValidationMessage(issueMessage(frpRemotePortIssue))
-                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            stringResource(
-                                R.string.ss_public_ip_remote_port_hint,
-                                relayPreset.portRange.first,
-                                relayPreset.portRange.last,
-                            ),
+                            text = when (probe) {
+                                is RelayProbeResult.Reachable ->
+                                    "Relay reachable: ${probe.host}:${probe.port} (${probe.latencyMs} ms)"
+                                is RelayProbeResult.Unreachable ->
+                                    "Relay unreachable (${probe.host}:${probe.port}): ${probe.reason}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
                         )
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (relayPreset == FrpRelayPreset.CUSTOM) {
-                OutlinedTextField(
-                    value = relayAddr,
-                    onValueChange = {
-                        relayAddr = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_addr_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    isError = showErrors && frpAddrIssue != null,
-                    supportingText = if (showErrors && frpAddrIssue != null) {
-                        { ValidationMessage(issueMessage(frpAddrIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = relayControlPortText,
-                    onValueChange = {
-                        relayControlPortText = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_control_port_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = showErrors && frpControlPortIssue != null,
-                    supportingText = if (showErrors && frpControlPortIssue != null) {
-                        { ValidationMessage(issueMessage(frpControlPortIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = relayToken,
-                    onValueChange = {
-                        relayToken = it
-                        showErrors = false
-                    },
-                    label = { Text(stringResource(R.string.ss_public_ip_token_label)) },
-                    singleLine = true,
-                    enabled = !saver.saving,
-                    isError = showErrors && frpTokenIssue != null,
-                    supportingText = if (showErrors && frpTokenIssue != null) {
-                        { ValidationMessage(issueMessage(frpTokenIssue)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                }
             }
 
             if (previewEndpoint != null) {
@@ -1775,28 +1778,28 @@ private fun NetworkPage(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = stringResource(R.string.ss_public_ip_lan_test_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
 
-        OutlinedTextField(
-            value = portText,
-            onValueChange = {
-                portText = it
-                showErrors = false
-            },
-            label = { Text(stringResource(R.string.port_label)) },
-            singleLine = true,
-            enabled = !saver.saving,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = showErrors && portIssue != null,
-            supportingText = if (showErrors && portIssue != null) {
-                { ValidationMessage(issueMessage(portIssue)) }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (!publicIpEnabled) {
+            SinglePortField(
+                portText = portText,
+                onPortTextChange = {
+                    portText = it
+                    showErrors = false
+                },
+                issue = if (showErrors) portIssue else null,
+                range = portRange,
+                publicIp = draftPublicIp,
+                enabled = !saver.saving,
+            )
+        }
         OutlinedTextField(
             value = maxPlayersText,
             onValueChange = {
@@ -1863,6 +1866,60 @@ private fun NetworkPage(
         )
         NextStartHint()
     }
+}
+
+/**
+ * The server's one port: the game listens on it and, with Public IP on, the relay opens the same
+ * number publicly. The dice picks a free-looking port the relay accepts.
+ */
+@Composable
+private fun SinglePortField(
+    portText: String,
+    onPortTextChange: (String) -> Unit,
+    issue: ValidationIssue?,
+    range: IntRange,
+    publicIp: PublicIpConfig,
+    enabled: Boolean,
+) {
+    OutlinedTextField(
+        value = portText,
+        onValueChange = onPortTextChange,
+        label = { Text(stringResource(R.string.port_label)) },
+        singleLine = true,
+        enabled = enabled,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        trailingIcon = if (publicIp.enabled) {
+            {
+                IconButton(
+                    onClick = {
+                        onPortTextChange(PublicIpPorts.pickNonRoundPort(FreeFrpRelay.PORT_RANGE).toString())
+                    },
+                    enabled = enabled,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Casino,
+                        contentDescription = stringResource(R.string.ss_public_ip_randomize_port),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+        isError = issue != null,
+        supportingText = when {
+            issue == ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> {
+                { ValidationMessage(stringResource(R.string.error_port_relay_range, range.first, range.last)) }
+            }
+            issue != null -> {
+                { ValidationMessage(issueMessage(issue)) }
+            }
+            publicIp.enabled -> {
+                { Text(stringResource(R.string.ss_port_hint_shared_relay, range.first, range.last)) }
+            }
+            else -> null
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

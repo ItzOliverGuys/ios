@@ -37,21 +37,6 @@ class CatalogSourcesTest {
     }
 
     @Test
-    fun ubuntuSumsGiveArm64PointReleasesNewestFirst() {
-        val sums = """
-            6bc2cde3930ad088b3bb46fa45279e96d25bc3810f209850ecbe4722711874f9 *ubuntu-base-24.04.3-base-amd64.tar.gz
-            7b2dced6dd56ad5e4a813fa25c8de307b655fdabc6ea9213175a92c48dabb048 *ubuntu-base-24.04.3-base-arm64.tar.gz
-            a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 *ubuntu-base-24.04.5-base-arm64.tar.gz
-            04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2 *ubuntu-base-24.04.4-base-arm64.tar.gz
-            4fcee4d278f1c5232e085a021a85e4c6cef3853557a88d98ff380b5e5d5841bb *ubuntu-base-24.04.5-base-armhf.tar.gz
-        """.trimIndent()
-        val list = UbuntuSource.parseSums(sums)
-        assertEquals(listOf("24.04.5", "24.04.4", "24.04.3"), list.map { it.version })
-        assertEquals(UbuntuSource.BASE + "ubuntu-base-24.04.5-base-arm64.tar.gz", list.first().url)
-        assertEquals("a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2", list.first().checksum!!.hex)
-    }
-
-    @Test
     fun dotnetChannelsAndLinuxArm64Runtime() {
         val index = """{"releases-index":[
             {"channel-version":"11.0","latest-runtime":"11.0.1","support-phase":"active","eol-date":"2028-11-14","releases.json":"https://x/11.0/releases.json"},
@@ -118,9 +103,13 @@ class CatalogSourcesTest {
     @Test
     fun oneFailingSourceDoesNotHideOthers() {
         val ok = object : CatalogSource {
-            override val component = ComponentId.UBUNTU_24_04
-            override fun fetch(http: HttpClient) = UbuntuSource.parseSums(
-                "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 *ubuntu-base-24.04.5-base-arm64.tar.gz",
+            override val component = ComponentId.DOTNET_RUNTIME
+            override fun fetch(http: HttpClient) = listOf(
+                RemoteArtifact(
+                    component = component, version = "8.0.34", architecture = "arm64", url = "https://x/dotnet.tar.gz",
+                    sizeBytes = 1, checksum = Checksum.parse(ChecksumAlgorithm.SHA256, "0".repeat(64)),
+                    format = ArchiveFormat.TAR_GZ, sourceName = "test", sourcePage = "https://x",
+                ),
             )
         }
         val broken = object : CatalogSource {
@@ -160,15 +149,6 @@ class CatalogSourcesTest {
         val debArtifact = debianArm32.buildArtifact("https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/abc/trixie/slim/", "13.8", "armhf", "20261123", manifest)
         assertEquals("armhf", debArtifact.architecture)
         assertNull(debArtifact.notInstallableReason)
-
-        val sums = """
-            a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 *ubuntu-base-24.04.5-base-arm64.tar.gz
-            4fcee4d278f1c5232e085a021a85e4c6cef3853557a88d98ff380b5e5d5841bb *ubuntu-base-24.04.5-base-armhf.tar.gz
-        """.trimIndent()
-        val ubuntuArm32 = UbuntuCatalogSource(GuestArch.ARM32).parseSums(sums)
-        assertEquals(1, ubuntuArm32.size)
-        assertEquals("armhf", ubuntuArm32.single().architecture)
-        assertEquals(UbuntuSource.BASE + "ubuntu-base-24.04.5-base-armhf.tar.gz", ubuntuArm32.single().url)
 
         val hash = "55a87aaf098481bc73082422a6bbbea0f796347076cfb74c8992685cb75d9a1d334313c9b013d726886086c22be11a234596edc43ecbb5057f585042acbc621d"
         val channel = DotnetCatalogSource.Channel("8.0", "8.0.34", "eol", "2026-11-10", "https://x/8.0/releases.json")

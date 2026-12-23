@@ -58,7 +58,7 @@ fun readPhoneRam(context: Context): PhoneRam? = runCatching {
 
 /**
  * RAM allocation for this server's .NET runtime (its GC heap limit): automatic (half the phone's
- * RAM, 768 MB–4 GB) or a chosen value from 512 MB to 16 GB. The phone's RAM is read when the
+ * RAM, 768 MB–4 GB) or a chosen value from 768 MB to 16 GB. The phone's RAM is read when the
  * screen opens; values above ~70 % of it, and above all of it, are allowed but warned about.
  */
 @Composable
@@ -68,6 +68,8 @@ fun RamAllocationSetting(
     enabled: Boolean,
     onAutomaticChange: (Boolean) -> Unit,
     onChosenChange: (Int) -> Unit,
+    /** Hide the slider while Automatic is on (the app picks the value then). */
+    hideSliderWhenAutomatic: Boolean = false,
 ) {
     val context = LocalContext.current
     var phone by remember { mutableStateOf<PhoneRam?>(null) }
@@ -79,7 +81,8 @@ fun RamAllocationSetting(
     }
     val total = phone?.totalBytes
     val is32Bit = remember(context) { LinuxTools.targetArch(context)?.is64Bit == false }
-    val autoMb = MemoryAllocation.automaticMb(total, is32Bit = is32Bit)
+    // Automatic follows the RAM free right now; the warnings below still compare to total RAM.
+    val autoMb = MemoryAllocation.automaticMb(phone?.availableBytes, is32Bit = is32Bit)
     val shownMb = if (automatic) autoMb else MemoryAllocation.clamp(chosenMb ?: autoMb)
     val options = MemoryAllocation.options
 
@@ -119,29 +122,31 @@ fun RamAllocationSetting(
             },
         )
     }
-    Slider(
-        value = MemoryAllocation.indexOf(shownMb).toFloat(),
-        onValueChange = { pos ->
-            val i = pos.roundToInt().coerceIn(0, options.lastIndex)
-            onChosenChange(options[i])
-        },
-        valueRange = 0f..options.lastIndex.toFloat(),
-        steps = (options.size - 2).coerceAtLeast(0),
-        enabled = enabled && !automatic,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = MemoryAllocation.label(MemoryAllocation.MIN_MB),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
+    if (!automatic || !hideSliderWhenAutomatic) {
+        Slider(
+            value = MemoryAllocation.indexOf(shownMb).toFloat(),
+            onValueChange = { pos ->
+                val i = pos.roundToInt().coerceIn(0, options.lastIndex)
+                onChosenChange(options[i])
+            },
+            valueRange = 0f..options.lastIndex.toFloat(),
+            steps = (options.size - 2).coerceAtLeast(0),
+            enabled = enabled && !automatic,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Text(
-            text = MemoryAllocation.label(MemoryAllocation.MAX_MB),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = MemoryAllocation.label(MemoryAllocation.MIN_MB),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = MemoryAllocation.label(MemoryAllocation.MAX_MB),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
     phone?.let { ram ->
         MemoryUsageBar(ram = ram, serverMb = shownMb)

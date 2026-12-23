@@ -17,7 +17,7 @@ class LinuxSelfTestTest {
     private fun ok(cmd: String, stdout: String, exit: Int = 0, stderr: String = "") =
         GuestResult(cmd.split(" "), exit, stdout, stderr, durationMillis = 5)
 
-    // Recorded from Debian 13 (debuerreotype trixie/slim 20261218) and Ubuntu Base 24.04.5 under PRoot.
+    // Recorded from Debian 13 (debuerreotype trixie/slim 20261218) under PRoot.
     private val debianOsRelease = """
         PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
         NAME="Debian GNU/Linux"
@@ -27,15 +27,6 @@ class LinuxSelfTestTest {
         DEBIAN_VERSION_FULL=13.8
         ID=debian
     """.trimIndent()
-    private val ubuntuOsRelease = """
-        PRETTY_NAME="Ubuntu 24.04.5 LTS"
-        NAME="Ubuntu"
-        VERSION_ID="24.04"
-        VERSION="24.04.5 LTS (Noble Numbat)"
-        VERSION_CODENAME=noble
-        ID=ubuntu
-        ID_LIKE=debian
-    """.trimIndent()
 
     @Test
     fun osReleaseMatchesEachDistro() {
@@ -43,9 +34,8 @@ class LinuxSelfTestTest {
         assertEquals("debian", kv["ID"])
         assertEquals("13", kv["VERSION_ID"])
         assertTrue(LinuxSelfTest.evaluateOsRelease(ok("cat /etc/os-release", debianOsRelease), ComponentId.DEBIAN_13).ok)
-        assertTrue(LinuxSelfTest.evaluateOsRelease(ok("cat /etc/os-release", ubuntuOsRelease), ComponentId.UBUNTU_24_04).ok)
-        // The other distribution's file, or a failed cat, is a failure.
-        val wrong = LinuxSelfTest.evaluateOsRelease(ok("cat /etc/os-release", ubuntuOsRelease), ComponentId.DEBIAN_13)
+        // Another distribution's file, or a failed cat, is a failure.
+        val wrong = LinuxSelfTest.evaluateOsRelease(ok("cat /etc/os-release", "ID=alpine\nVERSION_ID=3.20\n"), ComponentId.DEBIAN_13)
         assertFalse(wrong.ok)
         assertTrue(wrong.detail, wrong.detail.contains("expected ID=debian"))
         assertFalse(LinuxSelfTest.evaluateOsRelease(ok("cat /etc/os-release", "", exit = 1), ComponentId.DEBIAN_13).ok)

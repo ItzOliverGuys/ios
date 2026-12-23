@@ -1,5 +1,7 @@
 package com.tml.pockethoster.install
 
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.linux.FrpcVersion
 import com.tml.pockethoster.linux.GuestArch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,44 +92,6 @@ object DebianSource : DebianCatalogSource(GuestArch.ARM64) {
     const val PAGE = DebianCatalogSource.PAGE
 
     fun forArch(arch: GuestArch): CatalogSource = if (arch == GuestArch.ARM64) this else DebianCatalogSource(arch)
-}
-
-/** Ubuntu Base 24.04 for [targetArch] from cdimage.ubuntu.com, checked against its SHA256SUMS. */
-open class UbuntuCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : CatalogSource {
-    override val component = ComponentId.UBUNTU_24_04
-
-    override fun fetch(http: HttpClient): List<RemoteArtifact> {
-        val sums = http.getText(BASE + "SHA256SUMS")
-        return parseSums(sums, targetArch).map { it.copy(sizeBytes = http.contentLength(it.url)) }
-    }
-
-    /** All point releases for [arch] listed in SHA256SUMS, newest first. */
-    fun parseSums(text: String, arch: GuestArch = targetArch): List<RemoteArtifact> {
-        val line = Regex("""^([0-9a-f]{64}) [ *]?(ubuntu-base-(24\.04(?:\.\d+)?)-base-${Regex.escape(arch.ubuntuArch)}\.tar\.gz)$""")
-        return text.lineSequence().mapNotNull { line.matchEntire(it.trim()) }.map { m ->
-            RemoteArtifact(
-                component = component,
-                version = m.groupValues[3],
-                architecture = arch.dpkgArch,
-                url = BASE + m.groupValues[2],
-                sizeBytes = null,
-                checksum = Checksum.parse(ChecksumAlgorithm.SHA256, m.groupValues[1]),
-                format = ArchiveFormat.TAR_GZ,
-                sourceName = "cdimage.ubuntu.com (Ubuntu Base)",
-                sourcePage = BASE,
-            )
-        }.toList().sortedWith { a, b -> VersionOrder.compare(b.version, a.version) }
-    }
-
-    companion object {
-        const val BASE = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/"
-    }
-}
-
-object UbuntuSource : UbuntuCatalogSource(GuestArch.ARM64) {
-    const val BASE = UbuntuCatalogSource.BASE
-
-    fun forArch(arch: GuestArch): CatalogSource = if (arch == GuestArch.ARM64) this else UbuntuCatalogSource(arch)
 }
 
 /**
@@ -332,9 +296,20 @@ open class FrpCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : Catal
                     sourcePage = release.optString("html_url"),
                     publishedAt = release.optString("published_at").ifBlank { null },
                     prerelease = release.optBoolean("prerelease"),
-                    platformNote = "Static Linux ${arch.archLabel} frpc binary, run inside PRoot alongside Terraria or tModLoader.",
+                    platformNote = "Static Linux ${arch.archLabel} frpc binary, run inside PRoot alongside Terraria or tModLoader." +
+                        relayNote(release.getString("tag_name")),
                 )
             }
+    }
+
+    /** How this release compares with the frps freefrp.com runs (frpc should not be newer). */
+    private fun relayNote(tag: String): String {
+        val version = tag.removePrefix("v")
+        return when {
+            FrpcVersion.sameMinor(version) -> " Same version line as freefrp.com's frps ${FreeFrpRelay.FRPS_VERSION} (recommended)."
+            FrpcVersion.compare(version, FreeFrpRelay.FRPS_VERSION) > 0 -> " Newer than freefrp.com's frps ${FreeFrpRelay.FRPS_VERSION}."
+            else -> ""
+        }
     }
 
     companion object {
@@ -351,7 +326,6 @@ object FrpSource : FrpCatalogSource(GuestArch.ARM64) {
 object Catalog {
     fun sourcesFor(arch: GuestArch = GuestArch.ARM64): List<CatalogSource> = listOf(
         DebianSource.forArch(arch),
-        UbuntuSource.forArch(arch),
         DotnetSource.forArch(arch),
         TerrariaSource,
         TModLoaderSource,

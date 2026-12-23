@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -64,7 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.domain.PortInput
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
@@ -101,8 +104,10 @@ fun ServerDetailsScreen(
     onServerDeleted: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Opens Profile → Installations from the Readiness card. */
+    /** Opens Installations from the Readiness card. */
     onOpenInstallations: (() -> Unit)? = null,
+    /** Opens full ServerSettingsScreen (RAM, snapshots, automation, Public IP, password). */
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     var editing by rememberSaveable(server.id) { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable(server.id) { mutableStateOf(false) }
@@ -148,6 +153,7 @@ fun ServerDetailsScreen(
                 onOpenMods = onOpenMods,
                 onOpenConsole = onOpenConsole,
                 onOpenInstallations = onOpenInstallations,
+                onOpenSettings = onOpenSettings,
                 onBack = onBack,
                 onEdit = { editing = true },
                 onDelete = {
@@ -255,6 +261,7 @@ private fun ServerDetailsContent(
     onOpenMods: () -> Unit,
     onOpenConsole: () -> Unit,
     onOpenInstallations: (() -> Unit)?,
+    onOpenSettings: (() -> Unit)?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -339,22 +346,49 @@ private fun ServerDetailsContent(
                 )
                 DetailRow(
                     label = stringResource(R.string.public_ip_details_label),
-                    value = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
+                    value = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
                         ?.let { stringResource(R.string.public_ip_enabled_value, it) }
                         ?: stringResource(R.string.public_ip_disabled),
                 )
             }
-            Button(
-                onClick = onEdit,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.edit_server))
+            if (onOpenSettings != null) {
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Full Settings")
+                }
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Quick Edit Basics")
+                }
+            } else {
+                Button(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.edit_server))
+                }
             }
             OutlinedButton(
                 onClick = onDelete,
@@ -564,16 +598,12 @@ private fun EditServerScreen(
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val port = portText.trim().toIntOrNull()
-    val portIssue = if (port == null) {
-        ValidationIssue.PORT_OUT_OF_RANGE
-    } else {
-        ServerConfigValidator.validatePort(port)
-    }
+    // One port: with Public IP on a shared relay it must also be one that relay opens.
+    val portIssue = UnifiedPort.issue(portText, server.publicIp)
 
     fun draftOrNull(): ServerDraft? {
         val players = maxPlayersText.trim().toIntOrNull() ?: return null
-        val portNumber = portText.trim().toIntOrNull() ?: return null
+        val portNumber = PortInput.parse(portText) ?: return null
         return ServerDraft(
             name = name,
             software = server.software,
@@ -589,7 +619,7 @@ private fun EditServerScreen(
 
     fun save() {
         val draft = draftOrNull()
-        if (draft == null || ServerConfigValidator.validate(draft).isNotEmpty()) {
+        if (draft == null || portIssue != null || ServerConfigValidator.validate(draft).isNotEmpty()) {
             showErrors = true
             return
         }

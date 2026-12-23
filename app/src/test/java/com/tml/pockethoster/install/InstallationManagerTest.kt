@@ -107,13 +107,13 @@ class InstallationManagerTest {
     @Test
     fun extractionFailureAndTraversalLeaveNothingInstalled() {
         val bytes = Fixtures.tarGz(TarItem.FileItem("../../profiles/evil", "x".toByteArray()))
-        val artifact = Fixtures.artifact(ComponentId.UBUNTU_24_04, "24.04.5", server.put("/u.tar.gz", bytes), bytes)
+        val artifact = Fixtures.artifact(ComponentId.DEBIAN_13, "13.2", server.put("/u.tar.gz", bytes), bytes)
         val m = manager()
         val done = m.run(enqueue(m, artifact).id)
         assertEquals(JobPhase.FAILED, done.phase)
         assertTrue(done.error!!, done.error!!.startsWith("Extraction failed: Path traversal"))
         assertFalse(File(filesDir, "profiles/evil").exists())
-        assertFalse(layout.installDir(ComponentId.UBUNTU_24_04, "24.04.5").exists())
+        assertFalse(layout.installDir(ComponentId.DEBIAN_13, "13.2").exists())
         assertTrue(m.installed().isEmpty())
         assertTrue(temporaryFiles().isEmpty())
     }
@@ -285,7 +285,7 @@ class InstallationManagerTest {
     @Test
     fun pauseKeepsProgressAndResumeFinishes() {
         val big = Fixtures.tarGz(TarItem.FileItem("big.bin", kotlin.random.Random(1).nextBytes(400_000)))
-        val artifact = Fixtures.artifact(ComponentId.UBUNTU_24_04, "24.04.5", server.put("/big.tar.gz", big), big)
+        val artifact = Fixtures.artifact(ComponentId.DEBIAN_13, "13.2", server.put("/big.tar.gz", big), big)
         val m = manager()
         val job = enqueue(m, artifact)
         m.addListener { if (it.phase == JobPhase.DOWNLOADING && it.downloadedBytes > 0) m.pause(it.id) }
@@ -297,13 +297,13 @@ class InstallationManagerTest {
         val fresh = manager()
         fresh.resume(job.id)
         assertEquals(JobPhase.COMPLETED, fresh.run(job.id).phase)
-        assertEquals(400_000L, File(filesDir, "linux/distros/ubuntu-24.04/big.bin").length())
+        assertEquals(400_000L, File(filesDir, "linux/distros/debian-13/big.bin").length())
     }
 
     @Test
     fun cancelDeletesPartialDownload() {
         val big = Fixtures.tarGz(TarItem.FileItem("big.bin", kotlin.random.Random(2).nextBytes(400_000)))
-        val artifact = Fixtures.artifact(ComponentId.UBUNTU_24_04, "24.04.5", server.put("/big.tar.gz", big), big)
+        val artifact = Fixtures.artifact(ComponentId.DEBIAN_13, "13.2", server.put("/big.tar.gz", big), big)
         val m = manager()
         val job = enqueue(m, artifact)
         m.addListener { if (it.phase == JobPhase.DOWNLOADING && it.downloadedBytes > 0) m.cancel(it.id) }
@@ -377,7 +377,7 @@ class InstallationManagerTest {
     fun networkFailureKeepsPartForRetry() {
         val bytes = Fixtures.tarGz(TarItem.FileItem("big.bin", kotlin.random.Random(3).nextBytes(200_000)))
         val artifact = Fixtures.artifact(
-            ComponentId.UBUNTU_24_04, "24.04.5",
+            ComponentId.DEBIAN_13, "13.2",
             server.put("/flaky", TestServer.Resource(bytes, cutAfter = 50_000, cutTimes = 4)), bytes,
         )
         val m = manager()
@@ -385,7 +385,7 @@ class InstallationManagerTest {
         assertEquals(JobPhase.FAILED, failed.phase)
         assertTrue(failed.error!!.startsWith("Download failed"))
         assertTrue(layout.partFile(failed.id).length() > 0)
-        assertNull(layout.manifestFile("ubuntu-24.04").takeIf { it.exists() })
+        assertNull(layout.manifestFile("debian-13").takeIf { it.exists() })
         m.resume(failed.id)
         assertEquals(JobPhase.COMPLETED, m.run(failed.id).phase)
     }

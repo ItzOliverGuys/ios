@@ -401,10 +401,7 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
     ValidationIssue.PASSWORD_INVALID -> stringResource(Res.string.error_password_invalid)
     ValidationIssue.MOTD_TOO_LONG -> stringResource(Res.string.error_motd_too_long, ServerConfigValidator.MAX_MOTD_LENGTH)
     ValidationIssue.MOTD_INVALID -> stringResource(Res.string.error_motd_invalid)
-    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(Res.string.error_frp_addr_required)
-    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(Res.string.error_frp_addr_invalid)
-    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
     ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
+    ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE,
     -> stringResource(Res.string.error_frp_port)
-    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(Res.string.error_frp_token_invalid)
 }

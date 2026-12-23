@@ -6,11 +6,13 @@
     <string name="home_tagline">POCKET SERVER CONSOLE</string>
 
     <string name="nav_home">Home</string>
+    <string name="nav_servers">Servers</string>
     <string name="nav_console">Console</string>
     <string name="nav_mods">Mods</string>
     <string name="nav_create">Create</string>
     <string name="nav_files">Files</string>
     <string name="nav_profile">Profile</string>
+    <string name="nav_settings">Settings</string>
 
     <string name="connection_label">CONNECTION</string>
     <string name="connection_placeholder">Start a server to host locally or via Public IP (frp)</string>

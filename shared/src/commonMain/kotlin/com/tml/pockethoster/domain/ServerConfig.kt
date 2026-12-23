@@ -28,11 +28,9 @@ enum class ValidationIssue {
     PASSWORD_INVALID,
     MOTD_TOO_LONG,
     MOTD_INVALID,
-    FRP_SERVER_ADDR_REQUIRED,
-    FRP_SERVER_ADDR_INVALID,
-    FRP_CONTROL_PORT_OUT_OF_RANGE,
     FRP_REMOTE_PORT_OUT_OF_RANGE,
-    FRP_TOKEN_INVALID,
+    /** The server's port is valid but outside the ports freefrp.com opens. */
+    FRP_PORT_OUTSIDE_RELAY_RANGE,
 }
 
 data class WorldSettings(
@@ -116,8 +114,6 @@ object ServerConfigValidator {
     const val MAX_PORT = 65535
     const val MAX_PASSWORD_LENGTH = 64
     const val MAX_MOTD_LENGTH = 120
-    const val MAX_FRP_ADDR_LENGTH = 253
-    const val MAX_FRP_TOKEN_LENGTH = 256
 
     fun validateName(value: String): ValidationIssue? {
         val trimmed = value.trim()
@@ -172,44 +168,26 @@ object ServerConfigValidator {
         else -> null
     }
 
-    fun validateFrpServerAddr(value: String): ValidationIssue? {
-        val trimmed = value.trim()
-        return when {
-            trimmed.isEmpty() -> ValidationIssue.FRP_SERVER_ADDR_REQUIRED
-            trimmed.length > MAX_FRP_ADDR_LENGTH ||
-                trimmed.any { it.isWhitespace() || it.isISOControl() || it == '"' || it == '\\' } ->
-                ValidationIssue.FRP_SERVER_ADDR_INVALID
-            else -> null
-        }
-    }
-
-    fun validateFrpPort(value: Int): ValidationIssue? =
-        if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE
-
     fun validateFrpRemotePort(value: Int): ValidationIssue? =
         if (value in MIN_PORT..MAX_PORT) null else ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
-
-    fun validateFrpToken(value: String): ValidationIssue? = when {
-        value.length > MAX_FRP_TOKEN_LENGTH ||
-            value.any { it.isISOControl() || it == '"' || it == '\\' } ->
-            ValidationIssue.FRP_TOKEN_INVALID
-        else -> null
-    }
 
     fun validatePublicIp(config: PublicIpConfig): List<ValidationIssue> {
         if (!config.enabled) return emptyList()
         val issues = mutableListOf<ValidationIssue>()
-        validateFrpServerAddr(config.effectiveAddr())?.let(issues::add)
-        validateFrpPort(config.serverPort)?.let(issues::add)
         val remotePort = config.remotePort
         if (remotePort == null) {
             issues += ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE
         } else {
-            validateFrpRemotePort(remotePort)?.let(issues::add)
+            val portIssue = validateFrpRemotePort(remotePort)
+                ?: if (remotePort !in UnifiedPort.allowedRange(config)) ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE else null
+            portIssue?.let(issues::add)
         }
-        validateFrpToken(config.effectiveToken())?.let(issues::add)
         return issues
     }
+
+    /** [validatePublicIp] for a server whose single port is [port] (the relay's public port too). */
+    fun validatePublicIp(config: PublicIpConfig, port: Int): List<ValidationIssue> =
+        validatePublicIp(config.withPort(port))
 
     fun validate(draft: ServerDraft): List<ValidationIssue> {
         val issues = mutableListOf<ValidationIssue>()
@@ -218,7 +196,7 @@ object ServerConfigValidator {
         validateSeed(draft.seed)?.let(issues::add)
         validateMaxPlayers(draft.maxPlayers)?.let(issues::add)
         validatePort(draft.port)?.let(issues::add)
-        issues.addAll(validatePublicIp(draft.publicIp))
+        issues.addAll(validatePublicIp(draft.publicIp, draft.port))
         return issues
     }
 }

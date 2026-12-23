@@ -67,6 +67,17 @@ The settings icon on a server card opens that server's dedicated settings screen
 - **Memory:** per-server memory limits are not configurable because no server runtime is available. The wizard only shows device RAM for reference.
 - **World settings:** Terraria-supported world name, size, difficulty, seed, max players and port.
 
+### Public IP (frp relay) and the single port
+
+- A server has **one port** (`WorldSettings.port`). The game listens on it, and with Public IP on, `frpc` asks the relay to open the same number, so players join `<relay>:<port>` and Wi-Fi players `<phone IP>:<port>`. `PublicIpConfig.remotePort` only mirrors it; `UnifiedPort.reconcile` folds the separate public port older profiles saved into the single port on load (the saved public port wins when the relay accepts it).
+- Public IP uses one relay only: freefrp.com (`FreeFrpRelay`: 140.238.31.98, control port 8000, token `public.freefrp.com`, frps 0.68.0, open ports 10000–60000, as its page listed on 2026-12-20). There is no relay picker; the Network page has only the toggle and the port. With Public IP on, the port must be in 10000–60000 (`ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE`).
+- Earlier builds offered frp.wo25.net (`wo25`), freefrp.net (`freefrp_net`) and a custom relay (`custom`). Those profiles load as freefrp.com, `UnifiedPort.reconcile` moves a port outside 10000–60000 into it, and `ServerRepository.loadServer` rewrites the file once so it stops carrying the old relay keys.
+- One port, three places: serverconfig.txt `port=` (neither launch passes `-port`), frpc.toml `localPort` and `remotePort`, all from `ServerPort.of(server)`; `FrpLinuxLaunchTest.serverConfigLaunchArgsAndFrpcAllUseTheSamePort` checks they agree.
+- frpc version: frp asks that frpc is never newer than frps. Setup installs the newest frpc of freefrp.com's frps minor (0.68.x) and the service runs that one when several are installed (`FrpcVersion`). frpc 0.72+ ships fatedier/yamux 0.3.x, which closes the whole relay session when one write to the relay stays blocked for 10 s; frps 0.68 then keeps the player's stream until its keepalive times out. That is the leading suspect for joins that stall on "Receiving tile data" through the relay while LAN joins work. It is not confirmed on a device.
+- frpc.toml only uses keys frpc 0.68 knows (frpc rejects unknown keys): TLS on, `tcpMux = true` (must match freefrp.com's frps), `poolCount = 1`, no encryption, compression or bandwidth limit. frpc runs with `GODEBUG=asyncpreemptoff=1` to cut ptrace stops under PRoot.
+- frpc cannot run outside PRoot from a downloaded file: Android (targetSdk 29+) refuses to exec files in app storage. Running it natively would mean shipping frpc in the APK as a native library, a packaging change not made here.
+- The console prints `Relay: frp proxy <name> started on freefrp.com:<port> -> 127.0.0.1:<port>` when frpc reports the proxy started, and Relay lines when frpc cannot reach the game server, loses the relay session, or reconnects.
+
 ## Private storage and the system file picker
 
 The app requests no storage permissions (no `MANAGE_EXTERNAL_STORAGE`, no legacy storage access, no root). Everything lives in private app storage:
@@ -76,7 +87,7 @@ filesDir/
 ├── servers/<server-uuid>/   server files only — the one folder shared with other apps
 ├── profiles/<server-uuid>/server.properties   server profiles (never shared)
 ├── migration/               journal and staging for moving files from the old shared folder
-├── linux/distros/{debian-13,ubuntu-24.04}/   installed root filesystems (Installations)
+├── linux/distros/debian-13/                   installed root filesystems (Installations)
 ├── runtimes/dotnet/<version>/                installed .NET runtimes, shared by both distros
 ├── software/{terraria,tmodloader}/<version>/ installed server software
 ├── downloads/temporary/                      .part downloads and extraction staging
@@ -143,7 +154,6 @@ All operations go through `ServerFiles` (scoped to one server) and `SharedStorag
 | Section | Source (metadata read live) | Integrity | Installable on ARM64? |
 | --- | --- | --- | --- |
 | Debian 13 (trixie) ARM64 — default | `debuerreotype/docker-debian-artifacts`, branch `dist-arm64v8`, `trixie/slim`: the branch head is pinned to its commit, `rootfs.debian_version` / `rootfs.dpkg-arch` give version and arch, the OCI `image-manifest.json` gives the layer size and SHA-256, and `oci/blobs/rootfs.tar.gz` is downloaded from that commit | SHA-256 (OCI layer digest) | Yes (arm64 rootfs) |
-| Ubuntu 24.04 LTS ARM64 — optional | `cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/`: every `ubuntu-base-24.04.x-base-arm64.tar.gz` listed in `SHA256SUMS` (newest point release by default, older ones selectable) | SHA-256 | Yes (arm64 rootfs) |
 | .NET Runtime 8.0 (the version tModLoader targets; no other channel is offered) | Microsoft `release-metadata/releases-index.json` → channel `releases.json` → `dotnet-runtime-linux-arm64.tar.gz` of the latest runtime; support phase and end-of-support date from the same metadata (.NET 8.0 is shown as end of support when Microsoft lists it so) | SHA-512 | Yes (linux-arm64 build) |
 | Terraria Dedicated Server | `terraria.org/api/download/pc-dedicated-server/terraria-server-<digits>.zip` for the known versions 1.4.6.2 … 1.4.2.3 (plus any newer one `api/get/dedicated-servers-names` lists) | CRC-32 of every file, from the zip's central directory | Yes, as managed files — only `Linux/TerrariaServer.exe`, `FNA.dll` and, when present, `FNA.dll.config`, `OpenNAT.dll`, `TerrariaServer.exe.config` are fetched with HTTP range requests (about 5–8 MB instead of 42–57 MB) and run with the distribution's Mono; the x86-64 launcher, `lib64` and the bundled Mono class libraries are never downloaded. Labelled **Unverified** until it has run on a phone |
 | tModLoader Dedicated Server | GitHub releases API `tModLoader/tModLoader`, asset `tModLoader.zip` (stable by default, previews selectable) | SHA-256 from GitHub's asset `digest` when present, otherwise the published size only (the app says so) | Files can be installed, labelled **Compatibility unverified on ARM64**: it is a .NET program; releases from 2025.09.2.19 on also ship `Libraries/Native/Linux-arm64` (FNA, SDL2), older ones only x86-64 natives, Steamworks (`libsteam_api.so`) is linux-x64 only, and no launcher exists. The required .NET version is read from `tModLoader.runtimeconfig.json` after extraction (currently `Microsoft.NETCore.App` 8.0.0) and shown with whether a matching runtime is installed |
@@ -184,9 +194,9 @@ The engine (`compat/RecommendationEngine.kt`) is plain Kotlin. Its data (`app/sr
 
 What the research found (from the release zips' central directories, package pages and Microsoft's metadata):
 
-- **Terraria (1.4.4.9, 1.4.6.1, 1.4.6.2 checked):** the Linux launcher is `TerrariaServer.bin.x86_64` (MonoKickstart, x86-64) with x86-64 `lib64` libraries → **Unsupported**. `TerrariaServer.exe` is a managed AnyCPU .NET Framework 4 assembly, so a distribution Mono (`mono-runtime` arm64 exists in Debian 13 and Ubuntu 24.04) could in principle run it → **Unverified**, but its bundled natives are x86-64 and the app cannot install Mono (no apt step inside the Linux environment), so it is shown as a missing component that cannot be installed yet. The newest official server is recommended because clients must run exactly the same version.
+- **Terraria (1.4.4.9, 1.4.6.1, 1.4.6.2 checked):** the Linux launcher is `TerrariaServer.bin.x86_64` (MonoKickstart, x86-64) with x86-64 `lib64` libraries → **Unsupported**. `TerrariaServer.exe` is a managed AnyCPU .NET Framework 4 assembly, so a distribution Mono (`mono-runtime` arm64 exists in Debian 13) could in principle run it → **Unverified**, but its bundled natives are x86-64 and the app cannot install Mono (no apt step inside the Linux environment), so it is shown as a missing component that cannot be installed yet. The newest official server is recommended because clients must run exactly the same version.
 - **tModLoader:** releases from 2025.09.2.19 to 2026.11.2.1 (checked: 2025.09.2.19, 2025.09.3.0, 2025.10.2.0, 2025.10.3.1, 2026.06.3.6, 2026.10.3.1, 2026.11.2.1) target `net8.0` / Microsoft.NETCore.App 8.0.0 and ship AArch64 `Libraries/Native/Linux-arm64` (PR #4826) → **Unverified**; 2025.06.3.0–2025.09.2.0 have x86-64 natives only → **Unsupported**; legacy 2022.09.47/48 target .NET 6 → **Unsupported**; anything else → **Unknown**. The newest *stable* release in the supported range is recommended (previews and unresearched releases are skipped). `libsteam_api.so` is linux-x64 only (warned).
-- **Linux:** Debian 13 and Ubuntu 24.04 are both on Microsoft's .NET 8 supported list for Arm64; neither base root filesystem contains ICU (`libicu76` / `libicu74`), which .NET needs unless globalization-invariant mode is used — shown as a missing dependency the app cannot install yet. Debian 13 stays the default; Ubuntu is recommended only when it is the one already installed. No speed difference is claimed.
+- **Linux:** Debian 13 is the only environment offered (Ubuntu 24.04 was removed). Its base root filesystem does not contain ICU (`libicu76`), which .NET needs unless globalization-invariant mode is used — shown as a missing dependency the app cannot install yet.
 - **.NET 8 reached end of support on 2026-11-10** (Microsoft metadata); the card warns about it. tModLoader still targets .NET 8.
 
 ## Scope
@@ -212,4 +222,3 @@ A Terraria (vanilla) server runs `TerrariaServer.exe` from the official terraria
 - **Per-server copy:** like tModLoader, Create (or the first Start) copies the installed files into the server's own folder, which holds nothing else from the package.
 - **Launch:** `mono TerrariaServer.exe -nogns -config /srv/server/serverconfig.txt` from the server folder, no LD_PRELOAD, `MONO_GC_PARAMS=max-heap-size=<RAM allocation>m`. `serverconfig.txt` is generated from the server's settings (world path, autocreate size, world name, difficulty, seed, max players, port, password, message of the day), so the world is created on the first Start. The server counts as running at "Listening on port …"; Stop sends `exit` (the world is saved).
 - Mods, Workshop and the mod dependency check are hidden for Terraria servers.
-

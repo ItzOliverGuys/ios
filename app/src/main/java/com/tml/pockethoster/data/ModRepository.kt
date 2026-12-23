@@ -624,6 +624,10 @@ class ModRepository(
         return out
     }
 
+    fun replaceEnabledIds(ids: Collection<String>) {
+        writeEnabledIds(ids.toSet())
+    }
+
     private fun writeEnabledIds(ids: Set<String>) {
         modsDir.mkdirs()
         val json = JSONArray(ids.sorted()).toString(2)

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.install.Bytes
 import com.tml.pockethoster.install.Compatibility
 import com.tml.pockethoster.install.DependencyLine
@@ -71,6 +74,7 @@ import com.tml.pockethoster.install.CompatibilityChecker
 import com.tml.pockethoster.install.ComponentCategory
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.DeviceInfo
+import com.tml.pockethoster.install.DotnetSource
 import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.InstallNotificationModel
@@ -85,6 +89,9 @@ import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.service.InstallNotifications
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.model.icon
+import com.tml.pockethoster.ui.theme.UiSectionLabel
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import java.text.DateFormat
 import java.util.Date
@@ -134,6 +141,34 @@ fun InstallationsScreen(
         }
     }
 
+    // One card per server kind: everything that kind needs beyond Debian, queued with one tap.
+    val quickSetups = remember(sections) {
+        if (sections == null) return@remember null
+        val lines = sections.flatMap { it.lines }
+        fun needed(line: InstallationLine?) = line?.latest?.takeIf { line.installed.isEmpty() && line.job == null }
+        val dotnet8 = lines.firstOrNull { it.component == ComponentId.DOTNET_RUNTIME && it.key == "dotnet-${DotnetSource.CHANNEL}" }
+        val terraria = lines.firstOrNull { it.component == ComponentId.TERRARIA_SERVER }
+        val tml = lines.firstOrNull { it.component == ComponentId.TMODLOADER_SERVER }
+        listOf(
+            QuickSetup(
+                id = "terraria",
+                title = "Terraria server",
+                subtitle = "Terraria dedicated server",
+                icon = ServerSoftware.TERRARIA.icon(),
+                needed = listOfNotNull(needed(terraria)),
+                installing = terraria?.job != null,
+            ),
+            QuickSetup(
+                id = "tmodloader",
+                title = "tModLoader server",
+                subtitle = ".NET 8 + tModLoader",
+                icon = ServerSoftware.TMODLOADER.icon(),
+                needed = listOfNotNull(needed(dotnet8), needed(tml)),
+                installing = listOfNotNull(dotnet8, tml).any { it.job != null },
+            ),
+        )
+    }
+
     /** Asks for the notification permission once per app run (shared with the Create wizard). */
     fun startWithNotifications(action: () -> Unit) = starter.start {
         notificationsAllowed = starter.notificationsAllowed
@@ -180,6 +215,28 @@ fun InstallationsScreen(
         }
     }
 
+    /** Queues every missing piece of a Quick setup card, in order, with one summary message. */
+    fun installAll(setup: QuickSetup) = startWithNotifications {
+        fun next(index: Int) {
+            val artifact = setup.needed.getOrNull(index) ?: return
+            InstallationsController.install(context, artifact) { result ->
+                when (result) {
+                    is EnqueueResult.Enqueued -> {
+                        if (index == 0) scope.launch {
+                            snackbar.showSnackbar("Setting up ${setup.title}: ${setup.needed.size} download(s) queued")
+                        }
+                        next(index + 1)
+                    }
+                    is EnqueueResult.AlreadyInstalled, is EnqueueResult.AlreadyRunning -> next(index + 1)
+                    is EnqueueResult.NotInstallable -> scope.launch {
+                        snackbar.showSnackbar("${artifact.component.displayName}: ${result.reason}")
+                    }
+                }
+            }
+        }
+        next(0)
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         GridBackground(modifier = Modifier.matchParentSize())
         Column(
@@ -220,11 +277,22 @@ fun InstallationsScreen(
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "device") {
                     DeviceCard(device = device, installed = snapshot.installed, notificationsAllowed = notificationsAllowed)
+                }
+                if (quickSetups != null) {
+                    item(key = "header-quick-setup") {
+                        UiSectionLabel(
+                            title = "Quick setup",
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    items(quickSetups, key = { "quick-${it.id}" }) { setup ->
+                        QuickSetupCard(setup = setup, onSetUp = { installAll(setup) })
+                    }
                 }
                 if (dependencyLines.isNotEmpty()) {
                     item(key = "header-dependencies") {
@@ -243,12 +311,9 @@ fun InstallationsScreen(
                 }
                 sections?.forEach { section ->
                     item(key = "header-${section.category.name}") {
-                        Text(
-                            text = section.category.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp),
+                        UiSectionLabel(
+                            title = section.category.title,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                     items(section.lines, key = { it.key }) { line ->
@@ -276,6 +341,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { detailsKey = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             DetailsSheet(
                 line = detailsLine,
@@ -294,6 +361,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { dependencyDetailsKey = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             DependencyDetailsSheet(
                 line = line,
@@ -310,6 +379,8 @@ fun InstallationsScreen(
         ModalBottomSheet(
             onDismissRequest = { selfTestDistro = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = UiTokens.sheetContainerColor(),
+            scrimColor = UiTokens.sheetScrimColor(),
         ) {
             LinuxSelfTestSheet(distro)
         }
@@ -665,7 +736,7 @@ private fun DetailText(text: String, error: Boolean = false) {
 private fun InfoSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         content = content,
@@ -684,4 +755,75 @@ private fun removeMessage(result: RemoveResult, line: InstallationLine, installe
     RemoveResult.NotInstalled -> "${line.title} ${installed.version} was not installed"
     is RemoveResult.Busy -> "Finish or cancel the running install first"
     is RemoveResult.Failed -> "Could not remove: ${result.reason}"
+}
+
+/** One server kind and everything it still needs, queued together with one tap. */
+private data class QuickSetup(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    /** Missing installs, in install order. Empty when everything is installed or installing. */
+    val needed: List<RemoteArtifact>,
+    /** A job for one of its components is already running. */
+    val installing: Boolean,
+)
+
+@Composable
+private fun QuickSetupCard(setup: QuickSetup, onSetUp: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = setup.icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = setup.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = setup.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                when {
+                    setup.needed.isNotEmpty() -> Button(onClick = onSetUp) { Text("Set up") }
+                    setup.installing -> Text(
+                        text = "Installing…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (setup.needed.isNotEmpty()) {
+                val size = setup.needed.mapNotNull { it.sizeBytes }.sum().takeIf { it > 0L }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = buildString {
+                        append(setup.needed.joinToString(" · ") { it.component.displayName })
+                        if (size != null) append(" · ${Bytes.format(size)}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }

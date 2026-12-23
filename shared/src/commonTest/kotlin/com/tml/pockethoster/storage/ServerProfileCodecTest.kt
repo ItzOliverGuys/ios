@@ -1,6 +1,5 @@
 package com.tml.pockethoster.storage
 
-import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
@@ -28,7 +27,7 @@ class ServerProfileCodecTest {
         assertTrue(text.all { it.code in 0x0A..0x7E }, "ASCII only")
         assertEquals(server, ServerProfileCodec.decode(text, id))
         val custom = server.copy(
-            publicIp = PublicIpConfig(true, FrpRelayPreset.CUSTOM, "relay.example", 7001, "tok", 23456),
+            publicIp = PublicIpConfig(true, remotePort = 23456),
             automation = ServerAutomationConfig(autoRestartOnCrash = true, autoSaveIntervalMinutes = 15),
         )
         assertEquals(custom, ServerProfileCodec.decode(ServerProfileCodec.encode(custom), id))

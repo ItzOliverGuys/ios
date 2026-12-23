@@ -58,9 +58,7 @@ internal fun RecommendationSection(
     installsLoaded: Boolean,
     /** Null when the recommendation is already what the wizard has selected. */
     onUseRecommended: (() -> Unit)?,
-    onInstall: (RequiredComponent) -> Unit,
     onOpenInstallations: () -> Unit,
-    message: String?,
 ) {
     Text(
         text = stringResource(R.string.recommendation_section),
@@ -84,7 +82,6 @@ internal fun RecommendationSection(
             return@Surface
         }
         val r = recommendation
-        var showWhy by rememberSaveable { mutableStateOf(false) }
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -98,213 +95,42 @@ internal fun RecommendationSection(
                 )
                 CompatStatusChip(r.status)
             }
-
-            RecRow(
-                stringResource(R.string.recommendation_version),
-                r.recommendedVersion?.let {
-                    it + if (r.recommendedVersionInstalled) " · " + stringResource(R.string.recommendation_installed) else ""
-                } ?: stringResource(R.string.recommendation_none),
-            )
-            if (r.selectedVersion != null && r.selectedVersion != r.recommendedVersion) {
-                RecRow(
-                    stringResource(R.string.recommendation_selected),
-                    r.selectedVersion + (r.selectedStatus?.let { " · ${it.label}" } ?: ""),
-                )
-            }
-            RecRow(
-                stringResource(R.string.recommendation_runtime),
-                when (r.runtimeType) {
-                    null -> stringResource(R.string.recommendation_unknown)
-                    RuntimeType.DOTNET -> ".NET ${r.runtimeVersion}"
-                    else -> "${r.runtimeType.label} · ${r.runtimeVersion}"
-                },
-            )
-            RecRow(
-                stringResource(R.string.recommendation_linux),
-                "${r.distro.component.displayName} · ${r.distroStatus.label}",
-            )
-            RecRow(
-                stringResource(R.string.recommendation_architecture),
-                "${r.architecture.deviceArch ?: "?"} · ${r.architecture.status.label}",
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // One line: version, runtime, Linux. The details live in the docs, not on screen.
             Text(
-                text = stringResource(R.string.recommendation_components),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                text = listOfNotNull(
+                    r.recommendedVersion?.let {
+                        it + if (r.recommendedVersionInstalled) " · " + stringResource(R.string.recommendation_installed) else ""
+                    } ?: stringResource(R.string.recommendation_none),
+                    when (r.runtimeType) {
+                        null -> null
+                        RuntimeType.DOTNET -> ".NET ${r.runtimeVersion}"
+                        else -> "${r.runtimeType.label} · ${r.runtimeVersion}"
+                    },
+                    r.distro.component.displayName,
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            r.components.forEach { c ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = c.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = componentLine(c),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = when (c.state) {
-                                ComponentState.INSTALLED -> MaterialTheme.colorScheme.primary
-                                ComponentState.CANNOT_INSTALL, ComponentState.NOT_AVAILABLE -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    if (c.canInstall) {
-                        TextButton(onClick = { onInstall(c) }) {
-                            Text(
-                                if (c.dependencySet != null) {
-                                    stringResource(R.string.deps_install)
-                                } else {
-                                    stringResource(R.string.recommendation_install, c.artifact?.version.orEmpty())
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (r.warnings.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                r.warnings.forEach { w ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(
-                            Icons.Outlined.WarningAmber,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp).padding(top = 2.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            if (showWhy) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    stringResource(R.string.recommendation_why),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                r.why.forEach { SmallText(it) }
-                if (r.dependencies.isNotEmpty()) {
-                    Text(
-                        stringResource(R.string.recommendation_dependencies),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+            r.warnings.forEach { w ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp).padding(top = 2.dp),
                     )
-                    r.dependencies.forEach { SmallText("• $it") }
-                }
-                r.memoryNote?.let { SmallText(it) }
-                Text(
-                    stringResource(R.string.recommendation_sources, r.researchedOn),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                r.sources.forEach {
-                    Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-
-            message?.let { SmallText(it) }
-
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onUseRecommended != null) {
                     OutlinedButton(onClick = onUseRecommended) { Text(stringResource(R.string.recommendation_use)) }
-                }
-                TextButton(onClick = { showWhy = !showWhy }) {
-                    Text(stringResource(if (showWhy) R.string.recommendation_hide_why else R.string.recommendation_show_why))
                 }
                 TextButton(onClick = onOpenInstallations) { Text(stringResource(R.string.create_open_installations)) }
             }
         }
     }
-}
-
-/** Asks before anything is downloaded; the install itself goes through InstallationManager. */
-@Composable
-internal fun RecommendationInstallDialog(
-    component: RequiredComponent,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val artifact = component.artifact ?: return
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.recommendation_install_title, artifact.component.displayName, artifact.version)) },
-        text = {
-            Text(
-                stringResource(
-                    R.string.recommendation_install_message,
-                    artifact.sizeBytes?.let { Bytes.format(it) } ?: stringResource(R.string.recommendation_size_unknown),
-                    artifact.sourceName,
-                ),
-            )
-        },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.recommendation_install_confirm)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** Confirms an apt install of distribution packages from the Recommendation card. */
-@Composable
-internal fun RecommendationPackagesDialog(
-    component: RequiredComponent,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val distro = component.component?.displayName.orEmpty()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.deps_confirm_title, component.dependencySet?.title.orEmpty(), distro)) },
-        text = { Text(stringResource(R.string.deps_confirm_message, component.missingPackages.joinToString(), distro)) },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.deps_install)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-@Composable
-private fun componentLine(c: RequiredComponent): String {
-    val base = when (c.state) {
-        ComponentState.INSTALLED -> stringResource(R.string.recommendation_state_installed, c.installedVersion.orEmpty())
-        ComponentState.MISSING -> c.recommendedVersion?.let { stringResource(R.string.recommendation_state_missing, it) }
-            ?: c.state.label
-        else -> c.state.label
-    }
-    return listOfNotNull(base, c.note).joinToString(" · ")
-}
-
-@Composable
-private fun RecRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1.6f),
-        )
-    }
-}
-
-@Composable
-private fun SmallText(text: String) {
-    Text(text = text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
