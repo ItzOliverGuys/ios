@@ -14,40 +14,11 @@ permissions:
   contents: read
 
 jobs:
-  shared-ios:
-    name: Shared KMP framework & tests (iOS simulator)
+  ios:
+    # One Mac runs everything (IPA, shared tests, simulator), so a build waits for one runner, not three.
+    name: iOS build (IPA, shared tests, simulator)
     runs-on: macos-15
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts') }}
-
-      - name: Link shared framework and run iOS simulator tests
-        run: |
-          chmod +x gradlew
-          ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --stacktrace
-          ls -la shared/build/bin/iosSimulatorArm64/debugFramework/
-
-  ios-app:
-    name: iOS app (simulator build, no signing) & Terraria trial
-    runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 150
 
     steps:
       - name: Checkout repository
@@ -81,17 +52,58 @@ jobs:
           dotnet build -c Release iosApp/Bootstrap/PocketHost.Bootstrap.csproj
           ls -la iosApp/Bootstrap/bin/Release/net10.0/
 
-      - name: Download the Mono runtime pack (nuget.org)
+      - name: Download the Mono runtime packs (iPhone and simulator)
         run: |
           chmod +x gradlew
-          ./gradlew :shared:downloadMonoRuntimeIosSimulatorArm64
-          ls shared/build/mono-runtime/iossimulator-arm64/runtimes/iossimulator-arm64/native/
+          ./gradlew :shared:downloadMonoRuntimeIosArm64 :shared:downloadMonoRuntimeIosSimulatorArm64
 
       - name: Generate the Xcode project
         run: |
           brew install xcodegen
           cd iosApp && xcodegen generate
 
+      # 1) The IPA first, so it is uploaded even if a later simulator step fails.
+      #    Unsigned, for sideloading (AltStore, Sideloadly, TrollStore re-sign it); uploaded unzipped.
+      - name: Build the app for iPhone (Release, no signing)
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/xcode-device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
+          # Compose Multiplatform aborts at launch without this key; make sure the plist survived generation.
+          /usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          # Servers live in Documents/tML Pocket Hoster; the Files app shows it only with these keys.
+          /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
+          # The interpreter needs the AOT-compiled CoreLib on iPhone; it must be in Frameworks/ (signed when sideloaded).
+          test -f ipa/Payload/PocketHoster.app/Frameworks/System.Private.CoreLib.dll.dylib
+          test -f ipa/Payload/PocketHoster.app/dotnet/Mono.Cecil.dll
+          test -f ipa/Payload/PocketHoster.app/dotnet/System.IO.Packaging.dll
+          test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
+          (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
+          ls -la tML-Pocket-Hoster-ios-unsigned.ipa
+
+      - name: Upload unsigned IPA (not zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          path: tML-Pocket-Hoster-ios-unsigned.ipa
+          archive: false
+          if-no-files-found: error
+
+      # 2) Shared Kotlin tests on the simulator.
+      - name: Link shared framework and run iOS simulator tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --stacktrace
+          ls -la shared/build/bin/iosSimulatorArm64/debugFramework/
+
+      # 3) Simulator build, install and the Terraria trial.
       - name: Build the app for the iOS simulator (no signing)
         run: |
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
@@ -155,85 +167,3 @@ jobs:
             probe.log
             latest.log
           if-no-files-found: warn
-
-  ios-device:
-    # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
-    name: iPhone IPA (Release, unsigned)
-    runs-on: macos-15
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup .NET 10 SDK (managed bootstrap)
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts') }}
-
-      - name: Build PocketHost.Bootstrap.dll
-        env:
-          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-          DOTNET_NOLOGO: '1'
-        run: |
-          dotnet build -c Release iosApp/Bootstrap/PocketHost.Bootstrap.csproj
-          ls -la iosApp/Bootstrap/bin/Release/net10.0/
-
-      # Unsigned device IPA for sideloading (AltStore, Sideloadly, TrollStore re-sign it).
-      # Uploaded unzipped (archive: false) so the download is the .ipa itself.
-      - name: Download the Mono runtime pack for iPhone (ios-arm64)
-        run: |
-          chmod +x gradlew
-          ./gradlew :shared:downloadMonoRuntimeIosArm64
-
-      - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          cd iosApp && xcodegen generate
-
-      - name: Build the app for iPhone (Release, no signing)
-        run: |
-          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath build/xcode-device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-
-      - name: Package unsigned IPA
-        run: |
-          rm -rf ipa && mkdir -p ipa/Payload
-          cp -R build/xcode-device/Build/Products/Release-iphoneos/PocketHoster.app ipa/Payload/
-          # Compose Multiplatform aborts at launch without this key; make sure the plist survived generation.
-          /usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
-          # Servers live in Documents/tML Pocket Hoster; the Files app shows it only with these keys.
-          /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
-          /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
-          ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
-          # The interpreter needs the AOT-compiled CoreLib on iPhone; it must be in Frameworks/ (signed when sideloaded).
-          test -f ipa/Payload/PocketHoster.app/Frameworks/System.Private.CoreLib.dll.dylib
-          test -f ipa/Payload/PocketHoster.app/dotnet/Mono.Cecil.dll
-          test -f ipa/Payload/PocketHoster.app/dotnet/System.IO.Packaging.dll
-          test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
-          (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
-          ls -la tML-Pocket-Hoster-ios-unsigned.ipa
-
-      - name: Upload unsigned IPA (not zipped)
-        uses: actions/upload-artifact@v7
-        with:
-          path: tML-Pocket-Hoster-ios-unsigned.ipa
-          archive: false
-          if-no-files-found: error
