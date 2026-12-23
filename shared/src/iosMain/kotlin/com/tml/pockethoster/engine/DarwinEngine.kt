@@ -438,7 +438,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     private fun onServerLine(line: String, scope: String) {
         lastServerLineAt.value = nowMs()
-        if (line.contains("Saving world", ignoreCase = true) || line.contains("Validating world save", ignoreCase = true)) sawWorldSave.value = 1
+        // Vanilla prints "Saving world data: n%", tModLoader ": Saving before exit..." (then often nothing else).
+        if (line.contains("Saving", ignoreCase = true) || line.contains("Validating world save", ignoreCase = true)) sawWorldSave.value = 1
         val error = ConsoleLog.isError(line, lastServerLineWasError.value == 1)
         lastServerLineWasError.value = if (error) 1 else 0
         appendLine(EngineConsoleLine(now(), line, error, scope))
