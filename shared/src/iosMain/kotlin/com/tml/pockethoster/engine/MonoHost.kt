@@ -71,7 +71,14 @@ object MonoHost {
 
     /** Runs [block] on a new thread with a stack big enough for managed code. */
     fun startThread(name: String, block: () -> Unit) {
-        val thread = NSThread(block = block)
+        // A Kotlin exception escaping a thread would end the app: log it (crash log + console) instead.
+        val thread = NSThread(block = {
+            try {
+                block()
+            } catch (e: Throwable) {
+                NativeCrashLog.record("Exception in thread $name", e)
+            }
+        })
         thread.name = name
         thread.stackSize = THREAD_STACK_BYTES
         thread.start()

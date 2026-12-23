@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.engine.AppErrors
 import com.tml.pockethoster.engine.Engine
 import com.tml.pockethoster.engine.EngineConsoleLine
 import com.tml.pockethoster.engine.EngineResult
@@ -44,6 +45,10 @@ import com.tml.pockethoster.ui.navigation.MainTab
 import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -65,7 +70,7 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
             val id = state.pendingRestartId ?: return@LaunchedEffect
             if (engineState.runState == EngineRunState.STOPPED || engineState.runState == EngineRunState.ERROR) {
                 state.pendingRestartId = null
-                state.servers.firstOrNull { it.id == id }?.let { state.start(it) }
+                AppErrors.guard("Restart") { state.servers.firstOrNull { it.id == id }?.let { state.start(it) } }
             }
         }
 
@@ -190,6 +195,13 @@ private fun MainTabs(
 
 /** UI state of the shell. Server profiles are loaded from and saved through the [platform]. */
 internal class AppState(val engine: Engine, val platform: AppPlatform) {
+    /** Engine callbacks arrive on its own threads; their state changes are posted here (errors are logged, not fatal). */
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main + AppErrors.handler)
+
+    fun onMain(block: () -> Unit) {
+        mainScope.launch { block() }
+    }
+
     val servers = mutableStateListOf<ServerConfig>().apply { addAll(platform.loadServers()) }
     /** The folder open in Files, below the server's own folder ([filesServerId]). */
     var filesPath by mutableStateOf<List<String>>(emptyList())
@@ -268,11 +280,14 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         installErrors.remove(version)
         engine.installRuntime(
             request(version),
-            onProgress = { progress -> installing[version] = progress },
+            // The engine calls back from its download thread; Compose state changes only on the main thread.
+            onProgress = { progress -> onMain { if (version in installing) installing[version] = progress } },
             onResult = { result ->
-                installing.remove(version)
-                if (result !is EngineResult.Accepted) installErrors[version] = result.text()
-                installRevision++
+                onMain {
+                    installing.remove(version)
+                    if (result !is EngineResult.Accepted) installErrors[version] = result.text()
+                    installRevision++
+                }
             },
         )
     }

@@ -76,6 +76,13 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     override val state: StateFlow<EngineState> = _state.asStateFlow()
     override val console: StateFlow<List<EngineConsoleLine>> = _console.asStateFlow()
 
+    init {
+        // Exceptions the app catches or that nothing caught show in the console as well as crash.log.
+        NativeCrashLog.setConsoleSink { text ->
+            appendLine(EngineConsoleLine(now(), text, true, _state.value.serverId ?: EngineConsoleLine.ALL_SERVERS))
+        }
+    }
+
     override fun availability(): EngineAvailability = when {
         !DarwinFs.exists("${paths.dotnetDir}/System.Private.CoreLib.dll") ->
             EngineAvailability.Unavailable("This build has no .NET base class library in its bundle.")

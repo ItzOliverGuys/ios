@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.engine.AppErrors
 import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
@@ -97,14 +98,21 @@ internal fun EngineConsoleScreen(
     val listState = rememberLazyListState()
 
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Scrolling here races the user's own scroll and new lines from the server thread: an exception
+    // is logged (crash.log + console) instead of ending the app.
     LaunchedEffect(imeOpen) {
-        if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
+        AppErrors.guard("Console scroll") {
+            if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
+        }
     }
     // Keyed on the last line too: at the line cap the size stops changing, and progress lines replace the last one.
     LaunchedEffect(displayLines.size, displayLines.lastOrNull()) {
-        if (displayLines.isNotEmpty()) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8) listState.scrollToItem(displayLines.lastIndex)
+        AppErrors.guard("Console scroll") {
+            // Don't pull the log away from a finger that is scrolling it.
+            if (displayLines.isNotEmpty() && !listState.isScrollInProgress) {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                if (displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8) listState.scrollToItem(displayLines.lastIndex)
+            }
         }
     }
 

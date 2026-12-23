@@ -56,6 +56,8 @@ public static class Program
             };
         }
 
+        InstallFirstChanceLogger();
+
         try
         {
             return args[2] switch
@@ -84,6 +86,47 @@ public static class Program
     }
 
     private static int _unhandledHooked;
+    private static int _firstChanceHooked;
+    private static readonly HashSet<string> _firstChanceSeen = new();
+    [ThreadStatic] private static bool _inFirstChance;
+
+    /// <summary>
+    /// Terraria swallows most exceptions on its network and update paths (a client that stalls while
+    /// joining leaves no trace otherwise). Each distinct exception (type + message + throwing method)
+    /// is written to the console once per app session, at most 200, with the thread it happened on.
+    /// Exceptions the bootstrap itself uses to stop server threads are left out.
+    /// </summary>
+    private static void InstallFirstChanceLogger()
+    {
+        if (Environment.GetEnvironmentVariable("TPH_FIRST_CHANCE") == "0") return;
+        if (Interlocked.Exchange(ref _firstChanceHooked, 1) != 0) return;
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (_inFirstChance) return;
+            _inFirstChance = true;
+            try
+            {
+                var ex = e.Exception;
+                if (ex is TerrariaCompat.ServerThreadStop || ex is TerrariaCompat.ServerExit || ex is OperationCanceledException) return;
+                var site = ex.TargetSite;
+                var where = site == null ? "?" : $"{site.DeclaringType?.FullName}.{site.Name}";
+                var key = $"{ex.GetType().FullName}|{ex.Message}|{where}";
+                lock (_firstChanceSeen)
+                {
+                    if (_firstChanceSeen.Count >= 200 || !_firstChanceSeen.Add(key)) return;
+                }
+                var thread = Thread.CurrentThread;
+                _log.WriteLine($"[bootstrap] exception (first seen, may be handled) on thread '{thread.Name ?? thread.ManagedThreadId.ToString()}' in {where}: {ex.GetType().FullName}: {ex.Message}");
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _inFirstChance = false;
+            }
+        };
+    }
 
     private static int SelfTest()
     {
@@ -148,11 +191,6 @@ public static class Program
         InstallUnresolvedLogger();
         Directory.SetCurrentDirectory(dir);
 
-        if (Environment.GetEnvironmentVariable("TPH_FIRST_CHANCE") == "1")
-        {
-            AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
-                _log.WriteLine($"[bootstrap] first-chance {e.Exception.GetType().FullName}: {e.Exception.Message}");
-        }
 
         string patchedPath;
         try
