@@ -51,11 +51,6 @@ jobs:
           chmod +x gradlew
           ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --stacktrace
           ls -la shared/build/bin/iosSimulatorArm64/debugFramework/
-      - name: Stop the other jobs if this one failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
