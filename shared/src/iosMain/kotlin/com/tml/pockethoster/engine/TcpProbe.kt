@@ -26,7 +26,6 @@ import platform.posix.connect
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.getsockopt
-import platform.posix.inet_pton
 import platform.posix.poll
 import platform.posix.pollfd
 import platform.posix.sockaddr
@@ -45,7 +44,11 @@ internal object TcpProbe {
             addr.sin_len = sizeOf<sockaddr_in>().convert()
             addr.sin_family = AF_INET.convert()
             addr.sin_port = (((port and 0xFF) shl 8) or ((port shr 8) and 0xFF)).convert()
-            if (inet_pton(AF_INET, ipv4, addr.sin_addr.ptr) != 1) return "Bad address $ipv4"
+            val octets = ipv4.trim().split('.').map { it.toIntOrNull() ?: -1 }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) return "Bad address $ipv4"
+            // s_addr is in network byte order; Apple CPUs are little-endian.
+            addr.sin_addr.s_addr = (octets[0].toUInt() or (octets[1].toUInt() shl 8) or
+                (octets[2].toUInt() shl 16) or (octets[3].toUInt() shl 24)).convert()
             fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) or O_NONBLOCK)
             if (connect(fd, addr.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_in>().convert()) == 0) return null
             val p = alloc<pollfd>()
