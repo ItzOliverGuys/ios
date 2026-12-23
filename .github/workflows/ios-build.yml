@@ -8,10 +8,10 @@ on:
     inputs:
       ipa_runner:
         description: 'macOS runner label for the iPhone IPA job'
-        default: 'macos-latest'
+        default: 'xcode-27'
       sim_runner:
         description: 'macOS (Apple Silicon) runner label for the simulator jobs'
-        default: 'macos-latest'
+        default: 'xcode-27'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -24,7 +24,7 @@ permissions:
 jobs:
   shared-ios:
     name: Shared KMP framework & tests (iOS simulator)
-    runs-on: ${{ inputs.sim_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.sim_runner || 'xcode-27' }}
     timeout-minutes: 60
 
     steps:
@@ -54,7 +54,7 @@ jobs:
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
-    runs-on: ${{ inputs.sim_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.sim_runner || 'xcode-27' }}
     timeout-minutes: 90
 
     steps:
@@ -186,7 +186,7 @@ jobs:
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
     name: iPhone IPA (Release, unsigned)
-    runs-on: ${{ inputs.ipa_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.ipa_runner || 'xcode-27' }}
     timeout-minutes: 60
 
     steps:
