@@ -64,6 +64,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     private val installer = IosTerrariaPackageInstaller(paths)
     private val tmlInstaller = IosTmlInstaller(paths)
+    /** frpc inside the app (Public IP via freefrp.com); absent from builds without the library. */
+    private val frp = IosFrpTunnel(paths)
     /** 1 once tModLoader was started in this app session (it can run once per process). */
     private val tmlRanThisSession = AtomicInt(0)
     /** 1 while the current run is tModLoader. */
@@ -287,6 +289,10 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 scope = scope,
             )
         }
+        if (server.publicIp.enabled) {
+            val frpError = frp.start(server) { text, isError -> appLine(text, isError = isError, scope = scope) }
+            if (frpError != null) appLine("Public IP: $frpError Players on the same Wi-Fi can still join.", isError = true, scope = scope)
+        }
         appLine("Launch: ${exe.substringAfterLast('/')} ${serverArgs.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }}", scope = scope)
 
         val consoleDrained = dispatch_semaphore_create(0)
@@ -324,6 +330,10 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 )
             }
             MonoHost.setCrashLog("")
+            if (server.publicIp.enabled && quietStoppedRun.value != run && runNumber.value == run) {
+                frp.stop()
+                appLine("Public IP relay stopped.", scope = scope)
+            }
             if (quietStoppedRun.value == run) {
                 // The app already treated this tModLoader run as stopped; a later run may own the console now.
                 appLine("tModLoader's last thread ended (exit code $code).", scope = scope)
@@ -399,6 +409,10 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 val quietFor = (nowMs() - lastServerLineAt.value) / 1000
                 if (sawWorldSave.value == 1 && quietFor >= QUIET_STOP_SECONDS) {
                     quietStoppedRun.value = run
+                    if (frp.isRunning) {
+                        frp.stop()
+                        appLine("Public IP relay stopped.", scope = scope)
+                    }
                     appLine(
                         "tModLoader saved the world and has been quiet for $quietFor s: the server counts as stopped. " +
                             "tModLoader stays loaded until the app restarts; close the app fully and reopen it to start it again.",

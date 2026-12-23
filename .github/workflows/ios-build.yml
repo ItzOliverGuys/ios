@@ -57,6 +57,32 @@ jobs:
           chmod +x gradlew
           ./gradlew :shared:downloadMonoRuntimeIosArm64 :shared:downloadMonoRuntimeIosSimulatorArm64
 
+      # The in-app frpc (Public IP via freefrp.com): a Go c-archive linked into the app framework.
+      # Optional: if it fails, the IPA still builds and the app hides Public IP.
+      - name: Cache the in-app frpc library
+        id: frpc-cache
+        uses: actions/cache@v5
+        with:
+          path: native/frpc-ios/out
+          key: frpc-ios-v1-${{ hashFiles('native/frpc-ios/go.mod', 'native/frpc-ios/go.sum', 'native/frpc-ios/*.go', 'native/frpc-ios/build-ios.sh') }}
+
+      - name: Setup Go (in-app frpc)
+        if: steps.frpc-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: native/frpc-ios/go.mod
+          cache-dependency-path: native/frpc-ios/go.sum
+
+      - name: Build the in-app frpc library (optional)
+        if: steps.frpc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          if ! native/frpc-ios/build-ios.sh; then
+            rm -rf native/frpc-ios/out
+            echo "::warning::The frpc library did not build; this IPA has no Public IP."
+            exit 1
+          fi
+
       - name: Generate the Xcode project
         run: |
           brew install xcodegen
@@ -88,6 +114,7 @@ jobs:
           test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
           # marshal-ilgen must be inside the iPhone runtime (see embed-dotnet-runtime.sh); report it.
           if nm ipa/Payload/PocketHoster.app/Frameworks/libmonosgen-2.0.dylib | grep -q -i 'marshal_ilgen'; then echo "marshal-ilgen: built in"; else echo "::warning::marshal-ilgen not found in libmonosgen-2.0.dylib"; fi
+          if nm -gU ipa/Payload/PocketHoster.app/Frameworks/ComposeApp.framework/ComposeApp 2>/dev/null | grep -q '_tph_frpc_start$'; then echo "frpc: linked (Public IP available)"; else echo "::warning::frpc not linked; Public IP hidden in this IPA"; fi
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa
 

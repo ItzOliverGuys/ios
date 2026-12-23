@@ -271,6 +271,9 @@ internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState
                 DetailLine(stringResource(Res.string.field_seed_short), server.world.seed.ifEmpty { stringResource(Res.string.review_random_seed) })
                 DetailLine(stringResource(Res.string.port_label), server.world.port.toString())
                 DetailLine(stringResource(Res.string.max_players_label), server.world.maxPlayers.toString())
+                if (server.publicIp.enabled) {
+                    DetailLine("Public IP", "${com.tml.pockethoster.domain.FreeFrpRelay.HOST}:${server.world.port}")
+                }
                 if (state.platform.memoryAllocationSupported) {
                     // Saved when the finger lifts; applies from the next app session's first start (see MemorySlider).
                     var memory by remember(server.id) { mutableStateOf((server.memoryLimitMb ?: DEFAULT_MEMORY_MB).toFloat()) }

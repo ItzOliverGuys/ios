@@ -31,6 +31,12 @@ interface AppPlatform {
     /** Whether server profiles survive an app restart. */
     val profilesPersisted: Boolean
 
+    /** Public IP through the freefrp.com relay (frpc runs inside the app). */
+    val publicIpSupported: Boolean get() = false
+
+    /** Test Relay Connection: a short TCP check of the relay; [onDone] gets (reachable, message) on the main thread. */
+    fun testRelay(onDone: (Boolean, String) -> Unit) = onDone(false, "Not available on $displayName.")
+
     /** Import from and export to other apps (the system file picker and share sheet). */
     val importExportSupported: Boolean get() = false
 

@@ -6,6 +6,13 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.engine.DarwinFs
 import com.tml.pockethoster.engine.DarwinPaths
 import com.tml.pockethoster.engine.DarwinServerStore
+import com.tml.pockethoster.engine.IosFrpTunnel
+import com.tml.pockethoster.engine.MonoHost
+import com.tml.pockethoster.domain.FreeFrpRelay
+import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSinceNow
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import com.tml.pockethoster.storage.ServerStorageLayout
 import com.tml.pockethoster.ui.app.AppPlatform
 import com.tml.pockethoster.ui.app.ServerFileEntry
@@ -43,6 +50,20 @@ class IosAppPlatform(private val paths: DarwinPaths) : AppPlatform {
     override val fileOperationsSupported: Boolean = true
     override val profilesPersisted: Boolean = true
     override val importExportSupported: Boolean = true
+
+    /** Only when this build links the in-app frpc library (CI builds it into the IPA). */
+    override val publicIpSupported: Boolean by lazy { IosFrpTunnel(paths).isAvailable }
+
+    override fun testRelay(onDone: (Boolean, String) -> Unit) {
+        MonoHost.startThread("relay-test") {
+            val started = NSDate()
+            val error = IosFrpTunnel.testRelay()
+            val ms = (-started.timeIntervalSinceNow * 1000).toLong()
+            val ok = error == null
+            val message = if (ok) "${FreeFrpRelay.LABEL} answered in $ms ms" else "${FreeFrpRelay.LABEL}: $error"
+            dispatch_async(dispatch_get_main_queue()) { onDone(ok, message) }
+        }
+    }
 
     override fun loadServers(): List<ServerConfig> = runCatching { store.load() }.getOrDefault(emptyList())
 

@@ -103,6 +103,11 @@ kotlin {
             definitionFile.set(project.file("src/nativeInterop/cinterop/mono.def"))
             includeDirs(File(nativeDir, "include/mono-2.0"))
         }
+        // The in-app frpc library (native/frpc-ios) is looked up at run time with dlsym, so this binding
+        // needs no library to build; the app links the library when CI built it (composeApp/build.gradle.kts).
+        target.compilations.getByName("main").cinterops.create("frpc") {
+            definitionFile.set(project.file("src/nativeInterop/cinterop/frpc.def"))
+        }
         target.binaries.all {
             // libmonosgen-2.0.dylib (@rpath) is embedded in the app's Frameworks folder by the iosApp
             // build phase; the app's own rpath (@executable_path/Frameworks) finds it there.

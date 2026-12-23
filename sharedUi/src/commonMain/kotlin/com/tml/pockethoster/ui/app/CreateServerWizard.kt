@@ -2,6 +2,10 @@
 
 package com.tml.pockethoster.ui.app
 
+import kotlin.random.Random
+import com.tml.pockethoster.domain.PublicIpConfig
+import com.tml.pockethoster.domain.FreeFrpRelay
+import androidx.compose.material3.Switch
 import kotlin.math.roundToInt
 import androidx.compose.material3.Slider
 import androidx.compose.ui.draw.clip
@@ -88,6 +92,9 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
     var software by remember { mutableStateOf(ServerSoftware.TERRARIA) }
     var memoryMb by remember { mutableStateOf(DEFAULT_MEMORY_MB.toFloat()) }
     val isTml = software == ServerSoftware.TMODLOADER
+    var publicIp by remember { mutableStateOf(false) }
+    var relayTest by remember { mutableStateOf<String?>(null) }
+    var relayTesting by remember { mutableStateOf(false) }
     var worldName by remember { mutableStateOf("Pocket World") }
     var seed by remember { mutableStateOf("") }
     var worldSize by remember { mutableStateOf(WorldSize.SMALL) }
@@ -100,6 +107,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
         name = name, software = software, version = if (isTml) TML_KEY else version, worldName = worldName,
         worldSize = worldSize, difficulty = difficulty, seed = seed,
         maxPlayers = maxPlayers.toIntOrNull() ?: 0, port = port.toIntOrNull() ?: 0,
+        publicIp = publicIpConfig(publicIp, port.toIntOrNull() ?: 0),
     )
 
     fun stepIssues(current: Int): List<ValidationIssue> = when (current) {
@@ -109,7 +117,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
             ServerConfigValidator.validateSeed(seed),
             ServerConfigValidator.validateMaxPlayers(maxPlayers.toIntOrNull() ?: 0),
             ServerConfigValidator.validatePort(port.toIntOrNull() ?: 0),
-        )
+        ) + ServerConfigValidator.validatePublicIp(publicIpConfig(publicIp, port.toIntOrNull() ?: 0))
         else -> emptyList()
     }
 
@@ -235,6 +243,41 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
                             )
                         }
+                        if (platform.publicIpSupported) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Public IP (${FreeFrpRelay.LABEL})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        "Friends anywhere join ${FreeFrpRelay.HOST}:${port.ifEmpty { "port" }} through the free relay. One port: the game " +
+                                            "and the relay both use the port above (${FreeFrpRelay.PORT_RANGE.first}-${FreeFrpRelay.PORT_RANGE.last}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = publicIp,
+                                    onCheckedChange = { on ->
+                                        publicIp = on
+                                        val p = port.toIntOrNull()
+                                        if (on && (p == null || p !in FreeFrpRelay.PORT_RANGE)) {
+                                            port = Random.nextInt(FreeFrpRelay.PORT_RANGE.first, FreeFrpRelay.PORT_RANGE.last + 1).toString()
+                                        }
+                                    },
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    relayTesting = true
+                                    relayTest = null
+                                    platform.testRelay { _, message ->
+                                        relayTesting = false
+                                        relayTest = message
+                                    }
+                                },
+                                enabled = !relayTesting,
+                            ) { Text(if (relayTesting) "Testing…" else "Test Relay Connection") }
+                            relayTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                     }
                     else -> {
                         StepHeading(Res.string.step_review_title, stringResource(Res.string.step_review_description))
@@ -248,6 +291,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                         ReviewRow(stringResource(Res.string.difficulty_label), stringResource(difficulty.label()))
                         ReviewRow(stringResource(Res.string.max_players_label), maxPlayers)
                         ReviewRow(stringResource(Res.string.port_label), port)
+                        if (publicIp) ReviewRow("Public IP", "${FreeFrpRelay.HOST}:$port")
                     }
                 }
                 issues.forEach { Text(issueMessage(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
@@ -289,6 +333,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                     software = software,
                                     version = if (isTml) TML_KEY else version,
                                     memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb) else null,
+                                    publicIp = d.publicIp,
                                     world = WorldSettings(d.worldName.trim(), d.worldSize, d.difficulty, d.seed.trim(), d.maxPlayers, d.port),
                                     createdAt = Clock.System.now().toEpochMilliseconds(),
                                 ),
@@ -367,6 +412,10 @@ private fun SoftwareOption(icon: ImageVector, title: String, description: String
         }
     }
 }
+
+/** Public IP settings for the wizard's switch: the relay's public port is the server's single [port]. */
+internal fun publicIpConfig(enabled: Boolean, port: Int): PublicIpConfig =
+    if (enabled) PublicIpConfig(enabled = true, remotePort = port) else PublicIpConfig()
 
 internal const val MIN_MEMORY_MB = 512
 internal const val MAX_MEMORY_MB = 3072
