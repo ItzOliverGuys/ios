@@ -28,11 +28,11 @@ class DarwinEngineRefusalTest {
     }
 
     @Test
-    fun tModLoaderIsRefused() {
+    fun tModLoaderNeedsTheRuntimeAndItsInstall() {
+        // tModLoader runs JIT-less on iOS (TmlPatcher), but not without the runtime or before it is installed.
         assertIs<EngineResult.NotAvailable>(engine.start(server(ServerSoftware.TMODLOADER)))
-        var result: EngineResult? = null
-        engine.installRuntime(RuntimeInstallRequest(RuntimeComponents.TMODLOADER_SERVER, "2025.1"), {}) { result = it }
-        assertIs<EngineResult.NotAvailable>(result)
+        assertFalse(engine.isRuntimeInstalled(RuntimeInstallRequest(RuntimeComponents.TMODLOADER_SERVER, "latest")))
+        assertFalse(engine.tModLoaderRanThisSession)
     }
 
     @Test
