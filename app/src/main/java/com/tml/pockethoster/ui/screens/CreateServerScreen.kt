@@ -275,6 +275,16 @@ fun CreateServerScreen(
         remotePort = PortInput.parse(portText),
     )
 
+    val onPublicIpToggle: (Boolean) -> Unit = { enabled ->
+        publicIpEnabled = enabled
+        if (enabled) {
+            // The one port must be one the relay opens.
+            val current = PortInput.parse(portText)
+            val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true))
+            if (fitted != current) portText = fitted.toString()
+        }
+    }
+
     fun draftOrNull(): ServerDraft? {
         val maxPlayers = maxPlayersText.trim().toIntOrNull() ?: return null
         val port = PortInput.parse(portText) ?: return null
@@ -388,6 +398,9 @@ fun CreateServerScreen(
                             installsLoaded = installs.loaded,
                             gate = gate,
                             onOpenInstallations = onOpenInstallations,
+                            publicIpEnabled = publicIpEnabled,
+                            onPublicIpEnabledChange = onPublicIpToggle,
+                            publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                             showErrors = showErrors,
                         )
                         RecommendationSection(
@@ -470,15 +483,7 @@ fun CreateServerScreen(
                             showErrors = false
                         },
                         publicIpEnabled = publicIpEnabled,
-                        onPublicIpEnabledChange = { enabled ->
-                            publicIpEnabled = enabled
-                            if (enabled) {
-                                // The one port must be one the relay opens.
-                                val current = PortInput.parse(portText)
-                                val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true))
-                                if (fitted != current) portText = fitted.toString()
-                            }
-                        },
+                        onPublicIpEnabledChange = onPublicIpToggle,
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         showErrors = showErrors,
                     )
@@ -777,6 +782,9 @@ private fun BasicInfoStep(
     installsLoaded: Boolean,
     gate: CreateServerGate,
     onOpenInstallations: () -> Unit,
+    publicIpEnabled: Boolean,
+    onPublicIpEnabledChange: (Boolean) -> Unit,
+    publicIpEndpoint: String?,
     showErrors: Boolean,
 ) {
     val nameIssue = ServerConfigValidator.validateName(name)
@@ -785,6 +793,8 @@ private fun BasicInfoStep(
         title = stringResource(R.string.step_basics_title),
         description = stringResource(R.string.step_basics_description),
     )
+    // Public IP is the first thing on the first step so nobody misses it.
+    PublicIpCard(publicIpEnabled, onPublicIpEnabledChange, publicIpEndpoint)
     OutlinedTextField(
         value = name,
         onValueChange = onNameChange,
@@ -1167,55 +1177,6 @@ private fun WorldStep(
         title = stringResource(R.string.step_world_title),
         description = stringResource(R.string.step_world_description),
     )
-    // Public IP comes first on this step: it decides which ports are allowed below.
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Public,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.create_public_ip_toggle),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.create_public_ip_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = publicIpEnabled,
-                    onCheckedChange = onPublicIpEnabledChange,
-                )
-            }
-            if (publicIpEnabled) {
-                publicIpEndpoint?.let { endpoint ->
-                    Text(
-                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-    }
     OutlinedTextField(
         value = worldName,
         onValueChange = onWorldNameChange,
@@ -1623,4 +1584,61 @@ private fun readFreeRamBytes(context: Context): Long? {
     val info = ActivityManager.MemoryInfo()
     activityManager.getMemoryInfo(info)
     return info.availMem.takeIf { it > 0 }
+}
+
+/** The Public IP (frp) switch, shown first in the wizard so it is seen before anything else. */
+@Composable
+private fun PublicIpCard(
+    publicIpEnabled: Boolean,
+    onPublicIpEnabledChange: (Boolean) -> Unit,
+    publicIpEndpoint: String?,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.create_public_ip_toggle),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.create_public_ip_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = publicIpEnabled,
+                    onCheckedChange = onPublicIpEnabledChange,
+                )
+            }
+            if (publicIpEnabled) {
+                publicIpEndpoint?.let { endpoint ->
+                    Text(
+                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
 }

@@ -155,6 +155,42 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                 when (step) {
                     0 -> {
                         StepHeading(Res.string.step_basics_title, stringResource(Res.string.step_basics_description))
+                        // Public IP is the first thing on the first step so nobody misses it.
+                        if (platform.publicIpSupported) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Public IP (${FreeFrpRelay.LABEL})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        "Friends anywhere join ${FreeFrpRelay.HOST}:${port.ifEmpty { "port" }} through the free relay. One port: the game " +
+                                            "and the relay both use the port you set in the World step (${FreeFrpRelay.PORT_RANGE.first}-${FreeFrpRelay.PORT_RANGE.last}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = publicIp,
+                                    onCheckedChange = { on ->
+                                        publicIp = on
+                                        val p = port.toIntOrNull()
+                                        if (on && (p == null || p !in FreeFrpRelay.PORT_RANGE)) {
+                                            port = Random.nextInt(FreeFrpRelay.PORT_RANGE.first, FreeFrpRelay.PORT_RANGE.last + 1).toString()
+                                        }
+                                    },
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    relayTesting = true
+                                    relayTest = null
+                                    platform.testRelay { _, message ->
+                                        relayTesting = false
+                                        relayTest = message
+                                    }
+                                },
+                                enabled = !relayTesting,
+                            ) { Text(if (relayTesting) "Testing…" else "Test Relay Connection") }
+                            relayTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it },
@@ -217,42 +253,6 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                     }
                     3 -> {
                         StepHeading(Res.string.step_world_title, stringResource(Res.string.step_world_description))
-                        // Public IP comes first on this step: it decides which ports are allowed below.
-                        if (platform.publicIpSupported) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Public IP (${FreeFrpRelay.LABEL})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                                    Text(
-                                        "Friends anywhere join ${FreeFrpRelay.HOST}:${port.ifEmpty { "port" }} through the free relay. One port: the game " +
-                                            "and the relay both use the port below (${FreeFrpRelay.PORT_RANGE.first}-${FreeFrpRelay.PORT_RANGE.last}).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = publicIp,
-                                    onCheckedChange = { on ->
-                                        publicIp = on
-                                        val p = port.toIntOrNull()
-                                        if (on && (p == null || p !in FreeFrpRelay.PORT_RANGE)) {
-                                            port = Random.nextInt(FreeFrpRelay.PORT_RANGE.first, FreeFrpRelay.PORT_RANGE.last + 1).toString()
-                                        }
-                                    },
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    relayTesting = true
-                                    relayTest = null
-                                    platform.testRelay { _, message ->
-                                        relayTesting = false
-                                        relayTest = message
-                                    }
-                                },
-                                enabled = !relayTesting,
-                            ) { Text(if (relayTesting) "Testing…" else "Test Relay Connection") }
-                            relayTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
                         OutlinedTextField(worldName, { worldName = it }, label = { Text(stringResource(Res.string.field_world_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(seed, { seed = it }, label = { Text(stringResource(Res.string.field_seed)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         SectionLabel(stringResource(Res.string.world_size_label))
