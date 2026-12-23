@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.tml.pockethoster.ui.components.ServerConfigEditor
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -259,6 +263,11 @@ private fun TmlInstallRow(state: AppState) {
 /** Server details: the saved configuration, with Console and Delete. */
 @Composable
 internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState: ServerRunState, onDismiss: () -> Unit) {
+    var configEditorOpen by remember(server.id) { mutableStateOf(false) }
+    if (configEditorOpen) {
+        ServerConfigEditorScreen(server, state, runState, onClose = { configEditorOpen = false })
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(server.name) },
@@ -286,6 +295,30 @@ internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState
                         },
                     )
                 }
+                // Terraria's built-in anti-cheat (secure=1); off by default because heavy mods trip
+                // its "Projectile spam" kick. Written to serverconfig.txt on the next start.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Anti-cheat", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        Text(
+                            "Can kick players for \"Projectile spam\" with heavy mods. Applies on next start.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = server.automation.antiCheat,
+                        onCheckedChange = { on ->
+                            state.updateServer(server.copy(automation = server.automation.copy(antiCheat = on)))
+                        },
+                    )
+                }
+                // Every other serverconfig.txt parameter (language, Journey powers, priority…).
+                OutlinedButton(onClick = { configEditorOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Server config (serverconfig.txt)")
+                }
             }
         },
         confirmButton = {
@@ -305,6 +338,30 @@ internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState
             ) { Text(stringResource(Res.string.delete_server)) }
         },
     )
+}
+
+/** The shared serverconfig.txt editor, full screen over the Home tab; Save goes through state.updateServer. */
+@Composable
+private fun ServerConfigEditorScreen(server: ServerConfig, state: AppState, runState: ServerRunState, onClose: () -> Unit) {
+    var saveError by remember(server.id) { mutableStateOf<String?>(null) }
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            ServerConfigEditor(
+                server = server,
+                serverRunning = runState != ServerRunState.STOPPED && runState != ServerRunState.ERROR,
+                saving = false,
+                saveError = saveError,
+                onSave = { updated ->
+                    saveError = if (state.updateServer(updated)) null else "Could not save serverconfig.txt settings. Try again."
+                },
+                onClose = onClose,
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+    }
 }
 
 @Composable

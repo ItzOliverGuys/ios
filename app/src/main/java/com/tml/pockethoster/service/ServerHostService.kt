@@ -40,6 +40,8 @@ import com.tml.pockethoster.linux.FrpLinuxLaunch
 import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
+import com.tml.pockethoster.linux.FRP_RELAY_DROPPED_DETAIL
+import com.tml.pockethoster.linux.isSessionLost
 import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.PublicIpIssueText
 import com.tml.pockethoster.linux.HideAndroidShim
@@ -1116,13 +1118,18 @@ class ServerHostService : Service() {
 
         Thread({
             var loggedInOnce = false
+            var dropped = false
             runCatching {
                 started.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { raw ->
                         // One bad line must never stop this reader: frpc writes its log to this
                         // pipe, and a pipe nobody drains blocks frpc's logging and then its tunnel.
-                        runCatching { handleFrpLine(raw, prepared, loggedInOnce) }
-                            .onSuccess { if (it) loggedInOnce = true }
+                        if (dropped) return@forEach
+                        runCatching { handleFrpLine(raw, prepared, started, loggedInOnce) }
+                            .onSuccess { result ->
+                                if (result == FrpLineResult.LOGGED_IN) loggedInOnce = true
+                                if (result == FrpLineResult.DROPPED) dropped = true
+                            }
                     }
                 }
             }
@@ -1132,31 +1139,31 @@ class ServerHostService : Service() {
         }
     }
 
-    /** Handles one frpc output line. Returns true once frpc has logged in to the relay. */
-    private fun handleFrpLine(raw: String, prepared: PreparedFrpTunnel, loggedInBefore: Boolean): Boolean {
+    private enum class FrpLineResult { NONE, LOGGED_IN, DROPPED }
+
+    /**
+     * Handles one frpc output line. Returns LOGGED_IN once frpc has logged in to the relay, and
+     * DROPPED when an established relay session was lost: frpc is then stopped (no reconnect).
+     */
+    private fun handleFrpLine(raw: String, prepared: PreparedFrpTunnel, process: Process, loggedInBefore: Boolean): FrpLineResult {
         val line = FrpLogParser.stripAnsi(raw).trim()
-        if (line.isEmpty()) return loggedInBefore
+        if (line.isEmpty()) return FrpLineResult.NONE
         val event = FrpLogParser.parse(line)
         appendLine(
             "[frpc] $line",
             isError = event is FrpLogEvent.Error || event is FrpLogEvent.LocalServiceUnreachable || event is FrpLogEvent.SessionTrouble,
         )
+        if (event.isSessionLost(loggedInBefore)) {
+            dropFrpTunnel(process)
+            return FrpLineResult.DROPPED
+        }
         when (event) {
-            FrpLogEvent.Connecting -> if (loggedInBefore) {
-                tunnelState = TunnelState.CONNECTING
-                tunnelDetail = "Relay connection dropped; reconnecting…"
-                appendLine(
-                    "$APP Relay: the connection to ${FreeFrpRelay.LABEL} dropped and frpc is reconnecting. " +
-                        "Anyone joining or playing through the Public IP right now is cut off and must rejoin.",
-                    isError = true,
-                )
-                updateState(currentState, statusDetail)
-            }
+            FrpLogEvent.Connecting -> Unit
             FrpLogEvent.LoggedIn -> {
                 tunnelState = TunnelState.CONNECTING
                 tunnelDetail = "Logged in to relay, binding port ${prepared.server.world.port}…"
                 updateState(currentState, statusDetail)
-                return true
+                return FrpLineResult.LOGGED_IN
             }
             FrpLogEvent.ProxyStarted -> {
                 tunnelState = TunnelState.CONNECTED
@@ -1179,7 +1186,40 @@ class ServerHostService : Service() {
             }
             null -> Unit
         }
-        return loggedInBefore
+        return FrpLineResult.NONE
+    }
+
+    /**
+     * The relay session of a running tunnel dropped: stop frpc (it would reconnect on its own) and
+     * show the tunnel as failed until the next server start. Only acts on the current frpc.
+     */
+    private fun dropFrpTunnel(process: Process) {
+        if (frpProcess !== process) return
+        tunnelState = TunnelState.ERROR
+        tunnelDetail = FRP_RELAY_DROPPED_DETAIL
+        appendLine(
+            "$APP Relay: the connection to ${FreeFrpRelay.LABEL} dropped. Players on the Public IP were cut off; " +
+                "restart the server to reconnect (same Wi-Fi joins still work).",
+            isError = true,
+        )
+        // SIGTERM first so frpc logs out and freefrp.com frees the port at once (as stopFrpTunnel).
+        val pid = frpPid
+        if (pid != null && process.isAlive) {
+            val tree = runCatching { ProcessTree.descendants(pid, ProcessTree.snapshot()) }.getOrDefault(emptyList())
+            tree.forEach { runCatching { android.os.Process.sendSignal(it, SIGTERM) } }
+            runCatching { process.waitFor(1_500, TimeUnit.MILLISECONDS) }
+        }
+        killProcessWithPid(process, pid)
+        frpProcess = null
+        frpPid = null
+        runCatching { frpPidFile().delete() }
+        if (currentState == ServerRunState.RUNNING) {
+            val runningDetail = "Running · Public IP dropped"
+            updateState(currentState, runningDetail)
+            updateNotification(activeServerName ?: "Server", runningDetail)
+        } else {
+            updateState(currentState, statusDetail)
+        }
     }
 
     /**

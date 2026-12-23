@@ -163,8 +163,6 @@ fun HomeScreen(
                 servers == null -> item { LoadingServers() }
                 servers.isEmpty() -> item { NoServersHint(onCreateServer = onCreateServer) }
                 else -> items(servers, key = { it.id }) { server ->
-                    val link = syncLinks[server.id]
-                    val remoteGroup = link?.let { remoteGroupsById[it.groupId] }
                     ServerCard(
                         server = server,
                         onOpenDetails = { onOpenServer(server) },
@@ -182,10 +180,6 @@ fun HomeScreen(
                         onStop = onStopServer,
                         onRestart = onRestartServer,
                         onForceStop = onForceStopServer,
-                        syncLink = link,
-                        remoteSyncGroup = remoteGroup,
-                        currentSyncUserId = currentSyncUserId,
-                        onOpenSync = { onOpenServerSync(server) },
                     )
                 }
             }

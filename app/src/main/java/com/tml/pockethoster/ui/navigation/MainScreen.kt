@@ -222,9 +222,9 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    // First launch only sets up Debian 13 and the packages Linux + Steam Workshop need. Picking
-    // Terraria or tModLoader in Create sends the user to Installations for Mono or .NET 8, and
-    // frpc for Public IP is added there too, with no second popup.
+    // First launch installs two things: Terraria setup (Debian 13 + the Mono packages vanilla
+    // Terraria runs on) and tModLoader setup (the .NET 8 runtime + its Debian packages). frpc for
+    // Public IP is added in Installations, with no second popup.
     val linuxSetup = remember(installs, catalog.entries) {
         LinuxSetup.state(
             installed = installs.installed,
@@ -233,7 +233,8 @@ fun MainScreen(
             records = installs.dependencyRecords,
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
-            includeRuntime = false,
+            includeMono = true,
+            includeRuntime = true,
         )
     }
 
@@ -446,6 +447,7 @@ fun MainScreen(
             state = linuxSetup,
             catalogLoading = catalog.loading,
             catalogReady = catalog.entries != null,
+            installRequested = linuxSetupRequested,
             onInstall = {
                 installStarter.start {
                     linuxSetupRequested = true

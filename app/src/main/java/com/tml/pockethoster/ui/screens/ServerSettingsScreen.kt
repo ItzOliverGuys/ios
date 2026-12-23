@@ -85,6 +85,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
@@ -129,6 +130,8 @@ import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.ServerConfigEditor
+import com.tml.pockethoster.domain.ServerConfigParameters
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 import kotlinx.coroutines.Dispatchers
@@ -323,7 +326,7 @@ private fun SettingsLoadFailed(
 }
 
 /** Which page of Server settings is open: the overview (null) or one row's page. */
-private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK, CLOUD_SYNC }
+private enum class SettingsPage { SERVER, GAMEPLAY, WORLD, MODS, SOFTWARE, PERFORMANCE, NETWORK, SERVER_CONFIG, CLOUD_SYNC }
 
 private fun SettingsRow.page(): SettingsPage = when (this) {
     SettingsRow.GAMEPLAY -> SettingsPage.GAMEPLAY
@@ -459,6 +462,14 @@ private fun ServerSettingsPages(
         SettingsPage.SOFTWARE -> SoftwarePage(server, onBack = { page = null }, modifier = modifier)
         SettingsPage.PERFORMANCE -> PerformancePage(server, repository, ::saved, onBack = { page = null }, modifier = modifier)
         SettingsPage.NETWORK -> NetworkPage(server, repository, ::saved, onOpenInstallations = onOpenInstallations, onBack = { page = null }, modifier = modifier)
+        SettingsPage.SERVER_CONFIG -> ServerConfigPage(
+            server = server,
+            repository = repository,
+            onSaved = ::saved,
+            isServerRunning = isServerRunningLocally,
+            onBack = { page = null },
+            modifier = modifier,
+        )
         SettingsPage.CLOUD_SYNC -> ServerCloudSyncPage(
             server = server,
             isServerRunningLocally = isServerRunningLocally,
@@ -527,6 +538,27 @@ private fun SettingsOverview(
                             }
                         }
                     }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UiSectionLabel(title = "Advanced")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    val customCount = server.customConfig.size
+                    SettingsNavRow(
+                        icon = Icons.Outlined.Description,
+                        title = "Server config (serverconfig.txt)",
+                        summary = when (customCount) {
+                            0 -> "Language, Journey powers, priority and more"
+                            1 -> "1 custom parameter"
+                            else -> "$customCount custom parameters"
+                        },
+                        onClick = { onOpen(SettingsPage.SERVER_CONFIG) },
+                    )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1301,6 +1333,7 @@ private fun PerformancePage(
     var autoSaveMinutes by rememberSaveable(server.id) { mutableStateOf(server.automation.autoSaveIntervalMinutes) }
     var autoSnapshotOnStart by rememberSaveable(server.id) { mutableStateOf(server.automation.autoSnapshotOnStart) }
     var restartAfterWorldGen by rememberSaveable(server.id) { mutableStateOf(server.automation.restartAfterFirstWorldGen) }
+    var antiCheat by rememberSaveable(server.id) { mutableStateOf(server.automation.antiCheat) }
 
     SettingsSubPage(
         title = stringResource(R.string.ss_row_performance),
@@ -1317,6 +1350,7 @@ private fun PerformancePage(
                         autoSaveIntervalMinutes = autoSaveMinutes,
                         autoSnapshotOnStart = autoSnapshotOnStart,
                         restartAfterFirstWorldGen = restartAfterWorldGen,
+                        antiCheat = antiCheat,
                     ),
                 )
             }
@@ -1374,6 +1408,13 @@ private fun PerformancePage(
                     enabled = !saver.saving,
                     onCheckedChange = { restartAfterWorldGen = it },
                 )
+                AutomationToggleRow(
+                    title = "Anti-cheat",
+                    subtitle = "Terraria's built-in cheat checks. Can kick players for \"Projectile spam\" with heavy mods like Fargo's Souls. Applies on next start.",
+                    checked = antiCheat,
+                    enabled = !saver.saving,
+                    onCheckedChange = { antiCheat = it },
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Periodic auto-save",
@@ -1398,6 +1439,43 @@ private fun PerformancePage(
                 }
             }
         }
+    }
+}
+
+/**
+ * Server settings → Server config: the shared serverconfig.txt editor (sharedUi), with its own
+ * header and Save. `secure` there is the Anti-cheat switch of the Performance page.
+ */
+@Composable
+private fun ServerConfigPage(
+    server: ServerConfig,
+    repository: ServerRepository,
+    onSaved: (ServerConfig) -> Unit,
+    isServerRunning: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val saver = rememberPageSaver(onSaved)
+    BackHandler(enabled = !saver.saving) { onBack() }
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .imePadding()
+            .navigationBarsPadding(),
+    ) {
+        SettingsTopBar(title = "Server config", onBack = onBack, backEnabled = !saver.saving)
+        ServerConfigEditor(
+            server = server,
+            serverRunning = isServerRunning,
+            saving = saver.saving,
+            saveError = if (saver.failed) "Could not save. Your changes are still here; try Save again." else null,
+            onSave = { updated ->
+                saver.save {
+                    repository.setServerConfigParameters(server.id, ServerConfigParameters.editorValues(updated))
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

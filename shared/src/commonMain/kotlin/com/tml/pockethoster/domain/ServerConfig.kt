@@ -51,6 +51,11 @@ data class ServerAutomationConfig(
     val autoSnapshotOnStart: Boolean = true,
     /** When creating a brand-new world, save and restart cleanly right after WorldGen to free peak heap. */
     val restartAfterFirstWorldGen: Boolean = false,
+    /**
+     * Terraria's built-in anti-cheat (serverconfig `secure=1`). Off by default: it kicks players
+     * for "Projectile spam" with projectile-heavy mods such as Fargo's Souls.
+     */
+    val antiCheat: Boolean = false,
 ) {
     companion object {
         val AUTO_SAVE_OPTIONS = listOf(0, 15, 30, 60)
@@ -84,6 +89,12 @@ data class ServerConfig(
     val publicIp: PublicIpConfig = PublicIpConfig(),
     /** Reliability & automation settings (watchdog, auto-save, snapshots, post-WorldGen restart). */
     val automation: ServerAutomationConfig = ServerAutomationConfig(),
+    /**
+     * Extra serverconfig.txt parameters the user added in the Server config editor (key to value),
+     * only catalog keys from [ServerConfigParameters] with valid values. `secure` is never here: it
+     * is [ServerAutomationConfig.antiCheat].
+     */
+    val customConfig: Map<String, String> = emptyMap(),
 )
 
 data class ServerDraft(

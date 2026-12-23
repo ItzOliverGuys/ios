@@ -22,14 +22,23 @@ data class NotificationSpec(
     val autoCancel: Boolean,
     val actions: List<NotificationAction>,
     val isFailure: Boolean = false,
+    /** Removes the notification on its own after this long (a failure's short note); null keeps it. */
+    val timeoutAfterMillis: Long? = null,
 ) {
     companion object {
         const val PROGRESS_MAX = 1000
+
+        /** How long a failure stays before it dismisses itself. */
+        const val FAILURE_TIMEOUT_MILLIS = 10_000L
     }
 }
 
 object InstallNotificationModel {
-    /** Returns the notification for [job], or null when it should be removed. */
+    /**
+     * Returns the notification for [job], or null when it should be removed (installed or
+     * cancelled). A failure is a short note that dismisses itself after
+     * [NotificationSpec.FAILURE_TIMEOUT_MILLIS].
+     */
     fun map(job: InstallJob): NotificationSpec? {
         val name = job.displayName
         fun spec(
@@ -52,6 +61,7 @@ object InstallNotificationModel {
             autoCancel = !ongoing,
             actions = actions,
             isFailure = isFailure,
+            timeoutAfterMillis = if (isFailure) NotificationSpec.FAILURE_TIMEOUT_MILLIS else null,
         )
         if (job.isDependency) dependencySpec(job, name, ::spec)?.let { return it }
         return when (job.phase) {
@@ -94,8 +104,8 @@ object InstallNotificationModel {
                 actions = emptyList(),
                 isFailure = true,
             )
-            JobPhase.COMPLETED -> spec("Installed $name", "Ready in Installations", null, showProgress = false, ongoing = false, actions = emptyList())
-            JobPhase.CANCELLED -> null
+            // A finished install removes its notification: nothing stacks up in the shade.
+            JobPhase.COMPLETED, JobPhase.CANCELLED -> null
         }
     }
 
@@ -117,7 +127,7 @@ object InstallNotificationModel {
             JobPhase.INSTALLING, JobPhase.VERIFYING, JobPhase.EXTRACTING ->
                 spec("${job.phaseLabel}: $name", job.phaseMessage ?: job.phaseLabel, job.phaseProgress, true, true, emptyList(), false)
             JobPhase.PAUSED -> spec("Interrupted: $name", job.pauseReason ?: "Paused", null, false, false, listOf(NotificationAction.RESUME), false)
-            JobPhase.COMPLETED -> spec("Installed $name", "Packages installed and verified", null, false, false, emptyList(), false)
+            JobPhase.FAILED -> spec("Could not install $name", job.error ?: "Install failed", null, false, false, emptyList(), true)
             else -> null
         }
     }
@@ -150,6 +160,11 @@ class NotificationThrottle(private val intervalMillis: Long = 1_000) {
         if (post) last[job.id] = nowMillis to job.phase
         if (job.phase.finished) last.remove(job.id)
         return post
+    }
+
+    @Synchronized
+    fun forget(jobId: String) {
+        last.remove(jobId)
     }
 }
 

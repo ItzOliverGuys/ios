@@ -13,6 +13,8 @@ import com.tml.pockethoster.frpc.native.tph_frpc_call_stop
 import com.tml.pockethoster.frpc.native.tph_frpc_call_version
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
+import com.tml.pockethoster.linux.FRP_RELAY_DROPPED_DETAIL
+import com.tml.pockethoster.linux.isSessionLost
 import kotlin.concurrent.AtomicInt
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -73,6 +75,7 @@ class IosFrpTunnel(private val paths: DarwinPaths) {
         val pending = StringBuilder()
         val buffer = ByteArray(8192)
         var reportedExit = false
+        var loggedIn = false
         while (generation.value == gen) {
             val file = fopen(path, "rb")
             if (file != null) {
@@ -97,6 +100,16 @@ class IosFrpTunnel(private val paths: DarwinPaths) {
                 if (raw.isBlank()) continue
                 val event = FrpLogParser.parse(raw)
                 line("[frpc] ${FrpLogParser.stripAnsi(raw)}", event is FrpLogEvent.Error)
+                if (event.isSessionLost(loggedIn)) {
+                    // frp's client service reconnects on its own after a drop; stop it instead, so
+                    // the tunnel stays down until the next server start (same as Android).
+                    if (generation.value == gen) {
+                        stop()
+                        line("Relay: $FRP_RELAY_DROPPED_DETAIL Players on the Public IP were cut off; same Wi-Fi joins still work.", true)
+                    }
+                    return
+                }
+                if (event is FrpLogEvent.LoggedIn) loggedIn = true
                 when (event) {
                     is FrpLogEvent.ProxyStarted ->
                         line("Relay: public address ${FreeFrpRelay.HOST}:$port is live (frp proxy ${FrpcConfigText.proxyName(server, port)} → 127.0.0.1:$port)", false)

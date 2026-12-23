@@ -3,7 +3,10 @@ package com.tml.pockethoster.linux
 // frpc log recognition, shared by the Android (PRoot frpc) and iOS (in-app frpc library) tunnels.
 
 sealed class FrpLogEvent {
-    /** "try to connect to server...": frpc is (re)connecting. After a login it means the relay session dropped. */
+    /**
+     * "try to connect to server...": frpc is connecting. After a login it means the relay session
+     * dropped; the apps then stop frpc instead of letting it reconnect (see [isSessionLost]).
+     */
     data object Connecting : FrpLogEvent()
     data object LoggedIn : FrpLogEvent()
     data object ProxyStarted : FrpLogEvent()
@@ -18,8 +21,21 @@ sealed class FrpLogEvent {
      * The relay session is failing (heartbeat timeout, a work connection that could not be
      * opened or written). Players already joining through it stall or drop.
      */
-    data class SessionTrouble(val detail: String) : FrpLogEvent()
+    data class SessionTrouble(val detail: String, val sessionLost: Boolean = false) : FrpLogEvent()
     data class Error(val detail: String, val portConflict: Boolean = false, val portInUse: Boolean = false) : FrpLogEvent()
+}
+
+/** What both apps say when a relay session that was up drops; nothing reconnects on its own. */
+const val FRP_RELAY_DROPPED_DETAIL = "Relay connection dropped. Restart the server to reconnect."
+
+/**
+ * True when [event], seen after frpc logged in ([loggedIn]), means the relay session is gone: a
+ * reconnect attempt ("try to connect to server") or a heartbeat timeout. The apps stop frpc then.
+ */
+fun FrpLogEvent?.isSessionLost(loggedIn: Boolean): Boolean = loggedIn && when (this) {
+    FrpLogEvent.Connecting -> true
+    is FrpLogEvent.SessionTrouble -> sessionLost
+    else -> false
 }
 
 /** Recognizes key lifecycle lines from `frpc` output (0.68 through 0.72 wording). Pure, unit-tested. */
@@ -48,7 +64,7 @@ object FrpLogParser {
                 )
             }
             "heartbeat timeout" in lower ->
-                FrpLogEvent.SessionTrouble("The relay stopped answering (heartbeat timeout); frpc will reconnect.")
+                FrpLogEvent.SessionTrouble("The relay stopped answering (heartbeat timeout).", sessionLost = true)
             "start new connection to server error" in lower || "work connection write to server error" in lower ->
                 FrpLogEvent.SessionTrouble(
                     "frpc could not open or write a player connection to the relay ($line). Players joining now will stall.",
@@ -66,7 +82,7 @@ object FrpLogParser {
                 )
             "already exists" in lower && "proxy" in lower ->
                 FrpLogEvent.Error(
-                    "freefrp.com still holds this server's tunnel from the last run; frpc retries on its own, usually within a minute.",
+                    "freefrp.com still holds this server's tunnel from the last run. Wait about a minute, then restart the server.",
                 )
             "exceed the max_ports_per_client" in lower ->
                 FrpLogEvent.Error("freefrp.com limits how many ports one client may open. Stop other tunnels using this relay.")

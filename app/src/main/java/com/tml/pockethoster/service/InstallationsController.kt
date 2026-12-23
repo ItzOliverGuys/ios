@@ -16,6 +16,8 @@ import com.tml.pockethoster.install.InstallJob
 import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.InstallationManager
 import com.tml.pockethoster.install.InstalledComponent
+import com.tml.pockethoster.install.JobPhase
+import com.tml.pockethoster.install.UpdateThrottle
 import com.tml.pockethoster.install.RemoteArtifact
 import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.install.UrlConnectionHttpClient
@@ -65,6 +67,8 @@ data class CatalogState(
  * notification action receiver, so they all act on one [InstallationManager].
  */
 object InstallationsController {
+    private const val UI_UPDATE_INTERVAL_MILLIS = 200L
+
     @Volatile
     private var managerInstance: InstallationManager? = null
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "installations-io").apply { isDaemon = true } }
@@ -91,11 +95,38 @@ object InstallationsController {
             // First use in this process: nothing can be running yet, so mid-flight jobs from a
             // previous process are marked paused and leftovers are cleaned.
             runCatching { manager.recover() }
-            manager.addListener { job -> _state.update { s -> s.copy(jobs = s.jobs.filterNot { it.id == job.id } + job) } }
+            manager.addListener { job -> onJobUpdate(job) }
             managerInstance = manager
             refreshNow(manager)
             return manager
         }
+    }
+
+    /** Progress reaches the UI at most about 5 times a second per job; phase changes always. */
+    private val uiThrottle = UpdateThrottle(UI_UPDATE_INTERVAL_MILLIS)
+    private val lastPhases = HashMap<String, JobPhase>()
+
+    private fun onJobUpdate(job: InstallJob) {
+        val post = synchronized(uiThrottle) {
+            val phaseChanged = lastPhases.put(job.id, job.phase) != job.phase
+            if (!job.phase.active) {
+                lastPhases.remove(job.id)
+                uiThrottle.forget(job.id)
+                true
+            } else {
+                uiThrottle.allow(job.id, System.nanoTime() / 1_000_000, force = phaseChanged)
+            }
+        }
+        if (!post) return
+        _state.update { s -> s.copy(jobs = replaceJob(s.jobs, job)) }
+    }
+
+    /** Replaces [job] where it is, so lists keep their order (rows never jump); appends a new one. */
+    private fun replaceJob(jobs: List<InstallJob>, job: InstallJob): List<InstallJob> {
+        val index = jobs.indexOfFirst { it.id == job.id }
+        if (index < 0) return jobs + job
+        if (jobs[index].updatedAtMillis > job.updatedAtMillis) return jobs
+        return jobs.toMutableList().also { it[index] = job }
     }
 
     fun deviceInfo(context: Context): DeviceInfo =
@@ -112,8 +143,13 @@ object InstallationsController {
             val installed = manager.installed()
             val packages = installed.filter { it.component.category == ComponentCategory.LINUX_DISTRIBUTION }
                 .associate { it.component to DpkgDatabase.read(manager.layout.installDir(it.component, it.version)) }
+            // Progress between saves lives only in memory: keep a newer in-memory copy over
+            // the one read from disk, so a refresh never sets a bar back.
+            val current = _state.value.jobs.associateBy { it.id }
             InstallationsSnapshot(
-                jobs = manager.jobs(),
+                jobs = manager.jobs().map { disk ->
+                    current[disk.id]?.takeIf { it.updatedAtMillis > disk.updatedAtMillis } ?: disk
+                },
                 installed = installed,
                 loaded = true,
                 distroPackages = packages,
@@ -197,7 +233,7 @@ object InstallationsController {
     fun cancel(context: Context, jobId: String) {
         val manager = manager(context)
         io.execute {
-            val wasRunning = manager.runningJobId == jobId
+            val wasRunning = manager.isRunning(jobId)
             manager.cancel(jobId)
             if (!wasRunning) manager.job(jobId)?.let { InstallNotifications.show(context, it) }
             refreshNow(manager)

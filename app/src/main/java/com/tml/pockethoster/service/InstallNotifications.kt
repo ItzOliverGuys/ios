@@ -19,21 +19,21 @@ import com.tml.pockethoster.install.NotificationSpec
 /** Builds and posts the per-job notifications described by [InstallNotificationModel]. */
 object InstallNotifications {
     const val CHANNEL_PROGRESS = "installations_progress"
-    const val CHANNEL_RESULTS = "installations_results"
+    /** Retired; deleted on start so old result notifications no longer stack. */
+    private const val CHANNEL_RESULTS = "installations_results"
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        // One quiet channel for every download and install (progress, pause and failure notes);
+        // the running server keeps its own channel in ServerHostService.
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_PROGRESS, "Install progress", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Ongoing downloads and installs of Linux distributions, runtimes and server software"
+            NotificationChannel(CHANNEL_PROGRESS, "Downloads and installs", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "One notification per running download or install: Linux components, runtimes, server software and Steam Workshop items"
                 setShowBadge(false)
             },
         )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_RESULTS, "Install results", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Finished, paused and failed installs"
-            },
-        )
+        // Results used to post here and stack up; they are now removed or dismiss themselves.
+        runCatching { nm.deleteNotificationChannel(CHANNEL_RESULTS) }
     }
 
     fun canPost(context: Context): Boolean =
@@ -42,8 +42,7 @@ object InstallNotifications {
 
     fun build(context: Context, spec: NotificationSpec): Notification {
         ensureChannels(context)
-        val channel = if (spec.ongoing) CHANNEL_PROGRESS else CHANNEL_RESULTS
-        val builder = Notification.Builder(context, channel)
+        val builder = Notification.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(if (spec.isFailure) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download)
             .setContentTitle(spec.title)
             .setContentText(spec.text)
@@ -53,7 +52,10 @@ object InstallNotifications {
             .setAutoCancel(spec.autoCancel)
             .setShowWhen(!spec.ongoing)
             .setCategory(if (spec.ongoing) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
-            .setContentIntent(openInstallations(context, spec.notificationId, spec.jobId))
+            .setContentIntent(
+                if (spec.jobId.startsWith(WORKSHOP_JOB_PREFIX)) openApp(context, spec.notificationId) else openInstallations(context, spec.notificationId, spec.jobId),
+            )
+        spec.timeoutAfterMillis?.let { builder.setTimeoutAfter(it) }
         if (spec.showProgress) builder.setProgress(NotificationSpec.PROGRESS_MAX, spec.progress, spec.indeterminate)
         if (!spec.isFailure && !spec.ongoing) builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && spec.ongoing) {
@@ -83,6 +85,16 @@ object InstallNotifications {
 
     fun cancel(context: Context, notificationId: Int) {
         context.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
+    }
+
+    /** Job ids of Steam Workshop downloads start with this; their notification opens the app. */
+    const val WORKSHOP_JOB_PREFIX = "workshop:"
+
+    private fun openApp(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     private fun openInstallations(context: Context, requestCode: Int, jobId: String): PendingIntent {

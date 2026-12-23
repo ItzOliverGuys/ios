@@ -7,6 +7,7 @@ import com.tml.pockethoster.domain.UnifiedPort
 import kotlin.random.Random
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigParameters
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
@@ -175,6 +176,7 @@ class ServerRepository(
             // One port: changing the game port moves the relay's public port with it.
             publicIp = existing.publicIp.let { if (it.enabled) it.withPort(draft.port) else it },
             automation = existing.automation,
+            customConfig = existing.customConfig,
         )
 
         try {
@@ -289,6 +291,25 @@ class ServerRepository(
     }
 
     /**
+     * Saves the Server config editor's values: `secure` sets the Anti-cheat switch, every other
+     * catalog parameter goes to customConfig (invalid or unknown entries are dropped).
+     */
+    fun setServerConfigParameters(id: String, values: Map<String, String>): ServerConfig {
+        migrateProfilesOutOfServerFolders()
+        val profileDir = resolveChildDir(profilesDir, id) ?: throw IllegalArgumentException("Invalid server ID")
+        val existing = runCatching { readConfig(profileDir) }.getOrNull()
+            ?: throw IOException("Server profile is missing or corrupted")
+        val updated = ServerConfigParameters.applyEditorValues(existing, values)
+        if (updated == existing) return existing
+        try {
+            writeConfig(profileDir, updated)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Unable to update server configuration", error)
+        }
+        return updated
+    }
+
+    /**
      * Deletes the server's files and then its profile. When the files cannot all be removed
      * the profile is kept, so the server stays listed and the delete can be retried.
      */
@@ -389,6 +410,11 @@ class ServerRepository(
                 setProperty(KEY_AUTO_SAVE_MINUTES, server.automation.autoSaveIntervalMinutes.toString())
                 setProperty(KEY_AUTO_SNAPSHOT_START, server.automation.autoSnapshotOnStart.toString())
                 setProperty(KEY_RESTART_AFTER_WORLDGEN, server.automation.restartAfterFirstWorldGen.toString())
+                setProperty(KEY_ANTI_CHEAT, server.automation.antiCheat.toString())
+            }
+            // Extra serverconfig.txt parameters, same `cfg.<key>` entries as the shared codec.
+            ServerConfigParameters.sanitize(server.customConfig).forEach { (key, value) ->
+                setProperty(KEY_CUSTOM_CONFIG_PREFIX + key, value)
             }
         }
 
@@ -495,8 +521,17 @@ class ServerRepository(
                 .takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
             publicIp = publicIp,
             automation = readAutomation(properties),
+            customConfig = readCustomConfig(properties),
         )
     }
+
+    /** The `cfg.*` entries; unknown keys and invalid values are dropped. */
+    private fun readCustomConfig(properties: Properties): Map<String, String> =
+        ServerConfigParameters.sanitize(
+            properties.stringPropertyNames()
+                .filter { it.startsWith(KEY_CUSTOM_CONFIG_PREFIX) }
+                .associate { it.removePrefix(KEY_CUSTOM_CONFIG_PREFIX) to properties.getProperty(it).orEmpty() },
+        )
 
     private fun readPublicIp(properties: Properties): PublicIpConfig {
         val enabled = properties.getProperty(KEY_PUBLIC_IP_ENABLED)?.toBooleanStrictOrNull() ?: false
@@ -515,11 +550,13 @@ class ServerRepository(
             ?.let(ServerAutomationConfig::normalizeAutoSaveMinutes) ?: 0
         val autoSnap = properties.getProperty(KEY_AUTO_SNAPSHOT_START)?.toBooleanStrictOrNull() ?: true
         val restartWg = properties.getProperty(KEY_RESTART_AFTER_WORLDGEN)?.toBooleanStrictOrNull() ?: false
+        val antiCheat = properties.getProperty(KEY_ANTI_CHEAT)?.toBooleanStrictOrNull() ?: false
         return ServerAutomationConfig(
             autoRestartOnCrash = autoRestart,
             autoSaveIntervalMinutes = autoSave,
             autoSnapshotOnStart = autoSnap,
             restartAfterFirstWorldGen = restartWg,
+            antiCheat = antiCheat,
         )
     }
 
@@ -555,5 +592,7 @@ class ServerRepository(
         const val KEY_AUTO_SAVE_MINUTES = "autoSaveIntervalMinutes"
         const val KEY_AUTO_SNAPSHOT_START = "autoSnapshotOnStart"
         const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen"
+        const val KEY_ANTI_CHEAT = "antiCheat"
+        const val KEY_CUSTOM_CONFIG_PREFIX = "cfg."
     }
 }

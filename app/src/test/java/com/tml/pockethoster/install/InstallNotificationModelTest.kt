@@ -75,18 +75,15 @@ class InstallNotificationModelTest {
     }
 
     @Test
-    fun completionAndFailureAreDismissible() {
-        val done = InstallNotificationModel.map(base.copy(phase = JobPhase.COMPLETED))!!
-        assertFalse(done.ongoing)
-        assertTrue(done.autoCancel)
-        assertFalse(done.showProgress)
-        assertEquals("Installed Debian 13 (trixie) 13.8", done.title)
+    fun completionIsRemovedAndFailureDismissesItself() {
+        assertNull(InstallNotificationModel.map(base.copy(phase = JobPhase.COMPLETED)))
 
         val failed = InstallNotificationModel.map(base.copy(phase = JobPhase.FAILED, error = "Verification failed: SHA-256 mismatch"))!!
         assertFalse(failed.ongoing)
         assertTrue(failed.isFailure)
         assertEquals("Verification failed: SHA-256 mismatch", failed.text)
         assertEquals(4101, failed.notificationId)
+        assertEquals(NotificationSpec.FAILURE_TIMEOUT_MILLIS, failed.timeoutAfterMillis)
     }
 
     @Test

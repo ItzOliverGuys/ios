@@ -68,6 +68,13 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Steam Workshop downloads run here (dataSync) so Android does not stop them when the
+             app leaves the screen; one notification per download. -->
+        <service
+            android:name=".service.WorkshopDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <receiver
             android:name=".service.InstallActionReceiver"
             android:exported="false" />

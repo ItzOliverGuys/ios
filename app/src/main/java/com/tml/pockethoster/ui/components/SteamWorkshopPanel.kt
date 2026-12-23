@@ -58,6 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +86,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaTextCleaner
 import com.tml.pockethoster.runtime.WorkshopBridgeClient
 import com.tml.pockethoster.runtime.WorkshopContentInstaller
+import com.tml.pockethoster.runtime.WorkshopDownloads
 import com.tml.pockethoster.runtime.WorkshopImageLoader
 import com.tml.pockethoster.runtime.WorkshopItemSummary
 import com.tml.pockethoster.runtime.WorkshopQueryCache
@@ -168,9 +172,24 @@ fun SteamWorkshopPanel(
     var totalResults by remember(queryKey) { mutableStateOf(initialCached?.result?.total ?: 0L) }
     var lastLoadedReloadNonce by remember { mutableIntStateOf(reloadNonce) }
 
-    var downloadingId by remember { mutableStateOf<String?>(null) }
-    var downloadProgress by remember { mutableStateOf(0f) }
+    // Downloads run in WorkshopDownloads (inside a foreground service), several at once; this
+    // screen only shows them and the last outcome.
+    val activeDownloads by WorkshopDownloads.active.collectAsState()
     var downloadStatus by remember { mutableStateOf<String?>(null) }
+    val currentOnItemInstalled by rememberUpdatedState(onItemInstalled)
+    LaunchedEffect(Unit) {
+        WorkshopDownloads.results.collect { result ->
+            val r = result.request
+            downloadStatus = when {
+                !result.success -> result.message
+                r.appId == WorkshopBridgeClient.APP_TMODLOADER -> result.message
+                else -> "${result.message} → ${r.serverName.orEmpty()}"
+            }
+            if (result.success) currentOnItemInstalled(result.message)
+        }
+    }
+    fun isDownloading(item: WorkshopItemSummary): Boolean =
+        activeDownloads.containsKey(WorkshopDownloads.key(item.appId, item.id))
 
     var inspectingItem by remember { mutableStateOf<WorkshopItemSummary?>(null) }
     var inspectingDetailsLoading by remember { mutableStateOf(false) }
@@ -257,63 +276,27 @@ fun SteamWorkshopPanel(
             downloadStatus = "Create a server first (+) to install Workshop worlds or resource packs."
             return
         }
-        if (downloadingId != null) return
-        scope.launch {
-            downloadingId = item.id
-            downloadProgress = 0.04f
-            downloadStatus = "Connecting to Steam Workshop..."
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val installedMessages = mutableListOf<String>()
-
-                    if (includeDependencies && item.appId == WorkshopBridgeClient.APP_TMODLOADER) {
-                        val depIds = item.dependencyIds.distinct()
-                        for ((idx, depId) in depIds.withIndex()) {
-                            if (libraryMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId) || serverMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId)) {
-                                continue
-                            }
-                            downloadStatus = "Downloading dependency ${idx + 1}/${depIds.size} (#$depId)..."
-                            val depDl = WorkshopBridgeClient.download(context, WorkshopBridgeClient.APP_TMODLOADER, depId) { msg, pct ->
-                                downloadStatus = "[Dep ${idx + 1}/${depIds.size}] $msg"
-                                if (pct >= 0) downloadProgress = (pct / 100f).coerceIn(0f, 1f)
-                            }
-                            val depRes = WorkshopContentInstaller.installForServer(
-                                context = context,
-                                filesDir = context.filesDir,
-                                serverId = server?.id,
-                                download = depDl,
-                                isPlugin = false,
-                                autoEnable = false,
-                            )
-                            installedMessages.add(depRes.summaryMessage)
-                        }
-                    }
-
-                    val mainDl = WorkshopBridgeClient.download(context, item.appId, item.id) { msg, pct ->
-                        downloadStatus = msg
-                        if (pct >= 0) downloadProgress = (pct / 100f).coerceIn(0f, 1f)
-                    }
-                    val mainRes = WorkshopContentInstaller.installForServer(
-                        context = context,
-                        filesDir = context.filesDir,
-                        serverId = server?.id,
-                        download = mainDl,
-                        isPlugin = isPluginInstall,
-                        autoEnable = false,
-                    )
-                    installedMessages.add(mainRes.summaryMessage)
-                    installedMessages.last()
-                }
+        val depIds = if (includeDependencies && item.appId == WorkshopBridgeClient.APP_TMODLOADER) {
+            item.dependencyIds.distinct().filterNot { depId ->
+                libraryMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId) ||
+                    serverMemory.isWorkshopItemInstalled(WorkshopBridgeClient.APP_TMODLOADER, depId)
             }
-            downloadingId = null
-            downloadProgress = 0f
-            outcome.onSuccess { summary ->
-                downloadStatus = if (item.appId == WorkshopBridgeClient.APP_TMODLOADER) summary else "$summary → ${server?.name.orEmpty()}"
-                onItemInstalled(summary)
-            }.onFailure { err ->
-                downloadStatus = "Download failed: ${err.message}"
-            }
+        } else {
+            emptyList()
         }
+        val started = WorkshopDownloads.enqueue(
+            context,
+            WorkshopDownloads.Request(
+                appId = item.appId,
+                itemId = item.id,
+                title = item.title,
+                serverId = server?.id,
+                serverName = server?.name,
+                isPlugin = isPluginInstall,
+                dependencyIds = depIds,
+            ),
+        )
+        if (!started) downloadStatus = "${item.title.ifBlank { item.id }} is already downloading."
     }
 
     Column(
@@ -512,24 +495,31 @@ fun SteamWorkshopPanel(
             }
         }
 
-        // Download progress / status strip
-        if (downloadStatus != null) {
+        // One row per running download (name, percent, bar), then the last outcome.
+        if (activeDownloads.isNotEmpty() || downloadStatus != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = downloadStatus.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    if (downloadingId != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { downloadProgress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activeDownloads.values.forEach { d ->
+                        key(d.key) {
+                            DownloadProgressRow(
+                                title = d.title,
+                                status = d.status,
+                                progress = if (d.progressKnown && d.phase != WorkshopDownloads.Phase.INSTALLING) d.progress else null,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                    downloadStatus?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -621,8 +611,8 @@ fun SteamWorkshopPanel(
                             item = item,
                             isInstalledOnServer = isInstalledInLibrary,
                             canInstall = itemCanInstall,
-                            isDownloading = downloadingId == item.id,
-                            anyDownloading = downloadingId != null,
+                            isDownloading = isDownloading(item),
+                            anyDownloading = false,
                             onDownload = { startDownload(item, includeDependencies = true) },
                             onClick = {
                                 val cachedFull = WorkshopQueryCache.getDetails(item.appId, item.id)
@@ -698,8 +688,8 @@ fun SteamWorkshopPanel(
             targetLabel = detailTargetLabel,
             isInstalled = installed,
             isLoadingDetails = inspectingDetailsLoading,
-            isDownloading = downloadingId == activeDetail.id,
-            anyDownloading = downloadingId != null,
+            isDownloading = isDownloading(activeDetail),
+            anyDownloading = false,
             onDownload = { includeDeps ->
                 inspectingItem = null
                 startDownload(activeDetail, includeDependencies = includeDeps)

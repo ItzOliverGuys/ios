@@ -3,6 +3,12 @@ package com.tml.pockethoster.ui.screens
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import androidx.compose.runtime.key
+import com.tml.pockethoster.install.InstallJob
+import com.tml.pockethoster.install.JobPhase
+import com.tml.pockethoster.install.JobProgress
+import com.tml.pockethoster.install.InstallNotificationModel
+import com.tml.pockethoster.ui.components.DownloadProgressRow
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -395,6 +401,7 @@ fun CreateServerScreen(
                         VersionStep(
                             software = software,
                             installingText = gate.software.takeIf { !it.ready && installs.loaded }?.statusText,
+                            downloads = installs.jobs.filter { it.phase.active },
                             versions = installedVersions,
                             selected = version,
                             onSelect = { pickedVersion = it },
@@ -960,11 +967,19 @@ private fun RequirementOptionCard(
     }
 }
 
+/** One short line for a download row: bytes and speed while downloading, else the phase. */
+private fun createDownloadStatus(job: InstallJob): String = when {
+    job.phase == JobPhase.DOWNLOADING && job.isArchive -> InstallNotificationModel.downloadText(job)
+    else -> listOfNotNull(job.phaseLabel, job.phaseMessage?.takeIf { it.isNotBlank() }).joinToString(" · ")
+}
+
 @Composable
 private fun VersionStep(
     software: ServerSoftware,
     /** The server files' install status while they are still being installed after Next. */
     installingText: String?,
+    /** Installs running or queued now (started by Next on the first step): one bar each. */
+    downloads: List<InstallJob>,
     versions: List<String>,
     selected: String?,
     onSelect: (String) -> Unit,
@@ -974,6 +989,27 @@ private fun VersionStep(
         title = stringResource(R.string.step_version_title),
         description = stringResource(R.string.step_version_description, softwareName),
     )
+    if (downloads.isNotEmpty()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(UiTokens.CardRadius),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                downloads.forEach { job ->
+                    key(job.id) {
+                        DownloadProgressRow(
+                            title = job.displayName,
+                            status = createDownloadStatus(job),
+                            progress = if (job.phase == JobPhase.QUEUED) 0f else JobProgress.overall(job).toFloat(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (versions.isEmpty() && downloads.isNotEmpty()) return
     if (versions.isEmpty() && installingText != null) {
         Text(
             text = "$softwareName: $installingText",
@@ -1131,6 +1167,55 @@ private fun WorldStep(
         title = stringResource(R.string.step_world_title),
         description = stringResource(R.string.step_world_description),
     )
+    // Public IP comes first on this step: it decides which ports are allowed below.
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.create_public_ip_toggle),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.create_public_ip_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = publicIpEnabled,
+                    onCheckedChange = onPublicIpEnabledChange,
+                )
+            }
+            if (publicIpEnabled) {
+                publicIpEndpoint?.let { endpoint ->
+                    Text(
+                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
     OutlinedTextField(
         value = worldName,
         onValueChange = onWorldNameChange,
@@ -1265,54 +1350,6 @@ private fun WorldStep(
                 },
                 modifier = Modifier.weight(1f),
             )
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Public,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.create_public_ip_toggle),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.create_public_ip_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = publicIpEnabled,
-                        onCheckedChange = onPublicIpEnabledChange,
-                    )
-                }
-                if (publicIpEnabled) {
-                    publicIpEndpoint?.let { endpoint ->
-                        Text(
-                            text = stringResource(R.string.public_ip_enabled_value, endpoint),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
         }
     }
 }

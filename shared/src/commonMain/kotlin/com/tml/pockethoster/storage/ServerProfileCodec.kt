@@ -5,6 +5,7 @@ import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerAutomationConfig
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigParameters
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.UnifiedPort
@@ -49,6 +50,10 @@ object ServerProfileCodec {
     const val KEY_AUTO_SAVE_MINUTES = "autoSaveIntervalMinutes"
     const val KEY_AUTO_SNAPSHOT_START = "autoSnapshotOnStart"
     const val KEY_RESTART_AFTER_WORLDGEN = "restartAfterFirstWorldGen"
+    const val KEY_ANTI_CHEAT = "antiCheat"
+
+    /** Prefix of the profile keys holding [ServerConfig.customConfig] (`cfg.<serverconfig key>`). */
+    const val CUSTOM_CONFIG_PREFIX = "cfg."
 
     /** The profile's entries, in the order written; optional ones only when set (as on Android). */
     fun toMap(server: ServerConfig): LinkedHashMap<String, String> {
@@ -81,6 +86,10 @@ object ServerProfileCodec {
             map[KEY_AUTO_SAVE_MINUTES] = server.automation.autoSaveIntervalMinutes.toString()
             map[KEY_AUTO_SNAPSHOT_START] = server.automation.autoSnapshotOnStart.toString()
             map[KEY_RESTART_AFTER_WORLDGEN] = server.automation.restartAfterFirstWorldGen.toString()
+            map[KEY_ANTI_CHEAT] = server.automation.antiCheat.toString()
+        }
+        ServerConfigParameters.sanitize(server.customConfig).forEach { (key, value) ->
+            map[CUSTOM_CONFIG_PREFIX + key] = value
         }
         return map
     }
@@ -134,8 +143,17 @@ object ServerProfileCodec {
             motd = p[KEY_MOTD].orEmpty().takeIf { ServerConfigValidator.validateMotd(it) == null }.orEmpty(),
             publicIp = publicIp,
             automation = readAutomation(p),
+            customConfig = readCustomConfig(p),
         )
     }
+
+    /** The `cfg.*` entries, kept only for catalog parameters with valid values. */
+    fun readCustomConfig(p: Map<String, String>): Map<String, String> =
+        ServerConfigParameters.sanitize(
+            p.entries
+                .filter { it.key.startsWith(CUSTOM_CONFIG_PREFIX) }
+                .associate { it.key.removePrefix(CUSTOM_CONFIG_PREFIX) to it.value },
+        )
 
     private fun readPublicIp(p: Map<String, String>): PublicIpConfig {
         val enabled = p[KEY_PUBLIC_IP_ENABLED]?.toBooleanStrictOrNull() ?: false
@@ -152,6 +170,7 @@ object ServerProfileCodec {
             ?.let(ServerAutomationConfig::normalizeAutoSaveMinutes) ?: 0,
         autoSnapshotOnStart = p[KEY_AUTO_SNAPSHOT_START]?.toBooleanStrictOrNull() ?: true,
         restartAfterFirstWorldGen = p[KEY_RESTART_AFTER_WORLDGEN]?.toBooleanStrictOrNull() ?: false,
+        antiCheat = p[KEY_ANTI_CHEAT]?.toBooleanStrictOrNull() ?: false,
     )
 }
 

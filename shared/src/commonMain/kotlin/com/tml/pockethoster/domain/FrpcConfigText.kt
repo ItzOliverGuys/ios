@@ -8,6 +8,7 @@ package com.tml.pockethoster.domain
  * Every key is one frpc 0.68 (freefrp.com's frps version) reads; frpc rejects unknown keys.
  * - `transport.tcpMux = true`: freefrp.com runs frps with its default (tcpMux on); frpc must match.
  * - `transport.poolCount = 1`: one work connection is ready before a player connects.
+ * - `loginFailExit = true`: nothing reconnects on its own (see linux.isSessionLost).
  * - no encryption/compression/bandwidth limit: game data is already compressed and the control
  *   connection is TLS.
  * [logFile]: where frpc writes its log (iOS follows it into the console); null keeps frpc's console log.
@@ -32,7 +33,9 @@ object FrpcConfigText {
             appendLine("transport.tls.enable = true")
             appendLine("transport.tcpMux = true")
             appendLine("transport.poolCount = 1")
-            appendLine("loginFailExit = false")
+            // No automatic retries: a failed first login ends frpc, and the apps stop it when an
+            // established relay session drops. Restarting the server reconnects.
+            appendLine("loginFailExit = true")
             if (logFile != null) appendLine("log.to = \"${escape(logFile)}\"")
             appendLine("log.level = \"info\"")
             appendLine("log.disablePrintColor = true")

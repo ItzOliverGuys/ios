@@ -14,12 +14,72 @@ import com.tml.pockethoster.linux.ProotAvailability
  * The things the Linux (PRoot) engine needs before any server can run: the first three always,
  * [MONO] only while a vanilla Terraria server exists.
  */
-enum class LinuxSetupStepId(val title: String) {
-    DISTRO("Debian 13 (trixie) root filesystem"),
-    RUNTIME(".NET 8 runtime"),
-    DEPENDENCIES(".NET 8 dependencies for Debian 13"),
-    MONO("Mono runtime for Terraria (Debian 13 packages)"),
-    FRP_CLIENT("frp tunnel client (frpc)"),
+enum class LinuxSetupStepId(val title: String, val shortTitle: String) {
+    DISTRO("Debian 13 (trixie) root filesystem", "Linux (Debian 13)"),
+    RUNTIME(".NET 8 runtime", ".NET 8 runtime"),
+    DEPENDENCIES(".NET 8 dependencies for Debian 13", ".NET 8 packages"),
+    MONO("Mono runtime for Terraria (Debian 13 packages)", "Mono packages"),
+    FRP_CLIENT("frp tunnel client (frpc)", "frpc"),
+}
+
+/**
+ * The two rows of the first-launch "Install required components" dialog. Each groups existing
+ * install steps: Terraria setup is the Debian 13 root filesystem plus the Mono packages vanilla
+ * Terraria runs on; tModLoader setup is the .NET 8 runtime plus its Debian packages.
+ */
+enum class LinuxSetupGroupId(val title: String, val members: List<LinuxSetupStepId>) {
+    TERRARIA("Terraria setup", listOf(LinuxSetupStepId.DISTRO, LinuxSetupStepId.MONO)),
+    TMODLOADER("tModLoader setup", listOf(LinuxSetupStepId.RUNTIME, LinuxSetupStepId.DEPENDENCIES)),
+}
+
+/** One row of the dialog: its status, one status line, one detail line and overall progress. */
+data class LinuxSetupGroup(
+    val id: LinuxSetupGroupId,
+    val status: LinuxSetupStatus,
+    /** One short line, e.g. "Downloading · Linux (Debian 13)". */
+    val statusText: String,
+    /** The current apt line or URL while running, or the failure; null leaves the line empty. */
+    val detail: String?,
+    /** 0..1 across every member step and every phase of each. */
+    val progress: Double,
+    val problem: String?,
+    /** Known download size of the members still to install. */
+    val downloadBytes: Long?,
+) {
+    val installed: Boolean get() = status == LinuxSetupStatus.INSTALLED
+}
+
+/**
+ * A job's progress across all of its phases, 0..1: each phase owns a fixed slice, so the bar
+ * moves forward as phases pass instead of starting over at every phase.
+ */
+object JobProgress {
+    fun overall(job: InstallJob): Double {
+        val pp = job.phaseProgress
+        return if (job.isDependency) {
+            when (job.phase) {
+                JobPhase.QUEUED -> 0.0
+                JobPhase.PREPARING -> PhasedProgress.overall(0.0, 0.05, pp)
+                JobPhase.UPDATING_INDEXES -> PhasedProgress.overall(0.05, 0.2, pp)
+                JobPhase.DOWNLOADING -> PhasedProgress.overall(0.2, 0.6, pp ?: job.downloadFraction)
+                JobPhase.INSTALLING, JobPhase.EXTRACTING -> PhasedProgress.overall(0.6, 0.95, pp)
+                JobPhase.VERIFYING -> PhasedProgress.overall(0.95, 1.0, pp)
+                JobPhase.COMPLETED -> 1.0
+                else -> 0.0
+            }
+        } else {
+            when (job.phase) {
+                JobPhase.QUEUED, JobPhase.PREPARING, JobPhase.UPDATING_INDEXES -> 0.0
+                JobPhase.DOWNLOADING -> PhasedProgress.overall(0.0, 0.75, job.downloadFraction ?: pp)
+                JobPhase.VERIFYING -> PhasedProgress.overall(0.75, 0.8, pp)
+                JobPhase.EXTRACTING -> PhasedProgress.overall(0.8, 0.97, pp)
+                JobPhase.INSTALLING -> PhasedProgress.overall(0.97, 1.0, pp)
+                JobPhase.COMPLETED -> 1.0
+                JobPhase.PAUSED, JobPhase.FAILED -> PhasedProgress.overall(0.0, 0.75, job.downloadFraction)
+                JobPhase.CANCELLED -> 0.0
+            }
+        }
+    }
 }
 
 enum class LinuxSetupStatus { INSTALLED, NOT_INSTALLED, IN_PROGRESS, PAUSED, FAILED, UNAVAILABLE, WAITING }
@@ -61,10 +121,24 @@ sealed class LinuxSetupAction {
 data class LinuxSetupState(val steps: List<LinuxSetupStep>, val catalogError: String? = null) {
     fun step(id: LinuxSetupStepId): LinuxSetupStep = steps.first { it.id == id }
 
+    /**
+     * The dialog's rows. [installRequested] is true once Install was pressed: a row whose next
+     * step is not queued yet (waiting for Debian 13, or for apt to finish the other set) keeps
+     * showing as in progress, so its spinner and bar do not flicker between steps.
+     */
+    fun groups(installRequested: Boolean): List<LinuxSetupGroup> =
+        LinuxSetupGroupId.entries.mapNotNull { id ->
+            val members = id.members.mapNotNull { m -> steps.firstOrNull { it.id == m } }
+            if (members.isEmpty()) null else LinuxSetup.group(id, members, installRequested, this)
+        }
+
     /** The dialog closes only when every step is detected installed. */
     val allInstalled: Boolean get() = steps.all { it.installed }
     val anyInProgress: Boolean get() = steps.any { it.status == LinuxSetupStatus.IN_PROGRESS }
     val anyFailed: Boolean get() = steps.any { it.status == LinuxSetupStatus.FAILED || it.status == LinuxSetupStatus.PAUSED }
+
+    internal fun groupMembersPending(id: LinuxSetupGroupId): Boolean =
+        steps.any { it.id in id.members && !it.installed }
 
     /** Sum of the known download sizes of the steps still to install. */
     val knownDownloadBytes: Long
@@ -172,6 +246,51 @@ object LinuxSetup {
         return LinuxSetupState(listOfNotNull(distro, runtime, deps, mono, frp), catalogError)
     }
 
+    internal fun group(
+        id: LinuxSetupGroupId,
+        members: List<LinuxSetupStep>,
+        installRequested: Boolean,
+        state: LinuxSetupState,
+    ): LinuxSetupGroup {
+        fun fraction(step: LinuxSetupStep): Double = when (step.status) {
+            LinuxSetupStatus.INSTALLED -> 1.0
+            LinuxSetupStatus.IN_PROGRESS -> step.job?.takeIf { it.phase.active }?.let(JobProgress::overall) ?: (step.progress ?: 0.0) * 0.5
+            else -> 0.0
+        }
+        val progress = PhasedProgress.combine(members.map(::fraction))
+        val pending = members.filter { !it.installed }
+        val downloadBytes = pending.mapNotNull { it.downloadBytes }.takeIf { it.isNotEmpty() }?.sum()
+        val running = members.firstOrNull { it.status == LinuxSetupStatus.IN_PROGRESS }
+        val broken = members.firstOrNull { it.status == LinuxSetupStatus.FAILED }
+            ?: members.firstOrNull { it.status == LinuxSetupStatus.PAUSED }
+            ?: members.firstOrNull { it.status == LinuxSetupStatus.UNAVAILABLE }
+        fun make(status: LinuxSetupStatus, text: String, detail: String?, problem: String? = null) =
+            LinuxSetupGroup(id, status, text, detail, if (status == LinuxSetupStatus.INSTALLED) 1.0 else progress, problem, downloadBytes)
+        return when {
+            pending.isEmpty() -> make(LinuxSetupStatus.INSTALLED, "Installed", null)
+            running != null -> {
+                val job = running.job?.takeIf { it.phase.active }
+                val phase = job?.phaseLabel ?: "Installing"
+                make(LinuxSetupStatus.IN_PROGRESS, "$phase · ${running.id.shortTitle}", job?.phaseMessage)
+            }
+            broken != null -> make(
+                broken.status,
+                "${broken.id.shortTitle}: ${broken.status.name.lowercase().replace('_', ' ')}",
+                broken.problem,
+                broken.problem,
+            )
+            installRequested -> {
+                // Debian 13 comes first, then apt installs one package set at a time.
+                val waitsForTerraria = id != LinuxSetupGroupId.TERRARIA &&
+                    state.groupMembersPending(LinuxSetupGroupId.TERRARIA) &&
+                    pending.any { it.id == LinuxSetupStepId.DEPENDENCIES }
+                make(LinuxSetupStatus.IN_PROGRESS, if (waitsForTerraria) "Waiting for Terraria setup" else "Queued", null)
+            }
+            pending.size < members.size -> make(LinuxSetupStatus.NOT_INSTALLED, "Partly installed", null)
+            else -> make(LinuxSetupStatus.NOT_INSTALLED, "Not installed", null)
+        }
+    }
+
     private fun archiveStep(
         id: LinuxSetupStepId,
         requirement: RequirementState,
@@ -265,11 +384,14 @@ object LinuxSetup {
                 else -> Unit
             }
         }
-        packages(state.step(LinuxSetupStepId.DEPENDENCIES), LinuxSetupAction.InstallDependencies)
-        // apt runs one job per distribution at a time; the Mono job is queued once the .NET one is done.
-        val depsBusy = state.step(LinuxSetupStepId.DEPENDENCIES).status == LinuxSetupStatus.IN_PROGRESS ||
-            actions.any { it == LinuxSetupAction.InstallDependencies }
-        if (!depsBusy) packages(state.steps.firstOrNull { it.id == LinuxSetupStepId.MONO }, LinuxSetupAction.InstallMono)
+        // apt runs one job per distribution at a time. When Mono is a step (first launch: Terraria
+        // setup) it goes first, so Terraria setup finishes before tModLoader setup's packages;
+        // the .NET 8 packages are queued once Mono is done.
+        val mono = state.steps.firstOrNull { it.id == LinuxSetupStepId.MONO }
+        val depsBusy = state.step(LinuxSetupStepId.DEPENDENCIES).status == LinuxSetupStatus.IN_PROGRESS
+        if (!depsBusy) packages(mono, LinuxSetupAction.InstallMono)
+        val monoBusy = mono?.status == LinuxSetupStatus.IN_PROGRESS || actions.any { it == LinuxSetupAction.InstallMono }
+        if (!monoBusy) packages(state.step(LinuxSetupStepId.DEPENDENCIES), LinuxSetupAction.InstallDependencies)
         return actions
     }
 

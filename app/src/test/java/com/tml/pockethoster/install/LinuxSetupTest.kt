@@ -187,9 +187,9 @@ class LinuxSetupTest {
     }
 
     @Test
-    fun monoWaitsForTheDotnetPackagesBecauseAptRunsOneJobPerDistribution() {
+    fun dotnetPackagesWaitForMonoBecauseAptRunsOneJobPerDistribution() {
         val s = monoState(DpkgDatabase.EMPTY)
-        assertEquals(listOf(LinuxSetupAction.InstallDependencies), LinuxSetup.nextActions(s, catalog, retry = true))
+        assertEquals(listOf(LinuxSetupAction.InstallMono), LinuxSetup.nextActions(s, catalog, retry = true))
         val running = monoState(DpkgDatabase.EMPTY, jobs = listOf(depsJob(JobPhase.DOWNLOADING)))
         assertTrue(LinuxSetup.nextActions(running, catalog, retry = false).isEmpty())
     }
@@ -198,6 +198,33 @@ class LinuxSetupTest {
     fun monoWaitsForDebian() {
         val s = LinuxSetup.state(emptyList(), emptyList(), emptyMap(), emptyList(), ProotAvailability.Available, catalog, includeMono = true)
         assertEquals(LinuxSetupStatus.WAITING, s.step(LinuxSetupStepId.MONO).status)
+    }
+
+    @Test
+    fun firstLaunchDialogShowsOnlyTerrariaAndTModLoaderSetup() {
+        val s = LinuxSetup.state(emptyList(), emptyList(), emptyMap(), emptyList(), ProotAvailability.Available, catalog, includeMono = true)
+        val groups = s.groups(installRequested = false)
+        assertEquals(listOf("Terraria setup", "tModLoader setup"), groups.map { it.id.title })
+        assertTrue(groups.all { it.status == LinuxSetupStatus.NOT_INSTALLED })
+        // After Install, a row waiting for its next step still reads as in progress (no flicker).
+        val requested = s.groups(installRequested = true)
+        assertTrue(requested.all { it.status == LinuxSetupStatus.IN_PROGRESS })
+        assertEquals("Waiting for Terraria setup", requested[1].statusText)
+        val done = LinuxSetup.state(
+            listOf(debian, dotnet8), emptyList(),
+            mapOf(ComponentId.DEBIAN_13 to withPackages(DependencySetId.DOTNET8, DependencySetId.MONO)),
+            emptyList(), ProotAvailability.Available, catalog, includeMono = true,
+        )
+        assertTrue(done.groups(installRequested = true).all { it.installed && it.progress == 1.0 })
+    }
+
+    @Test
+    fun jobProgressSpansEveryPhaseWithoutGoingBack() {
+        val job = depsJob(JobPhase.PREPARING)
+        val phases = listOf(JobPhase.PREPARING, JobPhase.UPDATING_INDEXES, JobPhase.DOWNLOADING, JobPhase.INSTALLING, JobPhase.VERIFYING)
+        val ends = phases.flatMap { p -> listOf(0.0, 1.0).map { JobProgress.overall(job.copy(phase = p, phaseProgress = it)) } }
+        assertEquals(ends.sorted(), ends)
+        assertEquals(1.0, ends.last(), 1e-9)
     }
 
     @Test

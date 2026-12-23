@@ -59,7 +59,8 @@ class FrpLinuxLaunchTest {
         assertTrue(toml.contains("serverPort = 8000"))
         assertTrue(toml.contains("auth.method = \"token\""))
         assertTrue(toml.contains("auth.token = \"public.freefrp.com\""))
-        assertTrue(toml.contains("loginFailExit = false"))
+        assertTrue(toml.contains("loginFailExit = true"))
+        assertFalse(toml.contains("loginFailExit = false"))
         assertTrue(toml.contains("name = \"tml-a1b2c3d4-42713\""))
         assertTrue(toml.contains("localIP = \"127.0.0.1\""))
         assertTrue(toml.contains("localPort = 42713"))
@@ -212,6 +213,16 @@ class FrpLinuxLaunchTest {
         assertTrue(
             FrpLogParser.parse("2026/12/20 04:01:00 [W] [client/control.go:141] work connection write to server error: i/o deadline reached")
                 is FrpLogEvent.SessionTrouble,
+        )
+        // No auto-reconnect: after a login, a reconnect attempt or a heartbeat timeout means the
+        // session is lost (the app stops frpc); a stalled work connection alone does not.
+        val connecting = FrpLogParser.parse("2026/12/20 04:00:00 [I] [client/service.go:369] try to connect to server...")
+        assertFalse(connecting.isSessionLost(loggedIn = false))
+        assertTrue(connecting.isSessionLost(loggedIn = true))
+        assertTrue(FrpLogParser.parse("2026/12/20 04:01:00 [W] [client/control.go:272] heartbeat timeout").isSessionLost(loggedIn = true))
+        assertFalse(
+            FrpLogParser.parse("2026/12/20 04:01:00 [W] [client/control.go:128] start new connection to server error: session shutdown")
+                .isSessionLost(loggedIn = true),
         )
         val exists = FrpLogParser.parse("2026/12/20 04:00:01 [W] [client/control.go:172] [tml-a1b2c3d4-27183] start error: proxy [tml-a1b2c3d4-27183] already exists")
         assertTrue((exists as FrpLogEvent.Error).detail.contains("last run"))

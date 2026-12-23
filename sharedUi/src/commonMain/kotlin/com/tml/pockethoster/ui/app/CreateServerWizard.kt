@@ -217,39 +217,14 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                     }
                     3 -> {
                         StepHeading(Res.string.step_world_title, stringResource(Res.string.step_world_description))
-                        OutlinedTextField(worldName, { worldName = it }, label = { Text(stringResource(Res.string.field_world_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(seed, { seed = it }, label = { Text(stringResource(Res.string.field_seed)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        SectionLabel(stringResource(Res.string.world_size_label))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            WorldSize.entries.forEach { size ->
-                                FilterChip(selected = worldSize == size, onClick = { worldSize = size }, label = { Text(stringResource(size.label())) })
-                            }
-                        }
-                        SectionLabel(stringResource(Res.string.difficulty_label))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            WorldDifficulty.entries.forEach { d ->
-                                FilterChip(selected = difficulty == d, onClick = { difficulty = d }, label = { Text(stringResource(d.label())) })
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedTextField(
-                                maxPlayers, { maxPlayers = it.filter(Char::isDigit).take(3) },
-                                label = { Text(stringResource(Res.string.max_players_label)) }, singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                port, { port = it.filter(Char::isDigit).take(5) },
-                                label = { Text(stringResource(Res.string.port_label)) }, singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
-                            )
-                        }
+                        // Public IP comes first on this step: it decides which ports are allowed below.
                         if (platform.publicIpSupported) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Public IP (${FreeFrpRelay.LABEL})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                                     Text(
                                         "Friends anywhere join ${FreeFrpRelay.HOST}:${port.ifEmpty { "port" }} through the free relay. One port: the game " +
-                                            "and the relay both use the port above (${FreeFrpRelay.PORT_RANGE.first}-${FreeFrpRelay.PORT_RANGE.last}).",
+                                            "and the relay both use the port below (${FreeFrpRelay.PORT_RANGE.first}-${FreeFrpRelay.PORT_RANGE.last}).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -277,6 +252,32 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                 enabled = !relayTesting,
                             ) { Text(if (relayTesting) "Testing…" else "Test Relay Connection") }
                             relayTest?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        OutlinedTextField(worldName, { worldName = it }, label = { Text(stringResource(Res.string.field_world_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(seed, { seed = it }, label = { Text(stringResource(Res.string.field_seed)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        SectionLabel(stringResource(Res.string.world_size_label))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorldSize.entries.forEach { size ->
+                                FilterChip(selected = worldSize == size, onClick = { worldSize = size }, label = { Text(stringResource(size.label())) })
+                            }
+                        }
+                        SectionLabel(stringResource(Res.string.difficulty_label))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorldDifficulty.entries.forEach { d ->
+                                FilterChip(selected = difficulty == d, onClick = { difficulty = d }, label = { Text(stringResource(d.label())) })
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedTextField(
+                                maxPlayers, { maxPlayers = it.filter(Char::isDigit).take(3) },
+                                label = { Text(stringResource(Res.string.max_players_label)) }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                port, { port = it.filter(Char::isDigit).take(5) },
+                                label = { Text(stringResource(Res.string.port_label)) }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                     else -> {

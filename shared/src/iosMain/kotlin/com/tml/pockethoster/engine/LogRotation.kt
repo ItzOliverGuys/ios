@@ -2,6 +2,7 @@ package com.tml.pockethoster.engine
 
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
+import platform.Foundation.NSLocale
 
 /**
  * Keeps earlier console logs: at each server start the previous logs/latest.log moves to
@@ -22,6 +23,7 @@ object LogRotation {
         DarwinFs.mkdirs(oldDir)
         val started = DarwinFs.creationDate(latestLog) ?: NSDate()
         val formatter = NSDateFormatter()
+        formatter.locale = NSLocale(localeIdentifier = "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         val target = DarwinFs.uniqueChild(oldDir, "${formatter.stringFromDate(started)}.log")
         val moved = DarwinFs.move(latestLog, target)

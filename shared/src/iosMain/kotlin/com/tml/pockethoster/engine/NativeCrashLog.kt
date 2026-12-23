@@ -9,6 +9,7 @@ import kotlin.native.setUnhandledExceptionHook
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
+import platform.Foundation.NSLocale
 import platform.posix.fclose
 import platform.posix.fflush
 import platform.posix.fopen
@@ -82,6 +83,7 @@ object NativeCrashLog {
 
     private fun stamp(): String = try {
         val f = NSDateFormatter()
+        f.locale = NSLocale(localeIdentifier = "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         f.stringFromDate(NSDate())
     } catch (_: Throwable) {

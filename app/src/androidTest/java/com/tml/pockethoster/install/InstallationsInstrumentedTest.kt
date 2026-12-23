@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -114,7 +115,7 @@ class InstallationsInstrumentedTest {
         InstallNotifications.ensureChannels(context)
         val nm = context.getSystemService(NotificationManager::class.java)
         assertNotNull(nm.getNotificationChannel(InstallNotifications.CHANNEL_PROGRESS))
-        assertNotNull(nm.getNotificationChannel(InstallNotifications.CHANNEL_RESULTS))
+        assertNull(nm.getNotificationChannel("installations_results"))
         val job = InstallJob(
             id = "instrumented", notificationId = 4321, component = ComponentId.DEBIAN_13, version = "13.8",
             architecture = "arm64", url = "https://example.invalid", format = ArchiveFormat.TAR_GZ, checksum = null,

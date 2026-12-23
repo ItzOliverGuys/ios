@@ -76,9 +76,45 @@ class InstallationManager(
     private val stopRequests = ConcurrentHashMap<String, StopRequest>()
     private val lock = Any()
 
-    @Volatile
-    var runningJobId: String? = null
-        private set
+    /** Jobs running now (several at once, see [claimNext]); guarded by [lock]. */
+    private val running = LinkedHashSet<String>()
+
+    /** One of the running jobs (the oldest claimed), or null when none runs. */
+    val runningJobId: String?
+        get() = synchronized(lock) { running.firstOrNull() }
+
+    /** Every job running now. */
+    val runningJobIds: Set<String>
+        get() = synchronized(lock) { running.toSet() }
+
+    fun isRunning(jobId: String): Boolean = synchronized(lock) { jobId in running }
+
+    /**
+     * Claims the oldest queued job that may run beside the ones already running: at most
+     * [maxConcurrent] at once, and never two for the same component (for apt jobs the
+     * component is the distribution, whose dpkg allows one job at a time). The caller then
+     * runs it with [run]. Returns null when nothing may start now.
+     */
+    fun claimNext(maxConcurrent: Int = ParallelQueue.DEFAULT_MAX_CONCURRENT): InstallJob? = synchronized(lock) {
+        val all = jobs.loadAll()
+        val runningJobs = all.filter { it.id in running }
+        val queued = all.filter { it.phase == JobPhase.QUEUED && it.id !in running }
+        val next = ParallelQueue.startable(queued, runningJobs, maxConcurrent, ::conflictKey).firstOrNull()
+            ?: return null
+        running += next.id
+        stopRequests.remove(next.id)
+        next
+    }
+
+    /** Gives back a job claimed by [claimNext] that will not run after all (it stays queued). */
+    fun releaseClaim(jobId: String) {
+        synchronized(lock) { running.remove(jobId) }
+    }
+
+    /** True when a queued job is waiting that [claimNext] could start once a slot frees. */
+    fun hasQueued(): Boolean = synchronized(lock) { jobs.loadAll().any { it.phase == JobPhase.QUEUED && it.id !in running } }
+
+    private fun conflictKey(job: InstallJob): String = job.component.id
 
     fun addListener(listener: (InstallJob) -> Unit) {
         listeners += listener
@@ -179,7 +215,7 @@ class InstallationManager(
     }
 
     /** Next job the service should run, oldest first. */
-    fun nextQueued(): InstallJob? = jobs.loadAll().firstOrNull { it.phase == JobPhase.QUEUED }
+    fun nextQueued(): InstallJob? = synchronized(lock) { jobs.loadAll().firstOrNull { it.phase == JobPhase.QUEUED && it.id !in running } }
 
     fun pause(jobId: String) = requestStop(jobId, StopRequest.PAUSE)
 
@@ -189,7 +225,7 @@ class InstallationManager(
      */
     fun pauseQueued(reason: String) {
         synchronized(lock) {
-            jobs.loadAll().filter { it.phase == JobPhase.QUEUED && it.id != runningJobId }.forEach { job ->
+            jobs.loadAll().filter { it.phase == JobPhase.QUEUED && it.id !in running }.forEach { job ->
                 persist(job.copy(phase = JobPhase.PAUSED, pauseReason = reason, bytesPerSecond = 0, updatedAtMillis = clock()))
             }
         }
@@ -200,7 +236,7 @@ class InstallationManager(
 
     fun cancel(jobId: String) {
         synchronized(lock) {
-            if (runningJobId == jobId) {
+            if (jobId in running) {
                 stopRequests[jobId] = StopRequest.CANCEL
                 return
             }
@@ -229,7 +265,7 @@ class InstallationManager(
 
     private fun requestStop(jobId: String, request: StopRequest) {
         synchronized(lock) {
-            if (runningJobId == jobId) {
+            if (jobId in running) {
                 stopRequests[jobId] = request
                 return
             }
@@ -247,10 +283,19 @@ class InstallationManager(
     fun run(jobId: String): InstallJob {
         val start = synchronized(lock) {
             val job = jobs.load(jobId) ?: throw IOException("Unknown job")
-            if (job.phase != JobPhase.QUEUED) return job
-            if (runningJobId != null) throw IllegalStateException("Another job is running")
-            runningJobId = jobId
-            stopRequests.remove(jobId)
+            if (job.phase != JobPhase.QUEUED) {
+                running.remove(jobId)
+                return job
+            }
+            // Claimed already by claimNext(), or run directly (tests): claim it here then.
+            if (jobId !in running) {
+                val busy = jobs.loadAll().filter { it.id in running }
+                if (busy.any { conflictKey(it) == conflictKey(job) }) {
+                    throw IllegalStateException("Another job for ${job.component.displayName} is running")
+                }
+                running += jobId
+                stopRequests.remove(jobId)
+            }
             job
         }
         if (start.isDependency) return runDependency(start)
@@ -341,7 +386,7 @@ class InstallationManager(
             )
         } finally {
             synchronized(lock) {
-                runningJobId = null
+                running.remove(jobId)
                 stopRequests.remove(jobId)
             }
         }
@@ -405,7 +450,7 @@ class InstallationManager(
             )
         } finally {
             synchronized(lock) {
-                runningJobId = null
+                running.remove(jobId)
                 stopRequests.remove(jobId)
             }
         }
@@ -474,7 +519,7 @@ class InstallationManager(
         } finally {
             logWriter.close()
             synchronized(lock) {
-                runningJobId = null
+                running.remove(jobId)
                 stopRequests.remove(jobId)
             }
         }
@@ -571,7 +616,7 @@ class InstallationManager(
     fun recover(): List<InstallJob> = synchronized(lock) {
         val all = jobs.loadAll()
         val recovered = all.map { job ->
-            if (!job.phase.active || runningJobId == job.id) return@map job
+            if (!job.phase.active || job.id in running) return@map job
             if (job.isDependency) {
                 // apt/dpkg died with the app; the next run repairs with dpkg --configure -a.
                 return@map persist(
@@ -615,7 +660,7 @@ class InstallationManager(
         val liveIds = recovered.filter { !it.phase.finished }.map { InstallLayout.safeSegment(it.id) }.toSet()
         layout.temporaryDir.listFiles()?.forEach { f ->
             val id = f.name.substringBefore(".part").substringBefore(".stage")
-            val orphan = id !in liveIds || (f.name.endsWith(".stage") && id != runningJobId)
+            val orphan = id !in liveIds || (f.name.endsWith(".stage") && id !in running)
             if (orphan) FileTreeOps.deleteRecursively(f)
         }
         recovered

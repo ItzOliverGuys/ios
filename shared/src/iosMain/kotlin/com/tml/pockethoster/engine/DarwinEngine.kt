@@ -21,6 +21,7 @@ import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.timeIntervalSinceNow
 import platform.Foundation.NSDateFormatter
+import platform.Foundation.NSLocale
 import platform.posix.FILE
 import platform.posix.fclose
 import platform.posix.fflush
@@ -519,6 +520,9 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     private fun format(pattern: String): String {
         val formatter = NSDateFormatter()
+        // en_US_POSIX keeps "HH" as 24-hour; without it iOS rewrites the pattern to the
+        // device's 12-hour setting (logs showed "9:50:06AM" for 21:50).
+        formatter.locale = NSLocale(localeIdentifier = "en_US_POSIX")
         formatter.dateFormat = pattern
         return formatter.stringFromDate(NSDate())
     }
