@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
+import android.net.wifi.WifiManager
 import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
@@ -34,11 +35,15 @@ import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.ManifestStore
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.FrpClientLocator
+import com.tml.pockethoster.linux.FrpcVersion
 import com.tml.pockethoster.linux.FrpLinuxLaunch
 import com.tml.pockethoster.linux.GuestArch
 import com.tml.pockethoster.linux.FrpLogEvent
 import com.tml.pockethoster.linux.FrpLogParser
+import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.domain.PublicIpIssueText
 import com.tml.pockethoster.linux.HideAndroidShim
+import com.tml.pockethoster.linux.LowMemorySaveGuard
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ProcessTree
 import com.tml.pockethoster.linux.ProotAvailability
@@ -55,6 +60,9 @@ import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.VersionOrder
 import com.tml.pockethoster.data.ServerCopySpec
 import com.tml.pockethoster.runtime.TmlPackageManager
+import com.tml.pockethoster.sync.ActiveSyncSession
+import com.tml.pockethoster.sync.ServerSyncCoordinator
+import com.tml.pockethoster.sync.SyncApiException
 import java.io.File
 import java.io.FileWriter
 import java.io.InputStream
@@ -89,8 +97,10 @@ class ServerHostService : Service() {
     private val runningFlag = AtomicBoolean(false)
     private val restartRequested = AtomicBoolean(false)
     private val forceStopped = AtomicBoolean(false)
+    private val stopTimedOut = AtomicBoolean(false)
     private var serverThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var sessionWriter: ConsoleSessionStore.ActiveSessionWriter? = null
     @Volatile private var activeSessionId: String? = null
 
@@ -121,7 +131,13 @@ class ServerHostService : Service() {
     private val firstWorldGenRestartTriggered = AtomicBoolean(false)
     private val playerTracker = ServerTelemetry.PlayerPresenceTracker()
     private val crashGuard = ServerTelemetry.CrashRestartGuard()
+    private val lowMemoryGuard = LowMemorySaveGuard()
     @Volatile private var monitorStop = AtomicBoolean(false)
+    @Volatile private var activeSyncSession: ActiveSyncSession? = null
+    @Volatile private var pendingSyncUpload: Boolean = false
+    @Volatile private var syncSaveBaselineMtime: Long = 0L
+    @Volatile private var syncSaveSawComplete: Boolean = false
+    @Volatile private var syncHeartbeatStop = AtomicBoolean(true)
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -168,6 +184,20 @@ class ServerHostService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (runningFlag.get() &&
+            currentState == ServerRunState.RUNNING &&
+            lowMemoryGuard.shouldSaveOnTrimMemory(level, System.currentTimeMillis())
+        ) {
+            appendLine(
+                "$APP Android reported low system memory (level $level) — sending protective world save.",
+                isError = true,
+            )
+            writeStdin("save")
+        }
+    }
+
     override fun onDestroy() {
         // The service is going away: never leave a server running without its host.
         killProcessTree()
@@ -204,6 +234,7 @@ class ServerHostService : Service() {
         crashGuard.reset()
         firstWorldGenRestartTriggered.set(false)
         forceStopped.set(false)
+        stopTimedOut.set(false)
         restartRequested.set(false)
         synchronized(consoleLock) { consoleRing.clear() }
 
@@ -309,6 +340,16 @@ class ServerHostService : Service() {
             appendLine("$APP Fatal error: ${error.javaClass.simpleName}: ${error.message}", isError = true)
             updateState(ServerRunState.ERROR, error.message ?: "Unexpected failure")
         } finally {
+            activeSyncSession?.let { syncSession ->
+                activeSyncSession = null
+                runCatching {
+                    ServerSyncCoordinator(filesDir).releaseSession(
+                        session = syncSession,
+                        uploadFinalWorld = false,
+                        onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                    )
+                }
+            }
             killProcessTree()
             runningFlag.set(false)
             releaseWakeLock()
@@ -324,19 +365,59 @@ class ServerHostService : Service() {
             ?: return fail("Server profile disappeared before launch.")
         activePort = server.world.port
         activeSoftware = server.software
-        if (server.software == ServerSoftware.TERRARIA) return runTerrariaOnce(server)
+
+        val syncCoordinator = ServerSyncCoordinator(filesDir)
+        val syncSession = try {
+            syncCoordinator.prepareForHost(server) { msg, err -> appendLine("$APP $msg", isError = err) }
+        } catch (err: SyncApiException) {
+            return fail(err.message)
+        } catch (err: Exception) {
+            return fail("Cloud Sync failed: ${err.message ?: err.javaClass.simpleName}")
+        }
+        activeSyncSession = syncSession
+        pendingSyncUpload = false
+        syncSaveSawComplete = false
+        stopTimedOut.set(false)
+        val syncHeartbeatThread = syncSession?.let { startSyncHeartbeatThread(it, syncCoordinator) }
+
+        var cleanExit = false
+        try {
+            val exit = if (server.software == ServerSoftware.TERRARIA) {
+                runTerrariaOnce(server)
+            } else {
+                runTModLoaderOnce(server)
+            }
+            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
+            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+            cleanExit = exit == 0 && !forceStopped.get() && !stopTimedOut.get() && !tmpSaving
+            return exit
+        } finally {
+            syncHeartbeatStop.set(true)
+            syncHeartbeatThread?.interrupt()
+            activeSyncSession = null
+            if (syncSession != null) {
+                syncCoordinator.releaseSession(
+                    session = syncSession,
+                    uploadFinalWorld = cleanExit,
+                    onLog = { msg, err -> appendLine("$APP $msg", isError = err) },
+                )
+            }
+        }
+    }
+
+    private fun runTModLoaderOnce(server: com.tml.pockethoster.domain.ServerConfig): Int? {
 
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
         val layout = InstallLayout(filesDir)
         val installed = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         val dotnet = LinuxTools.dotnet8(installed, targetArch)
-            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Profile → Installations.")
+            ?: return fail(".NET 8 (${targetArch.dotnetRid}) is not installed. Install it in Settings → Installations.")
         val dotnetDir = File(filesDir, dotnet.relativePath)
 
         val tml = TmlPackageManager(this).resolveTmlVersion(server.version)
@@ -383,6 +464,7 @@ class ServerHostService : Service() {
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)
+        val freeRam = LinuxTools.freeRam(this)
         activeAutomation = server.automation
         val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
         val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
@@ -398,9 +480,10 @@ class ServerHostService : Service() {
                 }
             }
         }
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        // Automatic uses the RAM free right now, so the GC limit fits what the phone can give.
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, freeRam, is32Bit = is32Bit)
         activeMemoryLimitMb = memoryMb
-        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, memoryMb, is32Bit = is32Bit)
         frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installed)
         if (server.publicIp.enabled && frpSetup == null && !frpSkipped) return null
@@ -413,7 +496,7 @@ class ServerHostService : Service() {
                 (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
             isError = false,
         )
-        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, memoryMb, is32Bit = is32Bit)
         if (forceStopped.get()) return null
         appendLine("$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
         appendLine("$APP Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "none" else enabledMods.joinToString(", ")}", isError = false)
@@ -467,7 +550,7 @@ class ServerHostService : Service() {
         val distro = (server.linuxEnvironment ?: LinuxEnvironment.DEFAULT).component
         val environment = LinuxTools.environment(this, distro)
         (ProotRunner.availability(environment, LinuxTools.abis(), appAbi = LinuxTools.appAbi(this)) as? ProotAvailability.Unavailable)?.let {
-            return fail("${distro.displayName}: ${it.reason}. Install it in Profile → Installations.")
+            return fail("${distro.displayName}: ${it.reason}. Install it in Settings → Installations.")
         }
         val targetArch = LinuxTools.targetArch(this) ?: GuestArch.ARM64
         val is32Bit = !targetArch.is64Bit
@@ -517,6 +600,7 @@ class ServerHostService : Service() {
         val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TerrariaLinuxLaunch.SERVER_GUEST_DIR)
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
         val totalRam = LinuxTools.totalRam(this)
+        val freeRam = LinuxTools.freeRam(this)
         activeAutomation = server.automation
         val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
         val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
@@ -532,9 +616,9 @@ class ServerHostService : Service() {
                 }
             }
         }
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, freeRam, is32Bit = is32Bit)
         activeMemoryLimitMb = memoryMb
-        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, memoryMb, is32Bit = is32Bit)
         val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installedAll)
@@ -666,53 +750,9 @@ class ServerHostService : Service() {
         runCatching {
             stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { line ->
-                    appendLine(line, isError)
-                    if (TmlLinuxLaunch.isPreloadFailure(line)) {
-                        appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
-                    }
-                    val ready = if (activeSoftware == ServerSoftware.TERRARIA) {
-                        TerrariaLinuxLaunch.isReadyLine(line) || ConsoleOutput.isServerStartedLine(line)
-                    } else {
-                        ConsoleOutput.isServerStartedLine(line)
-                    }
-                    if (ready && currentState == ServerRunState.STARTING) {
-                        val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
-                            "Running · $publicAddress"
-                        } else {
-                            "Running · ${LocalNetwork.lanEndpoint(activePort)}"
-                        }
-                        updateState(ServerRunState.RUNNING, runningDetail)
-                        updateNotification(activeServerName ?: "Server", runningDetail)
-                        announcePublicIpWhenReady()
-                        if (!worldExistedBeforeStart &&
-                            activeAutomation.restartAfterFirstWorldGen &&
-                            firstWorldGenRestartTriggered.compareAndSet(false, true)
-                        ) {
-                            appendLine(
-                                "$APP First-time world generation complete. Saving and restarting cleanly to free WorldGen RAM…",
-                                isError = false,
-                            )
-                            Thread(
-                                {
-                                    runCatching { Thread.sleep(2_000L) }
-                                    if (currentState == ServerRunState.RUNNING && !forceStopped.get()) {
-                                        requestGracefulStop(restart = true)
-                                    }
-                                },
-                                "worldgen-clean-restart",
-                            ).apply {
-                                isDaemon = true
-                                start()
-                            }
-                        }
-                    }
-                    if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
-                        updateState(currentState, statusDetail)
-                    }
-                    if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
-                        hasRestartCommand = true
-                        updateState(currentState, statusDetail)
-                    }
+                    // Keep draining even if handling one line fails: a server whose stdout pipe
+                    // is not read blocks in Console.WriteLine, game thread included.
+                    runCatching { handleServerLine(line, isError) }
                 }
             }
         }
@@ -721,14 +761,103 @@ class ServerHostService : Service() {
         start()
     }
 
+    private fun handleServerLine(line: String, isError: Boolean) {
+        appendLine(line, isError)
+        if (TmlLinuxLaunch.isPreloadFailure(line)) {
+            appendLine("$APP The hide_android shim did NOT load (see the line above), so MonoMod may treat this as Android.", isError = true)
+        }
+        val ready = if (activeSoftware == ServerSoftware.TERRARIA) {
+            TerrariaLinuxLaunch.isReadyLine(line) || ConsoleOutput.isServerStartedLine(line)
+        } else {
+            ConsoleOutput.isServerStartedLine(line)
+        }
+        if (ready && currentState == ServerRunState.STARTING) {
+            val runningDetail = if (tunnelState == TunnelState.CONNECTED && publicAddress != null) {
+                "Running · $publicAddress"
+            } else {
+                "Running · ${LocalNetwork.lanEndpoint(activePort)}"
+            }
+            updateState(ServerRunState.RUNNING, runningDetail)
+            updateNotification(activeServerName ?: "Server", runningDetail)
+            announcePublicIpWhenReady()
+            if (!worldExistedBeforeStart &&
+                activeAutomation.restartAfterFirstWorldGen &&
+                firstWorldGenRestartTriggered.compareAndSet(false, true)
+            ) {
+                appendLine(
+                    "$APP First-time world generation complete. Saving and restarting cleanly to free WorldGen RAM…",
+                    isError = false,
+                )
+                Thread(
+                    {
+                        runCatching { Thread.sleep(2_000L) }
+                        if (currentState == ServerRunState.RUNNING && !forceStopped.get()) {
+                            requestGracefulStop(restart = true)
+                        }
+                    },
+                    "worldgen-clean-restart",
+                ).apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+        if (currentState == ServerRunState.RUNNING && playerTracker.onLine(line)) {
+            updateState(currentState, statusDetail)
+        }
+        if (pendingSyncUpload && (line.contains("Validating world save: 100%", ignoreCase = true) || line.contains("Saved world", ignoreCase = true))) {
+            syncSaveSawComplete = true
+        }
+        if (!hasRestartCommand && currentState == ServerRunState.RUNNING && ConsoleCommands.reportsRestartCommand(line)) {
+            hasRestartCommand = true
+            updateState(currentState, statusDetail)
+        }
+    }
+
+
+    /**
+     * Keeps the shared host lease alive even during slow first-time tModLoader copies or
+     * world generation before the server process and telemetry loop start.
+     */
+    private fun startSyncHeartbeatThread(
+        session: ActiveSyncSession,
+        coordinator: ServerSyncCoordinator,
+    ): Thread {
+        syncHeartbeatStop = AtomicBoolean(false)
+        val stopFlag = syncHeartbeatStop
+        return Thread(
+            {
+                while (!stopFlag.get() && !forceStopped.get()) {
+                    try {
+                        Thread.sleep(5_000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (stopFlag.get() || forceStopped.get()) break
+                    val liveAddr = if (tunnelState == TunnelState.CONNECTED) publicAddress else null
+                    coordinator.heartbeatIfDue(session, liveAddr, System.currentTimeMillis()) { msg, err ->
+                        appendLine("$APP $msg", isError = err)
+                    }
+                }
+            },
+            "sync-lease-heartbeat",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     private fun startTelemetryAndAutoSaveThread(): Thread {
+        lowMemoryGuard.reset()
         monitorStop = AtomicBoolean(false)
         val stopFlag = monitorStop
         return Thread(
             {
                 var lastBroadcastRss = -1L
                 var lastAutoSaveAt = System.currentTimeMillis()
+                var lastCloudSyncAt = System.currentTimeMillis()
+                var syncSaveRequestedAt = 0L
+                val syncCoordinator = ServerSyncCoordinator(filesDir)
                 while (!stopFlag.get() && !forceStopped.get()) {
                     try {
                         Thread.sleep(4_000L)
@@ -746,10 +875,20 @@ class ServerHostService : Service() {
                         }
                         if (rss > 0L) {
                             activeRssBytes = rss
-                            val delta = kotlin.math.abs(rss - lastBroadcastRss)
-                            if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
+                            // Broadcast every change, so every RAM stat in the app follows the
+                            // process as closely as the sample interval allows.
+                            if (rss != lastBroadcastRss) {
                                 lastBroadcastRss = rss
                                 updateState(currentState, statusDetail)
+                            }
+                            if (currentState == ServerRunState.RUNNING &&
+                                lowMemoryGuard.evaluateRss(rss, activeMemoryLimitMb, System.currentTimeMillis())
+                            ) {
+                                appendLine(
+                                    "$APP High RAM usage (${MemoryAllocation.formatBytes(rss)} / ${MemoryAllocation.label(activeMemoryLimitMb)}) — sending protective world save.",
+                                    isError = true,
+                                )
+                                writeStdin("save")
                             }
                         }
                     }
@@ -761,6 +900,40 @@ class ServerHostService : Service() {
                             lastAutoSaveAt = now
                             appendLine("$APP Auto-save triggered (every ${saveMins}m).", isError = false)
                             writeStdin("save")
+                        }
+                    }
+
+                    val sync = activeSyncSession
+                    if (sync != null) {
+                        val now = System.currentTimeMillis()
+                        if (currentState == ServerRunState.RUNNING && sync.syncIntervalMinutes > 0) {
+                            val worldsDir = ServerRuntimePaths.worldsDir(filesDir, sync.serverId)
+                            val wldFile = com.tml.pockethoster.sync.WorldSyncPacker.resolveWorldFile(worldsDir, sync.worldFileName)
+                            val tmpSaving = worldsDir.listFiles()?.any { it.name.endsWith(".wld.tmp", ignoreCase = true) } == true
+                            if (pendingSyncUpload) {
+                                val elapsed = now - syncSaveRequestedAt
+                                val mtimeChanged = wldFile != null && wldFile.lastModified() > syncSaveBaselineMtime
+                                val readyToUpload = !tmpSaving && (
+                                    (syncSaveSawComplete && elapsed >= 3_000L) ||
+                                        (mtimeChanged && elapsed >= 4_000L) ||
+                                        elapsed >= 25_000L
+                                    )
+                                if (readyToUpload) {
+                                    pendingSyncUpload = false
+                                    syncSaveSawComplete = false
+                                    lastCloudSyncAt = now
+                                    syncCoordinator.uploadWorldNow(sync, reason = "auto-sync") { msg, err ->
+                                        appendLine("$APP $msg", isError = err)
+                                    }
+                                }
+                            } else if (now - lastCloudSyncAt >= sync.syncIntervalMinutes * 60_000L) {
+                                syncSaveBaselineMtime = wldFile?.lastModified() ?: 0L
+                                syncSaveSawComplete = false
+                                syncSaveRequestedAt = now
+                                pendingSyncUpload = true
+                                appendLine("$APP Cloud Sync: saving world before upload…", isError = false)
+                                writeStdin("save")
+                            }
                         }
                     }
                 }
@@ -821,6 +994,7 @@ class ServerHostService : Service() {
         val proc = process ?: return
         incomingHandler.postDelayed({
             if (process === proc && proc.isAlive) {
+                stopTimedOut.set(true)
                 appendLine("$APP The server did not exit within ${STOP_TIMEOUT_MS / 1000} s; stopping its processes.", isError = true)
                 killProcessTree()
             }
@@ -856,24 +1030,30 @@ class ServerHostService : Service() {
             tunnelDetail = null
             return null
         }
-        val issues = ServerConfigValidator.validatePublicIp(server.publicIp)
-        val endpoint = server.publicIp.publicEndpoint()
+        val publicIp = server.publicIp
+        val issues = ServerConfigValidator.validatePublicIp(publicIp, server.world.port)
+        val endpoint = publicIp.publicEndpoint(server.world.port)
         if (issues.isNotEmpty() || endpoint == null) {
-            fail("Public IP configuration is incomplete or invalid. Check Server settings → Network.")
+            val reasons = PublicIpIssueText.describe(issues, publicIp, server.world.port)
+            fail("Public IP configuration is incomplete or invalid ($reasons). Check Server settings → Network.")
             return null
         }
         val targetArch = LinuxTools.targetArch(this)
-        val frpInstall = installed.firstOrNull {
+        val frpInstalls = installed.filter {
             it.component == ComponentId.FRP_CLIENT &&
                 (targetArch == null || it.architecture == targetArch.dpkgArch || it.architecture == "arm")
-        } ?: installed.firstOrNull { it.component == ComponentId.FRP_CLIENT }
+        }.ifEmpty { installed.filter { it.component == ComponentId.FRP_CLIENT } }
+        // Prefer the frpc that matches freefrp.com's frps version (see FrpcVersion).
+        val frpInstall = FrpcVersion.pick(frpInstalls.map { it.version })
+            ?.let { picked -> frpInstalls.firstOrNull { it.version == picked } }
+            ?: frpInstalls.firstOrNull()
         if (frpInstall == null) {
-            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Profile → Installations.")
+            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
             return null
         }
         val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))
         if (frpcBinary == null) {
-            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Profile → Installations.")
+            skipTunnel("frpc binary was not found in the installed frp folder, so Public IP is off for this run. Reinstall frpc in Settings → Installations.")
             return null
         }
         runCatching { RootfsPreparer.prepare(environment.rootfs) }
@@ -894,10 +1074,11 @@ class ServerHostService : Service() {
                 isError = true,
             )
         }
+        FrpcVersion.note(frpInstall.version)?.let { appendLine("$APP $it", isError = true) }
         val invocation = FrpLinuxLaunch.build(environment, frpcBinary, configDir)
         publicAddress = endpoint
         tunnelState = TunnelState.CONNECTING
-        tunnelDetail = "Connecting to ${server.publicIp.effectiveAddr()}:${server.publicIp.effectiveControlPort()}…"
+        tunnelDetail = "Connecting to ${publicIp.effectiveAddr()}:${publicIp.effectiveControlPort()}…"
         return PreparedFrpTunnel(server, endpoint, environment, configDir, invocation)
     }
 
@@ -911,7 +1092,8 @@ class ServerHostService : Service() {
     }
 
     private fun startFrpTunnel(prepared: PreparedFrpTunnel) {
-        appendLine("$APP Public IP tunnel (frpc): connecting to ${prepared.server.publicIp.effectiveAddr()}:${prepared.server.publicIp.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
+        val relay = prepared.server.publicIp
+        appendLine("$APP Public IP tunnel (frpc): connecting to ${relay.effectiveAddr()}:${relay.effectiveControlPort()} → ${prepared.endpoint}", isError = false)
         prepared.environment.tmpDir.mkdirs()
         val builder = ProcessBuilder(prepared.invocation.argv).directory(prepared.environment.tmpDir)
         builder.environment().clear()
@@ -933,37 +1115,14 @@ class ServerHostService : Service() {
         updateState(currentState, statusDetail)
 
         Thread({
+            var loggedInOnce = false
             runCatching {
                 started.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { raw ->
-                        val line = FrpLogParser.stripAnsi(raw).trim()
-                        if (line.isEmpty()) return@forEach
-                        val event = FrpLogParser.parse(line)
-                        appendLine("[frpc] $line", isError = event is FrpLogEvent.Error)
-                        when (event) {
-                            FrpLogEvent.LoggedIn -> {
-                                tunnelState = TunnelState.CONNECTING
-                                tunnelDetail = "Logged in to relay, binding port ${prepared.server.publicIp.remotePort}…"
-                                updateState(currentState, statusDetail)
-                            }
-                            FrpLogEvent.ProxyStarted -> {
-                                tunnelState = TunnelState.CONNECTED
-                                tunnelDetail = "Public IP active: ${prepared.endpoint}"
-                                appendLine("$APP Public IP active! Players can join via IP: ${prepared.endpoint}", isError = false)
-                                val nextDetail = if (currentState == ServerRunState.RUNNING) "Running · ${prepared.endpoint}" else statusDetail
-                                updateState(currentState, nextDetail)
-                                if (currentState == ServerRunState.RUNNING) {
-                                    updateNotification(activeServerName ?: "Server", "Running · ${prepared.endpoint}")
-                                }
-                            }
-                            is FrpLogEvent.Error -> {
-                                tunnelState = TunnelState.ERROR
-                                tunnelDetail = event.detail
-                                appendLine("$APP Tunnel error: ${event.detail}", isError = true)
-                                updateState(currentState, statusDetail)
-                            }
-                            null -> Unit
-                        }
+                        // One bad line must never stop this reader: frpc writes its log to this
+                        // pipe, and a pipe nobody drains blocks frpc's logging and then its tunnel.
+                        runCatching { handleFrpLine(raw, prepared, loggedInOnce) }
+                            .onSuccess { if (it) loggedInOnce = true }
                     }
                 }
             }
@@ -971,6 +1130,56 @@ class ServerHostService : Service() {
             isDaemon = true
             start()
         }
+    }
+
+    /** Handles one frpc output line. Returns true once frpc has logged in to the relay. */
+    private fun handleFrpLine(raw: String, prepared: PreparedFrpTunnel, loggedInBefore: Boolean): Boolean {
+        val line = FrpLogParser.stripAnsi(raw).trim()
+        if (line.isEmpty()) return loggedInBefore
+        val event = FrpLogParser.parse(line)
+        appendLine(
+            "[frpc] $line",
+            isError = event is FrpLogEvent.Error || event is FrpLogEvent.LocalServiceUnreachable || event is FrpLogEvent.SessionTrouble,
+        )
+        when (event) {
+            FrpLogEvent.Connecting -> if (loggedInBefore) {
+                tunnelState = TunnelState.CONNECTING
+                tunnelDetail = "Relay connection dropped; reconnecting…"
+                appendLine(
+                    "$APP Relay: the connection to ${FreeFrpRelay.LABEL} dropped and frpc is reconnecting. " +
+                        "Anyone joining or playing through the Public IP right now is cut off and must rejoin.",
+                    isError = true,
+                )
+                updateState(currentState, statusDetail)
+            }
+            FrpLogEvent.LoggedIn -> {
+                tunnelState = TunnelState.CONNECTING
+                tunnelDetail = "Logged in to relay, binding port ${prepared.server.world.port}…"
+                updateState(currentState, statusDetail)
+                return true
+            }
+            FrpLogEvent.ProxyStarted -> {
+                tunnelState = TunnelState.CONNECTED
+                tunnelDetail = "Public IP active: ${prepared.endpoint}"
+                appendLine("$APP ${FrpLinuxLaunch.startedLine(prepared.server)}", isError = false)
+                appendLine("$APP Public IP active! Players can join via IP: ${prepared.endpoint}", isError = false)
+                val nextDetail = if (currentState == ServerRunState.RUNNING) "Running · ${prepared.endpoint}" else statusDetail
+                updateState(currentState, nextDetail)
+                if (currentState == ServerRunState.RUNNING) {
+                    updateNotification(activeServerName ?: "Server", "Running · ${prepared.endpoint}")
+                }
+            }
+            is FrpLogEvent.LocalServiceUnreachable -> appendLine("$APP Relay: ${event.detail}", isError = true)
+            is FrpLogEvent.SessionTrouble -> appendLine("$APP Relay: ${event.detail}", isError = true)
+            is FrpLogEvent.Error -> {
+                tunnelState = TunnelState.ERROR
+                tunnelDetail = event.detail
+                appendLine("$APP Tunnel error: ${event.detail}", isError = true)
+                updateState(currentState, statusDetail)
+            }
+            null -> Unit
+        }
+        return loggedInBefore
     }
 
     /**
@@ -984,8 +1193,14 @@ class ServerHostService : Service() {
         when {
             address == null || tunnelState == TunnelState.OFF ->
                 appendLine("$APP Server ready. Players on the same Wi-Fi can join via IP: $local", isError = false)
-            tunnelState == TunnelState.CONNECTED ->
+            tunnelState == TunnelState.CONNECTED -> {
                 appendLine("$APP Server ready. Players can join via Public IP: $address (same Wi-Fi: $local)", isError = false)
+                appendLine(
+                    "$APP If a join through the Public IP stalls (for example on \"Receiving tile data\"), try a join on the same Wi-Fi at $local. " +
+                        "If that works, the server is fine and the relay path is the problem; the [frpc] and Relay lines here say why.",
+                    isError = false,
+                )
+            }
             tunnelState == TunnelState.CONNECTING ->
                 appendLine("$APP Server ready. Same Wi-Fi: $local. Public IP $address works once the tunnel connects.", isError = false)
             else ->
@@ -994,6 +1209,16 @@ class ServerHostService : Service() {
     }
 
     private fun stopFrpTunnel() {
+        // Ask frpc to close its relay session first (SIGTERM makes it log out), so freefrp.com
+        // frees this server's proxy name and port at once instead of after a keepalive timeout;
+        // a restart can then claim the same port. SIGKILL follows for anything still running.
+        val fPid = frpPid
+        val fProc = frpProcess
+        if (fPid != null && fProc != null && fProc.isAlive) {
+            val tree = runCatching { ProcessTree.descendants(fPid, ProcessTree.snapshot()) }.getOrDefault(emptyList())
+            tree.forEach { runCatching { android.os.Process.sendSignal(it, SIGTERM) } }
+            runCatching { fProc.waitFor(1_500, TimeUnit.MILLISECONDS) }
+        }
         killProcessWithPid(frpProcess, frpPid)
         frpProcess = null
         frpPid = null
@@ -1215,10 +1440,31 @@ class ServerHostService : Service() {
             }
         }
         if (wakeLock?.isHeld == false) wakeLock?.acquire(12 * 60 * 60 * 1000L)
+        acquireWifiLock()
     }
 
     private fun releaseWakeLock() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    }
+
+    /**
+     * Keeps Wi-Fi out of power-save while a server runs, so the radio does not batch or delay
+     * packets when the screen goes off (LAN players and the relay connection both ride on it).
+     * Needs only WAKE_LOCK, which the app already holds.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        runCatching {
+            val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
+            if (wifiLock == null) {
+                // HIGH_PERF keeps Wi-Fi out of power-save with the screen off. Android 14 deprecates
+                // it and may ignore it; LOW_LATENCY would only apply with the app in front.
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "tMLPocketHoster:Server").apply { setReferenceCounted(false) }
+            }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        }
     }
 
     private fun openSessionWriter(logsDir: File) {
@@ -1242,6 +1488,7 @@ class ServerHostService : Service() {
         const val MAX_CONSOLE_LINES = 600
         const val STOP_TIMEOUT_MS = 45_000L
         const val SIGKILL = 9
+        const val SIGTERM = 15
         const val MIB = 1024L * 1024L
         const val SHIM_DIR = "linux/tools/hide_android"
     }

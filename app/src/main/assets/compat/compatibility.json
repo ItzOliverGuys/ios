@@ -29,14 +29,13 @@
     },
     {
       "runtimeType": "mono",
-      "runtimeVersion": "6.12 (Debian 13) / 6.8 (Ubuntu 24.04)",
+      "runtimeVersion": "6.12 (Debian 13)",
       "supportPhase": null,
       "eolDate": null,
       "installableInApp": true,
-      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13 and Ubuntu 24.04). The app installs it with apt inside the Linux environment (under PRoot) while a vanilla Terraria server exists, to run TerrariaServer.exe. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages.",
+      "note": "Mono is only available as a distribution package (mono-runtime, arm64 builds exist in Debian 13). The app installs it with apt inside the Linux environment (under PRoot) while a vanilla Terraria server exists, to run TerrariaServer.exe. Upstream: Microsoft handed Mono to WineHQ in 2024; Mono 6.14.0 (March 2025) lists Linux arm64 with no testing process and ships no binary packages.",
       "sources": [
         "https://packages.debian.org/trixie/mono-runtime",
-        "https://packages.ubuntu.com/noble/mono-runtime",
         "https://www.mono-project.com/",
         "https://list.winehq.org/hyperkitty/list/wine-announce@list.winehq.org/message/EMABHOIJQFNXMMTM3YYI6UIN3AL5533P/"
       ],
@@ -60,23 +59,6 @@
         "https://packages.debian.org/trixie/mono-runtime"
       ],
       "lastVerified": "2026-12-19"
-    },
-    {
-      "distroId": "ubuntu-24.04",
-      "displayName": "Ubuntu 24.04 LTS",
-      "dotnet8Status": "Supported",
-      "dotnet8Note": "Microsoft's .NET 8 supported OS list includes Ubuntu 24.04 on Arm64.",
-      "presentPackages": ["libc6", "libgcc-s1", "libssl3t64", "libstdc++6", "zlib1g"],
-      "missingDotnetPackages": ["libicu74"],
-      "monoPackage": "mono-runtime 6.8.0.105+dfsg-3.6ubuntu2 (arm64, universe)",
-      "sources": [
-        "https://github.com/dotnet/core/blob/main/release-notes/8.0/supported-os.md",
-        "https://github.com/dotnet/core/blob/main/release-notes/8.0/linux-packages.md",
-        "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz",
-        "https://packages.ubuntu.com/noble/libicu74",
-        "https://packages.ubuntu.com/noble/mono-runtime"
-      ],
-      "lastVerified": "2026-12-19"
     }
   ],
   "entries": [
@@ -90,8 +72,7 @@
       "runtimeVersion": "8.0",
       "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net8.0, Microsoft.NETCore.App 8.0.0",
       "distros": {
-        "debian-13": "Unverified",
-        "ubuntu-24.04": "Unverified"
+        "debian-13": "Unverified"
       },
       "supportedArchs": ["arm64", "arm32", "x86_64"],
       "nativeDependencies": [
@@ -133,8 +114,7 @@
       "runtimeVersion": "8.0",
       "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net8.0, Microsoft.NETCore.App 8.0.0",
       "distros": {
-        "debian-13": "Unsupported",
-        "ubuntu-24.04": "Unsupported"
+        "debian-13": "Unsupported"
       },
       "supportedArchs": ["x86_64"],
       "nativeDependencies": [
@@ -164,8 +144,7 @@
       "runtimeVersion": "6.0",
       "runtimeDetail": "tModLoader.runtimeconfig.json: tfm net6.0, Microsoft.NETCore.App 6.0.6",
       "distros": {
-        "debian-13": "Unsupported",
-        "ubuntu-24.04": "Unsupported"
+        "debian-13": "Unsupported"
       },
       "supportedArchs": ["x86_64"],
       "nativeDependencies": [
@@ -195,8 +174,7 @@
       "runtimeVersion": "bundled (MonoKickstart)",
       "runtimeDetail": "Linux/TerrariaServer launches TerrariaServer.bin.x86_64, a Mono bundle for x86-64.",
       "distros": {
-        "debian-13": "Unsupported",
-        "ubuntu-24.04": "Unsupported"
+        "debian-13": "Unsupported"
       },
       "supportedArchs": ["x86_64"],
       "nativeDependencies": [
@@ -226,15 +204,14 @@
       "runtimeVersion": "distribution mono-runtime",
       "runtimeDetail": "Linux/TerrariaServer.exe is a managed .NET Framework 4 assembly (CLR header ILONLY, no 32-bit requirement, metadata v4.0.30319).",
       "distros": {
-        "debian-13": "Unverified",
-        "ubuntu-24.04": "Unverified"
+        "debian-13": "Unverified"
       },
       "supportedArchs": ["arm64", "arm32", "x86_64"],
       "nativeDependencies": [
         {
           "name": "mono-runtime and Mono class library packages (distribution packages)",
           "archs": ["arm64", "arm32"],
-          "note": "mono-runtime, libmono-system-runtime-serialization4.0-cil, libmono-system-data4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libmono-system-windows-forms4.0-cil, libmono-windowsbase4.0-cil: arm64 and armhf packages in Debian 13 and Ubuntu 24.04, installed by the app with apt when a Terraria server exists."
+          "note": "mono-runtime, libmono-system-runtime-serialization4.0-cil, libmono-system-data4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libmono-system-windows-forms4.0-cil, libmono-windowsbase4.0-cil: arm64 and armhf packages in Debian 13, installed by the app with apt when a Terraria server exists."
         },
         {
           "name": "Linux/lib64 native libraries (libGNS_Wrapper, libSDL3, libFNA3D, libFAudio, libssl 1.1, ...)",
@@ -248,7 +225,6 @@
       "sources": [
         "https://terraria.org/api/download/pc-dedicated-server/terraria-server-1462.zip",
         "https://packages.debian.org/trixie/mono-runtime",
-        "https://packages.ubuntu.com/noble/mono-runtime",
         "https://list.winehq.org/hyperkitty/list/wine-announce@list.winehq.org/message/EMABHOIJQFNXMMTM3YYI6UIN3AL5533P/"
       ],
       "lastVerified": "2026-12-20"

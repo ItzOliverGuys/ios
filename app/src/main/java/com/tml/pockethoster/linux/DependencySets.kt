@@ -46,18 +46,16 @@ data class DependencySet(
 }
 
 /**
- * Researched package names (2026-12-19). Debian 13 "trixie" and Ubuntu 24.04 "noble" both
- * finished the 64-bit time_t transition, so OpenSSL 3 is `libssl3t64` in both (the old name
- * `libssl3` is only a virtual package there). Every package below exists for arm64 (or `all`):
+ * Researched package names (2026-12-19). Debian 13 "trixie" finished the 64-bit time_t
+ * transition, so OpenSSL 3 is `libssl3t64` (the old name `libssl3` is only a virtual package).
+ * Every package below exists for arm64 (or `all`):
  *
- *  - .NET 8 dependency list: dotnet/core release-notes/8.0/linux-packages.md (Ubuntu 24.04:
- *    libc6 libgcc-s1 libicu74 libssl3 libstdc++6 zlib1g; Debian 12: the same plus tzdata with
- *    libicu72). Debian 13 is not listed there (it is on the 8.0 supported-os list); its ICU is
- *    libicu76. ca-certificates is needed for https (same document).
+ *  - .NET 8 dependency list: dotnet/core release-notes/8.0/linux-packages.md (Debian 12:
+ *    libc6 libgcc-s1 libicu72 libssl3 libstdc++6 zlib1g plus tzdata). Debian 13 is not listed
+ *    there (it is on the 8.0 supported-os list); its ICU is libicu76. ca-certificates is needed
+ *    for https (same document).
  *  - packages.debian.org/trixie: libicu76 76.1-4, libssl3t64 3.5.x, ca-certificates 20250419,
  *    tzdata, zlib1g, libgcc-s1 / libstdc++6 14.2.0-19, mono-runtime 6.12.0.199+dfsg-6 (arm64).
- *  - packages.ubuntu.com/noble: libicu74 74.2-1ubuntu3, libssl3t64 3.0.13, ca-certificates,
- *    tzdata, zlib1g, libgcc-s1 / libstdc++6, mono-runtime 6.8.0.105+dfsg-3.6ubuntu2 (universe).
  *
  * Only packages missing from the distribution's dpkg database are installed.
  */
@@ -99,22 +97,11 @@ object DependencySets {
             "Debian 13 is not in Microsoft's .NET 8 package list; the Debian 12 list is used with trixie's names (libicu76, libssl3t64).",
         ),
         DependencySet(
-            DependencySetId.DOTNET8, ComponentId.UBUNTU_24_04, dotnetPackages("libicu74", 74),
-            listOf(DOTNET_DOC, DOTNET_OS, "https://packages.ubuntu.com/noble/libicu74", "https://packages.ubuntu.com/noble/libssl3t64"),
-            "Microsoft's Ubuntu 24.04 list, with tzdata and ca-certificates added.",
-        ),
-        DependencySet(
             DependencySetId.MONO, ComponentId.DEBIAN_13, monoPackages("6.12"),
             listOf("https://packages.debian.org/trixie/mono-runtime", "https://packages.debian.org/trixie/libmono-system-windows-forms4.0-cil"),
             "Mono 6.12.0.199 (arm64) from Debian 13. TerrariaServer.exe 1.4.2.3 and 1.4.6.2 ran with exactly these packages " +
                 "(apt --no-install-recommends) on Debian 13 arm64; fewer was not enough (World loading needs WindowsBase, " +
                 "favorites and localization need System.Runtime.Serialization and System.Data).",
-        ),
-        DependencySet(
-            DependencySetId.MONO, ComponentId.UBUNTU_24_04, monoPackages("6.8"),
-            listOf("https://packages.ubuntu.com/noble/mono-runtime"),
-            "Mono 6.8.0.105 (arm64) from Ubuntu 24.04's universe component, same package names as Debian. Not run with Terraria " +
-                "on Ubuntu yet; new servers use Debian 13.",
         ),
     )
 
@@ -125,7 +112,6 @@ object DependencySets {
     /** The ICU major version a distribution provides, used by the ICU check. */
     fun icuMajor(distro: ComponentId): Int? = when (distro) {
         ComponentId.DEBIAN_13 -> 76
-        ComponentId.UBUNTU_24_04 -> 74
         else -> null
     }
 

@@ -456,18 +456,30 @@ class ServerRepositoryTest {
         val created = ServerRepository(filesDir).createServer(
             draft(software = ServerSoftware.TMODLOADER).copy(
                 version = "2026.10.3.1",
-                linuxEnvironment = LinuxEnvironment.UBUNTU_24_04,
+                linuxEnvironment = LinuxEnvironment.DEBIAN_13,
                 dotnetRuntime = "8.0.34",
             ),
         )
         val text = File(filesDir, "profiles/${created.id}/server.properties").readText()
-        assertTrue(text.contains("linuxEnvironment=ubuntu-24.04"))
+        assertTrue(text.contains("linuxEnvironment=debian-13"))
         assertTrue(text.contains("dotnetRuntime=8.0.34"))
         val reloaded = ServerRepository(filesDir).loadServer(created.id)!!
         assertEquals("2026.10.3.1", reloaded.version)
-        assertEquals(LinuxEnvironment.UBUNTU_24_04, reloaded.linuxEnvironment)
+        assertEquals(LinuxEnvironment.DEBIAN_13, reloaded.linuxEnvironment)
         assertEquals("8.0.34", reloaded.dotnetRuntime)
         assertEquals(created, reloaded)
+    }
+
+    @Test
+    fun savedUbuntuProfileLoadsAsDebian() {
+        val filesDir = tempFolder.newFolder("files")
+        val created = ServerRepository(filesDir).createServer(
+            draft(software = ServerSoftware.TMODLOADER).copy(linuxEnvironment = LinuxEnvironment.DEBIAN_13),
+        )
+        val file = File(filesDir, "profiles/${created.id}/server.properties")
+        file.writeText(file.readText().replace("linuxEnvironment=debian-13", "linuxEnvironment=ubuntu-24.04"))
+        val reloaded = ServerRepository(filesDir).loadServer(created.id)!!
+        assertEquals(LinuxEnvironment.DEBIAN_13, reloaded.linuxEnvironment)
     }
 
     @Test
@@ -548,9 +560,9 @@ class ServerRepositoryTest {
         repository.updateServer(server.id, draft(name = "Renamed"))
         assertEquals(3072, ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)
 
-        // Out-of-range values are clamped to 512 MB .. 16 GB.
+        // Out-of-range values are clamped to 768 MB .. 16 GB.
         assertEquals(16384, repository.setMemoryLimit(server.id, 50_000).memoryLimitMb)
-        assertEquals(512, repository.setMemoryLimit(server.id, 1).memoryLimitMb)
+        assertEquals(768, repository.setMemoryLimit(server.id, 1).memoryLimitMb)
 
         assertNull(repository.setMemoryLimit(server.id, null).memoryLimitMb)
         assertNull(ServerRepository(filesDir).loadServer(server.id)?.memoryLimitMb)

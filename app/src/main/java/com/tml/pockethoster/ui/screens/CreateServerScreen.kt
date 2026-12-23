@@ -27,7 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Button
@@ -70,14 +73,15 @@ import com.tml.pockethoster.compat.RecommendationEngine
 import com.tml.pockethoster.compat.RecommendationInput
 import com.tml.pockethoster.compat.RequiredComponent
 import com.tml.pockethoster.data.ServerRepository
-import com.tml.pockethoster.domain.FrpRelayPreset
 import com.tml.pockethoster.domain.LinuxEnvironment
 import com.tml.pockethoster.domain.PublicIpConfig
-import com.tml.pockethoster.domain.PublicIpPorts
+import com.tml.pockethoster.domain.PortInput
+import com.tml.pockethoster.domain.UnifiedPort
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.domain.TerrariaNameGenerator
 import com.tml.pockethoster.domain.ValidationIssue
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
@@ -97,6 +101,7 @@ import com.tml.pockethoster.linux.ProotAvailability
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.model.descriptionRes
 import com.tml.pockethoster.ui.model.icon
@@ -117,8 +122,9 @@ fun CreateServerScreen(
     onOpenInstallations: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val initialGeneratedName = rememberSaveable { TerrariaNameGenerator.generate() }
     var step by rememberSaveable { mutableStateOf(0) }
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialGeneratedName) }
     var software by rememberSaveable { mutableStateOf(ServerSoftware.TERRARIA) }
     // New servers always use Debian 13: the launch dialog installs it with .NET 8 and its dependencies.
     val linux = CreateServerRequirements.NEW_SERVER_LINUX
@@ -127,15 +133,14 @@ fun CreateServerScreen(
     // Preselection from the install state happens once, and never overrides a user's pick.
     var softwarePicked by rememberSaveable { mutableStateOf(false) }
     var defaultsApplied by rememberSaveable { mutableStateOf(false) }
-    var worldName by rememberSaveable { mutableStateOf("") }
+    var worldNameLinked by rememberSaveable { mutableStateOf(true) }
+    var worldName by rememberSaveable { mutableStateOf(initialGeneratedName) }
     var worldSize by rememberSaveable { mutableStateOf(WorldSize.SMALL) }
     var difficulty by rememberSaveable { mutableStateOf(WorldDifficulty.NORMAL) }
     var seed by rememberSaveable { mutableStateOf("") }
     var maxPlayersText by rememberSaveable { mutableStateOf("8") }
     var portText by rememberSaveable { mutableStateOf("7777") }
     var publicIpEnabled by rememberSaveable { mutableStateOf(false) }
-    var publicIpPreset by rememberSaveable { mutableStateOf(FrpRelayPreset.FREEFRP) }
-    var publicIpRemotePort by rememberSaveable { mutableStateOf<Int?>(null) }
     // RAM allocation: Automatic (nothing saved) until the user turns it off and picks a value.
     var memoryAutomatic by rememberSaveable { mutableStateOf(true) }
     var memoryChosenMb by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -155,8 +160,6 @@ fun CreateServerScreen(
     }
     val deviceProfile = remember(context) { DeviceProfile(Build.SUPPORTED_ABIS.toList(), readTotalRamBytes(context)) }
     val today = remember { LocalDate.now().toString() }
-    var pendingInstall by remember { mutableStateOf<RequiredComponent?>(null) }
-    var installMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         // Reads install manifests and jobs from disk (off the main thread) and keeps them fresh.
@@ -262,16 +265,13 @@ fun CreateServerScreen(
 
     fun currentPublicIpConfig(): PublicIpConfig = PublicIpConfig(
         enabled = publicIpEnabled,
-        preset = publicIpPreset,
-        serverAddr = publicIpPreset.serverAddr,
-        serverPort = publicIpPreset.serverPort,
-        authToken = publicIpPreset.authToken,
-        remotePort = publicIpRemotePort,
+        // One port: the relay's public port is the server's port.
+        remotePort = PortInput.parse(portText),
     )
 
     fun draftOrNull(): ServerDraft? {
         val maxPlayers = maxPlayersText.trim().toIntOrNull() ?: return null
-        val port = portText.trim().toIntOrNull() ?: return null
+        val port = PortInput.parse(portText) ?: return null
         return ServerDraft(
             name = name,
             software = software,
@@ -298,7 +298,7 @@ fun CreateServerScreen(
             draft != null && ServerConfigValidator.validateWorldName(draft.worldName) == null &&
                 ServerConfigValidator.validateSeed(draft.seed) == null &&
                 ServerConfigValidator.validateMaxPlayers(draft.maxPlayers) == null &&
-                ServerConfigValidator.validatePort(draft.port) == null
+                UnifiedPort.issue(draft.port, draft.publicIp) == null
         }
         else -> draftOrNull()?.let { ServerConfigValidator.validate(it).isEmpty() } == true
     }
@@ -356,8 +356,20 @@ fun CreateServerScreen(
                     0 -> {
                         BasicInfoStep(
                             name = name,
-                            onNameChange = {
-                                name = it
+                            worldNameLinked = worldNameLinked,
+                            onNameChange = { next ->
+                                name = next
+                                if (worldNameLinked) {
+                                    worldName = TerrariaNameGenerator.sanitizeForWorldName(next)
+                                }
+                                showErrors = false
+                            },
+                            onRandomizeName = {
+                                val rolled = TerrariaNameGenerator.generate(exclude = name)
+                                name = rolled
+                                if (worldNameLinked) {
+                                    worldName = rolled
+                                }
                                 showErrors = false
                             },
                             software = software,
@@ -376,9 +388,7 @@ fun CreateServerScreen(
                             recommendation = recommendation,
                             installsLoaded = installs.loaded,
                             onUseRecommended = useRecommended,
-                            onInstall = { pendingInstall = it },
                             onOpenInstallations = onOpenInstallations,
-                            message = installMessage,
                         )
                     }
                     1 -> {
@@ -394,9 +404,7 @@ fun CreateServerScreen(
                             recommendation = recommendation,
                             installsLoaded = installs.loaded,
                             onUseRecommended = useRecommended,
-                            onInstall = { pendingInstall = it },
                             onOpenInstallations = onOpenInstallations,
-                            message = installMessage,
                         )
                     }
                     2 -> MemoryStep(
@@ -407,8 +415,32 @@ fun CreateServerScreen(
                     )
                     3 -> WorldStep(
                         worldName = worldName,
-                        onWorldNameChange = {
-                            worldName = it
+                        worldNameLinked = worldNameLinked,
+                        onWorldNameLinkedChange = { linked ->
+                            worldNameLinked = linked
+                            if (linked) {
+                                val synced = TerrariaNameGenerator.sanitizeForWorldName(name)
+                                if (synced.isNotBlank()) {
+                                    worldName = synced
+                                } else if (worldName.isNotBlank()) {
+                                    name = worldName
+                                }
+                            }
+                            showErrors = false
+                        },
+                        onWorldNameChange = { next ->
+                            worldName = next
+                            if (worldNameLinked) {
+                                name = next
+                            }
+                            showErrors = false
+                        },
+                        onRandomizeWorldName = {
+                            val rolled = TerrariaNameGenerator.generate(exclude = worldName)
+                            worldName = rolled
+                            if (worldNameLinked) {
+                                name = rolled
+                            }
                             showErrors = false
                         },
                         worldSize = worldSize,
@@ -433,16 +465,11 @@ fun CreateServerScreen(
                         publicIpEnabled = publicIpEnabled,
                         onPublicIpEnabledChange = { enabled ->
                             publicIpEnabled = enabled
-                            if (enabled && publicIpRemotePort == null) {
-                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(publicIpPreset.portRange)
-                            }
-                        },
-                        publicIpPreset = publicIpPreset,
-                        onPublicIpPresetChange = { preset ->
-                            publicIpPreset = preset
-                            val rp = publicIpRemotePort
-                            if (rp == null || rp !in preset.portRange) {
-                                publicIpRemotePort = PublicIpPorts.pickNonRoundPort(preset.portRange)
+                            if (enabled) {
+                                // The one port must be one the relay opens.
+                                val current = PortInput.parse(portText)
+                                val fitted = UnifiedPort.fit(current, PublicIpConfig(enabled = true))
+                                if (fitted != current) portText = fitted.toString()
                             }
                         },
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
@@ -460,7 +487,7 @@ fun CreateServerScreen(
                         difficulty = difficulty,
                         seed = seed.trim(),
                         maxPlayers = maxPlayersText.trim().toIntOrNull() ?: 0,
-                        port = portText.trim().toIntOrNull() ?: 0,
+                        port = PortInput.parse(portText) ?: 0,
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         onEditStep = {
                             step = it
@@ -593,11 +620,6 @@ fun CreateServerScreen(
         }
     }
 
-    RecommendationInstallHost(
-        pending = pendingInstall,
-        onDone = { pendingInstall = null },
-        onResult = { message -> scope.launch { installMessage = message } },
-    )
 }
 
 /**
@@ -608,63 +630,6 @@ fun CreateServerScreen(
  * trackable in Profile → Installations. Readiness refreshes when the job finishes, because the
  * install state flow (and with it the recommendation) is re-read then.
  */
-@Composable
-private fun RecommendationInstallHost(
-    pending: RequiredComponent?,
-    onDone: () -> Unit,
-    onResult: (String) -> Unit,
-) {
-    val context = LocalContext.current.applicationContext
-    val starter = rememberInstallStarter()
-    val component = pending ?: return
-    val setId = component.dependencySet
-    val distro = component.component
-    if (setId != null && distro != null) {
-        RecommendationPackagesDialog(
-            component = component,
-            onConfirm = {
-                onDone()
-                starter.start {
-                    InstallationsController.installDependencies(context, distro, setId) { result ->
-                        onResult(
-                            when (result) {
-                                is EnqueueResult.Enqueued -> context.getString(R.string.deps_install_started, setId.title, distro.displayName)
-                                is EnqueueResult.AlreadyRunning -> "${distro.displayName} already has an install in progress"
-                                is EnqueueResult.AlreadyInstalled -> "${setId.title} are already installed"
-                                is EnqueueResult.NotInstallable -> result.reason
-                            },
-                        )
-                    }
-                }
-            },
-            onDismiss = onDone,
-        )
-        return
-    }
-    RecommendationInstallDialog(
-        component = component,
-        onConfirm = {
-            onDone()
-            val artifact = component.artifact ?: return@RecommendationInstallDialog
-            // The same path as Profile → Installations: InstallationManager via the controller.
-            starter.start {
-                InstallationsController.install(context, artifact) { result ->
-                    onResult(
-                        when (result) {
-                            is EnqueueResult.Enqueued -> context.getString(
-                                R.string.recommendation_install_started, artifact.component.displayName, artifact.version,
-                            )
-                            is EnqueueResult.AlreadyRunning -> "${artifact.component.displayName} already has an install in progress"
-                            is EnqueueResult.AlreadyInstalled -> "${artifact.component.displayName} ${artifact.version} is already installed"
-                            is EnqueueResult.NotInstallable -> result.reason
-                        },
-                    )
-                }
-            }
-        },
-        onDismiss = onDone,
-    )
-}
 
 @Composable
 private fun WizardTopBar(
@@ -790,18 +755,16 @@ internal fun issueMessage(issue: ValidationIssue): String = when (issue) {
         ServerConfigValidator.MAX_MOTD_LENGTH,
     )
     ValidationIssue.MOTD_INVALID -> stringResource(R.string.error_motd_invalid)
-    ValidationIssue.FRP_SERVER_ADDR_REQUIRED -> stringResource(R.string.error_frp_addr_required)
-    ValidationIssue.FRP_SERVER_ADDR_INVALID -> stringResource(R.string.error_frp_addr_invalid)
-    ValidationIssue.FRP_CONTROL_PORT_OUT_OF_RANGE,
-    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE,
-    -> stringResource(R.string.error_frp_port)
-    ValidationIssue.FRP_TOKEN_INVALID -> stringResource(R.string.error_frp_token_invalid)
+    ValidationIssue.FRP_REMOTE_PORT_OUT_OF_RANGE -> stringResource(R.string.error_frp_port)
+    ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> stringResource(R.string.error_port_relay_range_generic)
 }
 
 @Composable
 private fun BasicInfoStep(
     name: String,
+    worldNameLinked: Boolean,
     onNameChange: (String) -> Unit,
+    onRandomizeName: () -> Unit,
     software: ServerSoftware,
     onSoftwareChange: (ServerSoftware) -> Unit,
     installsLoaded: Boolean,
@@ -820,11 +783,28 @@ private fun BasicInfoStep(
         onValueChange = onNameChange,
         label = { Text(stringResource(R.string.field_server_name)) },
         singleLine = true,
+        trailingIcon = {
+            IconButton(onClick = onRandomizeName) {
+                Icon(
+                    imageVector = Icons.Outlined.Casino,
+                    contentDescription = "Generate random Terraria name",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
         isError = showErrors && nameIssue != null,
         supportingText = if (showErrors && nameIssue != null) {
             { ValidationMessage(issueMessage(nameIssue)) }
         } else {
-            { Text(stringResource(R.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)) }
+            {
+                Text(
+                    if (worldNameLinked) {
+                        "Synced with world name · Tap dice to roll a Terraria name"
+                    } else {
+                        stringResource(R.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)
+                    },
+                )
+            }
         },
         modifier = Modifier.fillMaxWidth(),
     )
@@ -893,7 +873,7 @@ private fun RequirementOptionCard(
     Surface(
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
@@ -1010,12 +990,16 @@ private fun VersionStep(
         )
         return
     }
-    versions.forEachIndexed { index, option ->
-        val isSelected = option == selected
+    val newest = versions.first()
+    var showAll by rememberSaveable(software) { mutableStateOf(false) }
+    // Keep the wizard short: one version card, the full list only when asked for.
+    val shown = if (showAll) versions else listOf(selected ?: newest)
+    shown.forEach { option ->
+        val isSelected = option == selected || (selected == null && option == newest)
         Surface(
             onClick = { onSelect(option) },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(UiTokens.CardRadius),
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
@@ -1041,7 +1025,7 @@ private fun VersionStep(
                             MaterialTheme.colorScheme.onSurface
                         },
                     )
-                    if (index == 0) {
+                    if (option == newest) {
                         Text(
                             text = stringResource(R.string.version_latest_installed),
                             style = MaterialTheme.typography.bodySmall,
@@ -1063,6 +1047,11 @@ private fun VersionStep(
             }
         }
     }
+    if (versions.size > 1) {
+        TextButton(onClick = { showAll = !showAll }) {
+            Text(if (showAll) "Show less" else "Change version")
+        }
+    }
 }
 
 /** Memory step: the same RAM allocation control as Server settings → Performance. */
@@ -1079,7 +1068,7 @@ private fun MemoryStep(
     )
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1098,6 +1087,7 @@ private fun MemoryStep(
                 enabled = true,
                 onAutomaticChange = onAutomaticChange,
                 onChosenChange = onChosenChange,
+                hideSliderWhenAutomatic = true,
             )
         }
     }
@@ -1106,7 +1096,10 @@ private fun MemoryStep(
 @Composable
 private fun WorldStep(
     worldName: String,
+    worldNameLinked: Boolean,
+    onWorldNameLinkedChange: (Boolean) -> Unit,
     onWorldNameChange: (String) -> Unit,
+    onRandomizeWorldName: () -> Unit,
     worldSize: WorldSize,
     onWorldSizeChange: (WorldSize) -> Unit,
     difficulty: WorldDifficulty,
@@ -1119,8 +1112,6 @@ private fun WorldStep(
     onPortChange: (String) -> Unit,
     publicIpEnabled: Boolean,
     onPublicIpEnabledChange: (Boolean) -> Unit,
-    publicIpPreset: FrpRelayPreset,
-    onPublicIpPresetChange: (FrpRelayPreset) -> Unit,
     publicIpEndpoint: String?,
     showErrors: Boolean,
 ) {
@@ -1132,12 +1123,9 @@ private fun WorldStep(
     } else {
         ServerConfigValidator.validateMaxPlayers(maxPlayers)
     }
-    val port = portText.trim().toIntOrNull()
-    val portIssue = if (port == null) {
-        ValidationIssue.PORT_OUT_OF_RANGE
-    } else {
-        ServerConfigValidator.validatePort(port)
-    }
+    val wizardPublicIp = PublicIpConfig(enabled = publicIpEnabled)
+    val portRange = UnifiedPort.allowedRange(wizardPublicIp)
+    val portIssue = UnifiedPort.issue(portText, wizardPublicIp)
 
     StepHeading(
         title = stringResource(R.string.step_world_title),
@@ -1148,148 +1136,181 @@ private fun WorldStep(
         onValueChange = onWorldNameChange,
         label = { Text(stringResource(R.string.field_world_name)) },
         singleLine = true,
+        trailingIcon = {
+            IconButton(onClick = onRandomizeWorldName) {
+                Icon(
+                    imageVector = Icons.Outlined.Casino,
+                    contentDescription = "Generate random Terraria world name",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
         isError = showErrors && worldNameIssue != null,
         supportingText = if (showErrors && worldNameIssue != null) {
             { ValidationMessage(issueMessage(worldNameIssue)) }
         } else {
-            null
+            {
+                Text(
+                    if (worldNameLinked) {
+                        "Linked to server name (edits update both)"
+                    } else {
+                        "Independent from server name"
+                    },
+                )
+            }
         },
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
-        value = seed,
-        onValueChange = onSeedChange,
-        label = { Text(stringResource(R.string.field_seed)) },
-        singleLine = true,
-        isError = showErrors && seedIssue != null,
-        supportingText = if (showErrors && seedIssue != null) {
-            { ValidationMessage(issueMessage(seedIssue)) }
-        } else {
-            null
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Text(
-        text = stringResource(R.string.world_size_label),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorldSize.entries.forEach { size ->
-            FilterChip(
-                selected = size == worldSize,
-                onClick = { onWorldSizeChange(size) },
-                label = { Text(stringResource(size.labelRes())) },
+    FilterChip(
+        selected = worldNameLinked,
+        onClick = { onWorldNameLinkedChange(!worldNameLinked) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (worldNameLinked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
             )
-        }
-    }
-    Text(
-        text = stringResource(R.string.difficulty_label),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
+        },
+        label = {
+            Text(
+                if (worldNameLinked) "Synced with server name" else "Link to server name",
+            )
+        },
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorldDifficulty.entries.chunked(2).forEach { rowItems ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowItems.forEach { option ->
-                    FilterChip(
-                        selected = option == difficulty,
-                        onClick = { onDifficultyChange(option) },
-                        label = { Text(stringResource(option.labelRes())) },
-                    )
-                }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    // A hidden field with an error must never block Next silently.
+    val advancedHasIssue = seedIssue != null || maxPlayersIssue != null || portIssue != null
+    val advancedOpen = showAdvanced || (showErrors && advancedHasIssue)
+    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+        Text(if (advancedOpen) "Hide advanced settings" else "Advanced settings")
+    }
+    if (advancedOpen) {
+        OutlinedTextField(
+            value = seed,
+            onValueChange = onSeedChange,
+            label = { Text(stringResource(R.string.field_seed)) },
+            singleLine = true,
+            isError = showErrors && seedIssue != null,
+            supportingText = if (showErrors && seedIssue != null) {
+                { ValidationMessage(issueMessage(seedIssue)) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.world_size_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WorldSize.entries.forEach { size ->
+                FilterChip(
+                    selected = size == worldSize,
+                    onClick = { onWorldSizeChange(size) },
+                    label = { Text(stringResource(size.labelRes())) },
+                )
             }
         }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(
-            value = maxPlayersText,
-            onValueChange = onMaxPlayersChange,
-            label = { Text(stringResource(R.string.max_players_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = showErrors && maxPlayersIssue != null,
-            supportingText = if (showErrors && maxPlayersIssue != null) {
-                { ValidationMessage(issueMessage(maxPlayersIssue)) }
-            } else {
-                null
-            },
-            modifier = Modifier.weight(1f),
+        Text(
+            text = stringResource(R.string.difficulty_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
         )
-        OutlinedTextField(
-            value = portText,
-            onValueChange = onPortChange,
-            label = { Text(stringResource(R.string.port_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = showErrors && portIssue != null,
-            supportingText = if (showErrors && portIssue != null) {
-                { ValidationMessage(issueMessage(portIssue)) }
-            } else {
-                null
-            },
-            modifier = Modifier.weight(1f),
-        )
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Public,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.create_public_ip_toggle),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.create_public_ip_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = publicIpEnabled,
-                    onCheckedChange = onPublicIpEnabledChange,
-                )
-            }
-            if (publicIpEnabled) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WorldDifficulty.entries.chunked(2).forEach { rowItems ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(FrpRelayPreset.FREEFRP, FrpRelayPreset.FREEFRP_NET).forEach { preset ->
+                    rowItems.forEach { option ->
                         FilterChip(
-                            selected = publicIpPreset == preset,
-                            onClick = { onPublicIpPresetChange(preset) },
-                            label = {
-                                Text(
-                                    if (preset == FrpRelayPreset.FREEFRP) "freefrp.com" else "freefrp.net",
-                                )
-                            },
+                            selected = option == difficulty,
+                            onClick = { onDifficultyChange(option) },
+                            label = { Text(stringResource(option.labelRes())) },
                         )
                     }
                 }
-                publicIpEndpoint?.let { endpoint ->
-                    Text(
-                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = maxPlayersText,
+                onValueChange = onMaxPlayersChange,
+                label = { Text(stringResource(R.string.max_players_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = showErrors && maxPlayersIssue != null,
+                supportingText = if (showErrors && maxPlayersIssue != null) {
+                    { ValidationMessage(issueMessage(maxPlayersIssue)) }
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = portText,
+                onValueChange = onPortChange,
+                label = { Text(stringResource(R.string.port_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = showErrors && portIssue != null,
+                supportingText = when {
+                    showErrors && portIssue == ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> {
+                        { ValidationMessage(stringResource(R.string.error_port_relay_range, portRange.first, portRange.last)) }
+                    }
+                    showErrors && portIssue != null -> {
+                        { ValidationMessage(issueMessage(portIssue)) }
+                    }
+                    else -> null
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.create_public_ip_toggle),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.create_public_ip_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = publicIpEnabled,
+                        onCheckedChange = onPublicIpEnabledChange,
+                    )
+                }
+                if (publicIpEnabled) {
+                    publicIpEndpoint?.let { endpoint ->
+                        Text(
+                            text = stringResource(R.string.public_ip_enabled_value, endpoint),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -1340,11 +1361,11 @@ private fun ReviewStep(
         onEdit = { onEditStep(2) },
     ) {
         val context = LocalContext.current
-        val phoneTotal = remember(context) { readTotalRamBytes(context) }
+        val phoneFree = remember(context) { readFreeRamBytes(context) }
         ReviewRow(
             stringResource(R.string.review_memory),
             memoryLimitMb?.let(MemoryAllocation::label)
-                ?: stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal))),
+                ?: stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree))),
         )
     }
     ReviewSection(
@@ -1388,7 +1409,7 @@ private fun ReviewSection(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1558,4 +1579,11 @@ private fun readTotalRamBytes(context: Context): Long? {
     val info = ActivityManager.MemoryInfo()
     activityManager.getMemoryInfo(info)
     return info.totalMem.takeIf { it > 0 }
+}
+
+private fun readFreeRamBytes(context: Context): Long? {
+    val activityManager = context.getSystemService(ActivityManager::class.java) ?: return null
+    val info = ActivityManager.MemoryInfo()
+    activityManager.getMemoryInfo(info)
+    return info.availMem.takeIf { it > 0 }
 }

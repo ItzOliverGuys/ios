@@ -341,7 +341,6 @@ class LinuxSelfTest(
         /** The os-release ID and VERSION_ID each distribution must report. */
         fun expectedOsRelease(distro: ComponentId): Pair<String, String>? = when (distro) {
             ComponentId.DEBIAN_13 -> "debian" to "13"
-            ComponentId.UBUNTU_24_04 -> "ubuntu" to "24.04"
             else -> null
         }
 

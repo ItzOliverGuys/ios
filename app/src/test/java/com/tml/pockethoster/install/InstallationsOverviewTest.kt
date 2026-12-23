@@ -25,7 +25,6 @@ class InstallationsOverviewTest {
 
     private val catalog = listOf(
         CatalogEntry(ComponentId.DEBIAN_13, listOf(artifact(ComponentId.DEBIAN_13, "13.9+20261201"))),
-        CatalogEntry(ComponentId.UBUNTU_24_04, emptyList(), error = "HTTP 503 from cdimage.ubuntu.com"),
         CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(artifact(ComponentId.DOTNET_RUNTIME, "8.0.34", "8.0", eol = true))),
         CatalogEntry(ComponentId.TERRARIA_SERVER, TerrariaSource.merge(emptyList())),
         CatalogEntry(
@@ -45,7 +44,7 @@ class InstallationsOverviewTest {
     fun sectionsAreInSpecOrder() {
         val sections = InstallationsOverview.build(catalog, emptyList(), emptyList(), ARM64_DEVICE)
         assertEquals(ComponentCategory.entries.toList(), sections.map { it.category })
-        assertEquals(listOf("debian-13", "ubuntu-24.04"), sections[0].lines.map { it.key })
+        assertEquals(listOf("debian-13"), sections[0].lines.map { it.key })
         assertEquals(listOf("dotnet-8.0"), sections[1].lines.map { it.key })
     }
 
@@ -192,9 +191,10 @@ class InstallationsOverviewTest {
 
     @Test
     fun catalogErrorsAreShownNotHidden() {
-        val ubuntu = lines()["ubuntu-24.04"]!!
-        assertTrue(ubuntu.notes.contains("Could not load versions: HTTP 503 from cdimage.ubuntu.com"))
-        assertTrue(ubuntu.actions.isEmpty())
-        assertEquals(LineStatus.UNKNOWN, lines(cat = null)["ubuntu-24.04"]!!.status)
+        val broken = listOf(CatalogEntry(ComponentId.DEBIAN_13, emptyList(), error = "HTTP 503 from deb.debian.org"))
+        val debian = lines(cat = broken)["debian-13"]!!
+        assertTrue(debian.notes.contains("Could not load versions: HTTP 503 from deb.debian.org"))
+        assertTrue(debian.actions.isEmpty())
+        assertEquals(LineStatus.UNKNOWN, lines(cat = null)["debian-13"]!!.status)
     }
 }

@@ -4,6 +4,8 @@
     <string name="home_tagline">POCKET SERVER CONSOLE</string>
 
     <string name="nav_home">Home</string>
+    <string name="nav_servers">Servers</string>
+    <string name="nav_settings">Settings</string>
     <string name="nav_console">Console</string>
     <string name="nav_mods">Mods</string>
     <string name="nav_create">Create</string>
@@ -36,7 +38,9 @@
     <string name="loading_servers">Loading servers</string>
     <string name="servers_load_failed">Stored servers could not be loaded. Try reopening the app.</string>
     <string name="servers_empty_title">No servers yet</string>
-    <string name="servers_empty_description">Tap + to create your first server profile.</string>
+    <string name="servers_empty_description">Create a Terraria or tModLoader server profile to start hosting on this phone.</string>
+    <string name="action_new_server">New</string>
+    <string name="action_create_first_server">Create server</string>
     <string name="server_type_terraria">Terraria Dedicated Server</string>
     <string name="server_type_terraria_description">Classic Terraria dedicated server for a small group of players.</string>
     <string name="server_type_tmodloader">tModLoader Dedicated Server</string>
@@ -106,8 +110,6 @@
     <string name="linux_environment_section">Linux environment</string>
     <string name="linux_debian_13">Debian 13 ARM64</string>
     <string name="linux_debian_13_description">Debian 13 (trixie) ARM64 root filesystem. Default.</string>
-    <string name="linux_ubuntu_24_04">Ubuntu 24.04 ARM64</string>
-    <string name="linux_ubuntu_24_04_description">Ubuntu 24.04 LTS (Noble) ARM64 root filesystem.</string>
     <string name="dotnet_runtime_section">.NET runtime</string>
     <string name="dotnet_runtime_8">.NET 8.0 ARM64</string>
     <string name="dotnet_runtime_8_description">Microsoft .NET 8.0 runtime (linux-arm64 / linux-arm), the version tModLoader targets.</string>
@@ -338,8 +340,8 @@
         <item quantity="other">%1$d items</item>
     </plurals>
 
-    <string name="settings_title">Profile &amp; Settings</string>
-    <string name="settings_subtitle">App preferences and profile options.</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Runtimes, appearance &amp; community</string>
     <string name="settings_empty_title">Nothing to configure yet</string>
     <string name="settings_empty_description">Profile and other app settings will be added in a later phase.</string>
 

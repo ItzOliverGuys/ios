@@ -3,14 +3,13 @@ package com.tml.pockethoster.linux
 /**
  * Target Linux/Android CPU architecture supported by PRoot and the Linux environment.
  *
- * - [ARM64]: 64-bit ARM (`arm64-v8a` Android ABI -> `arm64` Debian/Ubuntu, `linux-arm64` .NET, `linux_arm64` frp).
- * - [ARM32]: 32-bit ARM hard-float (`armeabi-v7a` Android ABI -> `armhf` Debian/Ubuntu, `linux-arm` .NET, `linux_arm_hf` frp).
+ * - [ARM64]: 64-bit ARM (`arm64-v8a` Android ABI -> `arm64` Debian, `linux-arm64` .NET, `linux_arm64` frp).
+ * - [ARM32]: 32-bit ARM hard-float (`armeabi-v7a` Android ABI -> `armhf` Debian, `linux-arm` .NET, `linux_arm_hf` frp).
  */
 enum class GuestArch(
     val androidAbi: String,
     val dpkgArch: String,
     val debianBranch: String,
-    val ubuntuArch: String,
     val dotnetRid: String,
     val frpAssetArch: String,
     val multiarchDir: String,
@@ -23,7 +22,6 @@ enum class GuestArch(
         androidAbi = "arm64-v8a",
         dpkgArch = "arm64",
         debianBranch = "dist-arm64v8",
-        ubuntuArch = "arm64",
         dotnetRid = "linux-arm64",
         frpAssetArch = "linux_arm64",
         multiarchDir = "aarch64-linux-gnu",
@@ -36,7 +34,6 @@ enum class GuestArch(
         androidAbi = "armeabi-v7a",
         dpkgArch = "armhf",
         debianBranch = "dist-arm32v7",
-        ubuntuArch = "armhf",
         dotnetRid = "linux-arm",
         frpAssetArch = "linux_arm_hf",
         multiarchDir = "arm-linux-gnueabihf",

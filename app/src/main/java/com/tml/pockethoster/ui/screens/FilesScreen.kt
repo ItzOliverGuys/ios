@@ -125,6 +125,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.ui.components.EmptyState
 import com.tml.pockethoster.ui.components.ScreenHeader
+import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
 import java.io.IOException
@@ -323,33 +324,51 @@ private fun FilesRoot(
 
     Column(
         modifier = Modifier
-            .widthIn(max = 680.dp)
+            .widthIn(max = UiTokens.MaxContentWidth)
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ScreenHeader(
-                title = stringResource(R.string.files_title),
-                subtitle = stringResource(R.string.files_subtitle),
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = {
-                migrationError = null
-                if (!ServerDocumentsProvider.openInSystemFiles(context)) {
-                    migrationError = context.getString(R.string.files_open_in_system_unavailable)
-                }
-            }) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.files_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.files_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = {
+                    migrationError = null
+                    if (!ServerDocumentsProvider.openInSystemFiles(context)) {
+                        migrationError = context.getString(R.string.files_open_in_system_unavailable)
+                    }
+                },
+                modifier = Modifier.size(38.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.FolderOpen,
                     contentDescription = stringResource(R.string.files_open_in_system),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = { refreshKey += 1 }) {
+            IconButton(
+                onClick = { refreshKey += 1 },
+                modifier = Modifier.size(38.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = stringResource(R.string.files_refresh),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -379,8 +398,6 @@ private fun FilesRoot(
             placeholder = stringResource(R.string.files_search_servers_placeholder),
             onQueryChange = { query = it },
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        Breadcrumbs(labels = emptyList(), onHome = {}, onNavigate = {})
         Spacer(modifier = Modifier.height(10.dp))
         when {
             servers == null -> FilesLoading(modifier = Modifier.weight(1f))
@@ -1482,7 +1499,7 @@ private fun FilesSearchBar(
         onValueChange = onQueryChange,
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
             Icon(

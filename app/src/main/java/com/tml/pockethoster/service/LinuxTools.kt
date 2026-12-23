@@ -62,6 +62,13 @@ object LinuxTools {
         info.totalMem.takeIf { it > 0 }
     }.getOrNull()
 
+    /** RAM the phone can hand out right now (Android's available figure), or null when unknown. */
+    fun freeRam(context: Context): Long? = runCatching {
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+        info.availMem.takeIf { it > 0 }
+    }.getOrNull()
+
     fun rootfs(context: Context, distro: ComponentId): File =
         InstallLayout(context.applicationContext.filesDir).installDir(distro, "")
 

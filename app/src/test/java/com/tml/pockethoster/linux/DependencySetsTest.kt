@@ -9,20 +9,16 @@ import org.junit.Test
 
 class DependencySetsTest {
     @Test
-    fun debianAndUbuntuHaveDotnetAndMonoProfiles() {
-        listOf(ComponentId.DEBIAN_13, ComponentId.UBUNTU_24_04).forEach { d ->
-            assertNotNull(DependencySets.get(d, DependencySetId.DOTNET8))
-            assertNotNull(DependencySets.get(d, DependencySetId.MONO))
-            assertEquals(2, DependencySets.forDistro(d).size)
-        }
+    fun debianHasDotnetAndMonoProfiles() {
+        assertNotNull(DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.DOTNET8))
+        assertNotNull(DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.MONO))
+        assertEquals(2, DependencySets.forDistro(ComponentId.DEBIAN_13).size)
     }
 
     @Test
     fun icuPackageMatchesDistro() {
         assertTrue("libicu76" in DependencySets.get(ComponentId.DEBIAN_13, DependencySetId.DOTNET8)!!.packageNames)
-        assertTrue("libicu74" in DependencySets.get(ComponentId.UBUNTU_24_04, DependencySetId.DOTNET8)!!.packageNames)
         assertEquals(76, DependencySets.icuMajor(ComponentId.DEBIAN_13))
-        assertEquals(74, DependencySets.icuMajor(ComponentId.UBUNTU_24_04))
         assertNull(DependencySets.icuMajor(ComponentId.DOTNET_RUNTIME))
     }
 
@@ -36,7 +32,7 @@ class DependencySetsTest {
 
     @Test
     fun monoProfileHasWhatTerrariaServerExeLoads() {
-        listOf(ComponentId.DEBIAN_13, ComponentId.UBUNTU_24_04).forEach { d ->
+        listOf(ComponentId.DEBIAN_13).forEach { d ->
             val names = DependencySets.get(d, DependencySetId.MONO)!!.packageNames
             assertEquals(
                 listOf(

@@ -42,17 +42,14 @@ fun WorldDifficulty.labelRes(): Int = when (this) {
 
 fun LinuxEnvironment.labelRes(): Int = when (this) {
     LinuxEnvironment.DEBIAN_13 -> R.string.linux_debian_13
-    LinuxEnvironment.UBUNTU_24_04 -> R.string.linux_ubuntu_24_04
 }
 
 fun LinuxEnvironment.descriptionRes(): Int = when (this) {
     LinuxEnvironment.DEBIAN_13 -> R.string.linux_debian_13_description
-    LinuxEnvironment.UBUNTU_24_04 -> R.string.linux_ubuntu_24_04_description
 }
 
 fun LinuxEnvironment.icon(): ImageVector = when (this) {
     LinuxEnvironment.DEBIAN_13 -> Icons.Outlined.Terminal
-    LinuxEnvironment.UBUNTU_24_04 -> Icons.Outlined.DeveloperBoard
 }
 
 /** Short software name for cards and summaries: "tModLoader", "Terraria". */

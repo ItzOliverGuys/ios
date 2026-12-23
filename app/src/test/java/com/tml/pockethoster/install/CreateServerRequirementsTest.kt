@@ -27,7 +27,6 @@ class CreateServerRequirementsTest {
 
     private val tml = installed(ComponentId.TMODLOADER_SERVER, "2026.10.3.1")
     private val debian = installed(ComponentId.DEBIAN_13, "13.9+20261201")
-    private val ubuntu = installed(ComponentId.UBUNTU_24_04, "24.04.5")
     private val dotnet8 = installed(ComponentId.DOTNET_RUNTIME, "8.0.34", channel = "8.0")
     private val everything = listOf(tml, debian, dotnet8)
 

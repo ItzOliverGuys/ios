@@ -12,7 +12,7 @@ import java.nio.file.LinkOption
  * for running as PRoot's fake root:
  *
  *  1. `/etc/resolv.conf` replaced by a plain file with public name servers
- *     (`write_resolv_conf`: nameserver 8.8.8.8 / 8.8.4.4). Ubuntu ships it as a symlink into
+ *     (`write_resolv_conf`: nameserver 8.8.8.8 / 8.8.4.4). Images may ship it as a symlink into
  *     /run/systemd, which does not exist without systemd, so DNS would fail.
  *  2. `/etc/hosts` written with localhost entries (`write_hosts`; some images ship a symlink).
  *  3. `/tmp` present (it is bound to an app cache folder) and `/root` present (HOME).

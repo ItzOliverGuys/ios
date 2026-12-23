@@ -12,7 +12,7 @@ import java.util.Properties
  *
  * ```
  * filesDir/
- * ├── linux/distros/{debian-13,ubuntu-24.04}/   one root filesystem per distribution
+ * ├── linux/distros/debian-13/                the root filesystem (Installations)
  * ├── runtimes/dotnet/<version>/                 shared .NET runtimes, usable by either distro
  * ├── software/{terraria,tmodloader}/<version>/  server software
  * ├── downloads/temporary/                       .part files and extraction staging
