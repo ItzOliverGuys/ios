@@ -106,6 +106,8 @@ jobs:
           # Servers live in Documents/tML Pocket Hoster; the Files app shows it only with these keys.
           /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
           /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' ipa/Payload/PocketHoster.app/Info.plist | grep -q true
+          # Background hosting keeps the server alive with background audio (IosBackgroundHosting).
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' ipa/Payload/PocketHoster.app/Info.plist | grep -q audio
           ! find ipa/Payload -iname 'Terraria*' -o -iname 'FNA*' | grep .
           # The interpreter needs the AOT-compiled CoreLib on iPhone; it must be in Frameworks/ (signed when sideloaded).
           test -f ipa/Payload/PocketHoster.app/Frameworks/System.Private.CoreLib.dll.dylib

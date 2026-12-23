@@ -28,10 +28,7 @@ import platform.posix.fflush
 import platform.posix.fopen
 import platform.posix.fputs
 import platform.posix.sleep
-import platform.UIKit.UIApplication
 import platform.darwin.DISPATCH_TIME_NOW
-import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
@@ -99,6 +96,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         NativeCrashLog.setConsoleSink { text ->
             appendLine(EngineConsoleLine(now(), text, true, _state.value.serverId ?: EngineConsoleLine.ALL_SERVERS))
         }
+        // Background hosting (silent audio, notification, background tasks; see IosBackgroundHosting).
+        IosBackgroundHosting.setLineSink { text, isError -> appLine(text, isError = isError) }
     }
 
     override fun availability(): EngineAvailability = when {
@@ -233,7 +232,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         }
         val heapMb = (server.memoryLimitMb ?: DEFAULT_HEAP_MB).coerceIn(MIN_HEAP_MB, MAX_HEAP_MB)
         _state.value = EngineState(EngineRunState.STARTING, server.id, server.name, "Starting…")
-        keepAwake(true)
+        IosBackgroundHosting.serverStarted(server.id, server.name)
 
         // Native stderr (Mono's own log, the runtime setup) goes to this server's console from now on.
         val captureError = NativeStderr.install()
@@ -266,7 +265,11 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             scope = scope,
         )
         appLine("Wrote serverconfig.txt; console log: ${visiblePath(logPath)}", scope = scope)
-        appLine("Keep Pocket Hoster open while hosting: iOS pauses apps in the background or when the screen locks (auto-lock is off while a server runs).", scope = scope)
+        appLine(
+            "The server keeps running in the background and when the screen locks (background audio; a notification shows while it runs), " +
+                "unless iOS stops the app (low memory, or swiping it away in the app switcher). Auto-lock is off while the app is open.",
+            scope = scope,
+        )
         if (rotated != null) appLine(rotated, scope = scope)
         if (captureError != null) appLine("Native runtime output is not captured: $captureError", isError = true, scope = scope)
         appLine(
@@ -368,7 +371,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             if (code == 0 && DarwinFs.exists(worldFile)) {
                 appLine("World saved: ${visiblePath(worldFile)} (${megabytes(DarwinFs.size(worldFile) ?: 0L)} MB)", scope = scope)
             }
-            keepAwake(false)
+            IosBackgroundHosting.serverStopped(server.id)
             _state.update {
                 it.copy(
                     runState = if (code == 0) EngineRunState.STOPPED else EngineRunState.ERROR,
@@ -386,6 +389,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         val scope = _state.value.serverId
         if (!pipe.writeText(TerrariaConsoleText.EXIT_COMMAND + "\n")) return EngineResult.Failed("The server's console is closed.")
         _state.update { it.copy(runState = EngineRunState.STOPPING, detail = "Saving the world and stopping…") }
+        // The world save must finish even if iOS takes the background audio away meanwhile.
+        IosBackgroundHosting.beginSaveTask()
         appLine("Sent '${TerrariaConsoleText.EXIT_COMMAND}': Terraria saves the world, then stops.", scope = scope)
         val run = runNumber.value
         if (runIsTml.value == 1) watchTmlQuietStop(run, scope)
@@ -394,7 +399,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             if (runNumber.value == run && _state.value.runState == EngineRunState.STOPPING) {
                 appLine(
                     "Still stopping after $STOP_WARNING_SECONDS s: saving a big world is slow in interpreter mode. " +
-                        "Keep the app open until it says the server ended.",
+                        "It keeps saving in the background; wait until it says the server ended.",
                     scope = scope,
                 )
             }
@@ -426,7 +431,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                         scope = scope,
                     )
                     stdin.value = null
-                    keepAwake(false)
+                    scope?.let { IosBackgroundHosting.serverStopped(it) }
                     _state.update { it.copy(runState = EngineRunState.STOPPED, detail = "Stopped (restart the app to run tModLoader again)", lastExitCode = 0) }
                     closeLog()
                     return@startThread
@@ -496,20 +501,6 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
 
     private fun closeLog() = withLogLock {
         log.getAndSet(null)?.let { fclose(it) }
-    }
-
-    /**
-     * iOS pauses an app soon after the screen locks or another app opens, which freezes the server
-     * (players stall while joining). While a server runs the screen is kept from auto-locking.
-     */
-    private fun keepAwake(on: Boolean) {
-        dispatch_async(dispatch_get_main_queue()) {
-            try {
-                UIApplication.sharedApplication.idleTimerDisabled = on
-            } catch (e: Throwable) {
-                NativeCrashLog.record("Keeping the screen awake", e)
-            }
-        }
     }
 
     private fun nowMs(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
