@@ -152,7 +152,7 @@ class IosTerrariaPackageInstaller(private val paths: DarwinPaths) {
         return reply.body
     }
 
-    private fun inflateRaw(name: String, packed: ByteArray, expected: Long): ByteArray {
+    internal fun inflateRaw(name: String, packed: ByteArray, expected: Long): ByteArray {
         if (expected > Int.MAX_VALUE) throw InstallException("$name is too large")
         val out = ByteArray(expected.toInt())
         if (expected == 0L) return out
@@ -188,7 +188,7 @@ class IosTerrariaPackageInstaller(private val paths: DarwinPaths) {
         return out
     }
 
-    private fun crc32Of(data: ByteArray): Long {
+    internal fun crc32Of(data: ByteArray): Long {
         if (data.isEmpty()) return 0L
         return data.usePinned { crc32(0u, it.addressOf(0).reinterpret(), data.size.convert()).toLong() }
     }

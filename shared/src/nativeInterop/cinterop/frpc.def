@@ -1,0 +1,47 @@
+# Bindings to the in-app frpc library (native/frpc-ios, Go c-archive built in CI and force-loaded into
+# the Shared framework). The functions are looked up at run time with dlsym, so a build without the
+# library (a local build with no Go toolchain) still links and the app says the tunnel is missing.
+package = com.tml.pockethoster.frpc.native
+compilerOpts = -std=gnu11
+
+---
+
+#include <dlfcn.h>
+#include <stddef.h>
+
+typedef int (*tph_frpc_start_fn)(char *);
+typedef void (*tph_frpc_stop_fn)(void);
+typedef int (*tph_frpc_state_fn)(void);
+typedef char *(*tph_frpc_str_fn)(void);
+
+static void *tph_frpc_sym(const char *name) { return dlsym(RTLD_DEFAULT, name); }
+
+/** 1 when the frpc library is linked into this build. */
+static int tph_frpc_available(void) { return tph_frpc_sym("tph_frpc_start") != NULL ? 1 : 0; }
+
+/** Starts frpc with the TOML file at [path]; 0 on success, -1 on error, -2 when not in this build. */
+static int tph_frpc_call_start(const char *path) {
+    tph_frpc_start_fn f = (tph_frpc_start_fn)tph_frpc_sym("tph_frpc_start");
+    return f != NULL ? f((char *)path) : -2;
+}
+
+static void tph_frpc_call_stop(void) {
+    tph_frpc_stop_fn f = (tph_frpc_stop_fn)tph_frpc_sym("tph_frpc_stop");
+    if (f != NULL) f();
+}
+
+/** 0 stopped, 1 running, 2 ended on its own, -2 not in this build. */
+static int tph_frpc_call_state(void) {
+    tph_frpc_state_fn f = (tph_frpc_state_fn)tph_frpc_sym("tph_frpc_state");
+    return f != NULL ? f() : -2;
+}
+
+static const char *tph_frpc_call_last_error(void) {
+    tph_frpc_str_fn f = (tph_frpc_str_fn)tph_frpc_sym("tph_frpc_last_error");
+    return f != NULL ? f() : "frpc is not part of this build";
+}
+
+static const char *tph_frpc_call_version(void) {
+    tph_frpc_str_fn f = (tph_frpc_str_fn)tph_frpc_sym("tph_frpc_version");
+    return f != NULL ? f() : "";
+}

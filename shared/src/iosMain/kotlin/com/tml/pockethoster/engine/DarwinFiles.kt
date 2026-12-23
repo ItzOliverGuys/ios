@@ -59,6 +59,16 @@ class DarwinPaths(
     /** `Documents/tML Pocket Hoster`: holds `servers/`, the only tree the user sees. */
     val serversRoot: String get() = "${documentsDir ?: dataDir}/${ServerStorageLayout.APP_DIR_NAME}"
 
+    /** The user's tModLoader release (unpacked), visible in the Files app next to `servers/`. */
+    val tmlDir: String get() = "$serversRoot/tModLoader"
+    val tmlDll: String get() = "$tmlDir/tModLoader.dll"
+
+    /** A tModLoader.zip the user dropped in (Files app); unpacked into [tmlDir] on install. */
+    val tmlImportZip: String get() = "$serversRoot/tModLoader.zip"
+
+    /** The JIT-less tModLoader copies the bootstrap writes (never shown to the user). */
+    val cacheDir: String get() = "$dataDir/cache"
+
     /** Fatal-signal crash log, visible in the Files app next to `servers/`. */
     val crashLogFile: String get() = "$serversRoot/crash.log"
 
