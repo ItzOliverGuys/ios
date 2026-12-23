@@ -6,6 +6,7 @@
     <string name="ss_group_server">SERVER</string>
     <string name="ss_stat_version">VERSION</string>
     <string name="ss_stat_memory">MEMORY</string>
+    <string name="ss_stat_memory_live">MEMORY NOW</string>
     <string name="ss_stat_max_players">MAX PLAYERS</string>
     <string name="ss_memory_auto">Auto · %1$s</string>
     <string name="ss_row_gameplay">Gameplay</string>

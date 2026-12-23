@@ -4,16 +4,16 @@ package com.tml.pockethoster.linux
  * The RAM a server's .NET runtime may use (its `DOTNET_GCHeapHardLimit`), chosen per server in
  * Server settings → RAM allocation. Pure, so the clamping and the slider steps are unit-tested.
  *
- * - Automatic (no value saved): half of the device's RAM rounded down to 256 MiB, kept between
- *   768 MiB and 4 GiB (2 GiB when the RAM is unknown). Under PRoot on Android the GC needs a hard
- *   limit or its first reservation fails (0x8007000E).
- * - A chosen value: 512 MiB to 16 GiB, a fixed range that does not depend on the phone, in steps
+ * - Automatic (no value saved): half of the phone's RAM that is free right now, rounded down to
+ *   256 MiB, kept between 768 MiB and 4 GiB (2 GiB when the free RAM is unknown). Under PRoot on
+ *   Android the GC needs a hard limit or its first reservation fails (0x8007000E).
+ * - A chosen value: 768 MiB to 16 GiB, a fixed range that does not depend on the phone, in steps
  *   of 256 MiB up to 4 GiB and 512 MiB above. A value above ~70 % of the phone's RAM is allowed
  *   but warned about, and more strongly when it exceeds the phone's RAM.
  */
 object MemoryAllocation {
     const val MIB = 1024L * 1024
-    const val MIN_MB = 512
+    const val MIN_MB = 768
     const val MAX_MB = 16 * 1024
     const val FINE_STEP_MB = 256
     const val COARSE_STEP_MB = 512
@@ -85,11 +85,11 @@ object MemoryAllocation {
         list
     }
 
-    /** The automatic limit for a phone with [totalRamBytes] of RAM (null when unknown). */
-    fun automaticMb(totalRamBytes: Long?, is32Bit: Boolean = false): Int {
+    /** The automatic limit for a phone with [freeRamBytes] of RAM free now (null when unknown). */
+    fun automaticMb(freeRamBytes: Long?, is32Bit: Boolean = false): Int {
         val maxMb = if (is32Bit) AUTO_MAX_32BIT_MB else AUTO_MAX_MB
-        val total = totalRamBytes?.takeIf { it > 0 } ?: return minOf(AUTO_UNKNOWN_RAM_MB, maxMb)
-        val halfMb = total / 2 / MIB
+        val free = freeRamBytes?.takeIf { it > 0 } ?: return minOf(AUTO_UNKNOWN_RAM_MB, maxMb)
+        val halfMb = free / 2 / MIB
         val rounded = (halfMb / FINE_STEP_MB) * FINE_STEP_MB
         return rounded.coerceIn(AUTO_MIN_MB.toLong(), maxMb.toLong()).toInt()
     }
@@ -103,9 +103,9 @@ object MemoryAllocation {
     /** The slider position of [mb] (after clamping). */
     fun indexOf(mb: Int): Int = options.indexOf(clamp(mb)).coerceAtLeast(0)
 
-    /** The limit a run uses: the chosen value (clamped), or the automatic one. */
-    fun effectiveMb(chosenMb: Int?, totalRamBytes: Long?, is32Bit: Boolean = false): Int =
-        chosenMb?.let(::clamp) ?: automaticMb(totalRamBytes, is32Bit = is32Bit)
+    /** The limit a run uses: the chosen value (clamped), or the automatic one from [freeRamBytes]. */
+    fun effectiveMb(chosenMb: Int?, freeRamBytes: Long?, is32Bit: Boolean = false): Int =
+        chosenMb?.let(::clamp) ?: automaticMb(freeRamBytes, is32Bit = is32Bit)
 
     /** `DOTNET_GCHeapHardLimit` for [mb], as the hex string .NET expects. */
     fun hex(mb: Int): String = "0x" + java.lang.Long.toHexString(mb.toLong() * MIB)

@@ -110,8 +110,6 @@
     <string name="linux_environment_section">Linux environment</string>
     <string name="linux_debian_13">Debian 13 ARM64</string>
     <string name="linux_debian_13_description">Debian 13 (trixie) ARM64 root filesystem. Default.</string>
-    <string name="linux_ubuntu_24_04">Ubuntu 24.04 ARM64</string>
-    <string name="linux_ubuntu_24_04_description">Ubuntu 24.04 LTS (Noble) ARM64 root filesystem.</string>
     <string name="dotnet_runtime_section">.NET runtime</string>
     <string name="dotnet_runtime_8">.NET 8.0 ARM64</string>
     <string name="dotnet_runtime_8_description">Microsoft .NET 8.0 runtime (linux-arm64 / linux-arm), the version tModLoader targets.</string>

@@ -94,44 +94,6 @@ object DebianSource : DebianCatalogSource(GuestArch.ARM64) {
     fun forArch(arch: GuestArch): CatalogSource = if (arch == GuestArch.ARM64) this else DebianCatalogSource(arch)
 }
 
-/** Ubuntu Base 24.04 for [targetArch] from cdimage.ubuntu.com, checked against its SHA256SUMS. */
-open class UbuntuCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : CatalogSource {
-    override val component = ComponentId.UBUNTU_24_04
-
-    override fun fetch(http: HttpClient): List<RemoteArtifact> {
-        val sums = http.getText(BASE + "SHA256SUMS")
-        return parseSums(sums, targetArch).map { it.copy(sizeBytes = http.contentLength(it.url)) }
-    }
-
-    /** All point releases for [arch] listed in SHA256SUMS, newest first. */
-    fun parseSums(text: String, arch: GuestArch = targetArch): List<RemoteArtifact> {
-        val line = Regex("""^([0-9a-f]{64}) [ *]?(ubuntu-base-(24\.04(?:\.\d+)?)-base-${Regex.escape(arch.ubuntuArch)}\.tar\.gz)$""")
-        return text.lineSequence().mapNotNull { line.matchEntire(it.trim()) }.map { m ->
-            RemoteArtifact(
-                component = component,
-                version = m.groupValues[3],
-                architecture = arch.dpkgArch,
-                url = BASE + m.groupValues[2],
-                sizeBytes = null,
-                checksum = Checksum.parse(ChecksumAlgorithm.SHA256, m.groupValues[1]),
-                format = ArchiveFormat.TAR_GZ,
-                sourceName = "cdimage.ubuntu.com (Ubuntu Base)",
-                sourcePage = BASE,
-            )
-        }.toList().sortedWith { a, b -> VersionOrder.compare(b.version, a.version) }
-    }
-
-    companion object {
-        const val BASE = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/"
-    }
-}
-
-object UbuntuSource : UbuntuCatalogSource(GuestArch.ARM64) {
-    const val BASE = UbuntuCatalogSource.BASE
-
-    fun forArch(arch: GuestArch): CatalogSource = if (arch == GuestArch.ARM64) this else UbuntuCatalogSource(arch)
-}
-
 /**
  * .NET runtime (Microsoft.NETCore.App) for [targetArch] from Microsoft's release metadata, with
  * the SHA-512 it publishes. Only channels tModLoader uses are offered: 8.0 (current tModLoader).
@@ -364,7 +326,6 @@ object FrpSource : FrpCatalogSource(GuestArch.ARM64) {
 object Catalog {
     fun sourcesFor(arch: GuestArch = GuestArch.ARM64): List<CatalogSource> = listOf(
         DebianSource.forArch(arch),
-        UbuntuSource.forArch(arch),
         DotnetSource.forArch(arch),
         TerrariaSource,
         TModLoaderSource,

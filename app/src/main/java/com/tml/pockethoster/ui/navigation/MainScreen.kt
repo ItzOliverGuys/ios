@@ -781,7 +781,9 @@ fun MainScreen(
                                     hasTerrariaInstalled = installs.installed.any { it.component == ComponentId.TERRARIA_SERVER },
                                 )
                                 when (after) {
-                                    AfterCreate.COPY_TMODLOADER, AfterCreate.COPY_TERRARIA -> ServerCopyController.start(context, created)
+                                    // The server files are copied on first Start (the service does it
+                                    // when they are missing), so creating a server stays instant.
+                                    AfterCreate.COPY_TMODLOADER, AfterCreate.COPY_TERRARIA -> Unit
                                     AfterCreate.TMODLOADER_MISSING -> {
                                         missingSetupPrompt = context.getString(R.string.tml_missing_title) to context.getString(R.string.tml_missing_body)
                                     }
@@ -831,6 +833,7 @@ fun MainScreen(
                         onOpenCloudSync = { showCloudSync = true },
                         initialOpenCloudSync = openSettingsOnSync,
                         isServerRunningLocally = anyServerActive && runStatus.activeServerId == settingsServerId,
+                        liveRamBytes = if (runStatus.activeServerId == settingsServerId) runStatus.rssBytes else 0L,
                         syncRefreshTick = syncRefreshTick,
                         onSyncStateChanged = {
                             syncRefreshTick++

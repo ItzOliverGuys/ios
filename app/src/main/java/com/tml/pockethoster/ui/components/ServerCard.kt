@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
@@ -65,6 +66,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ServerTelemetry
+import com.tml.pockethoster.service.ServerAddress
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.sync.ServerSyncLink
@@ -267,39 +269,50 @@ fun ServerCard(
                 )
             }
 
-            val publicEndpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
-            if (publicEndpoint != null) {
+            // One address per server: the live tunnel one while running, else the configured
+            // public one; the LAN address is shown while the server actually runs.
+            val endpoint = ServerAddress.of(server, activeRunStatus)
+            val showEndpoint = endpoint.kind != ServerAddress.Kind.LAN ||
+                runState == ServerRunState.RUNNING || runState == ServerRunState.STARTING
+            if (showEndpoint) {
                 val context = LocalContext.current
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Public IP", publicEndpoint))
+                        cm?.setPrimaryClip(ClipData.newPlainText("Server address", endpoint.text))
                         Toast.makeText(
                             context,
-                            context.getString(R.string.ss_public_ip_copied, publicEndpoint),
+                            context.getString(R.string.ss_public_ip_copied, endpoint.text),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (endpoint.isLive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        },
+                    ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Public,
+                            imageVector = if (endpoint.kind == ServerAddress.Kind.LAN) Icons.Outlined.Lan else Icons.Outlined.Public,
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (endpoint.isLive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = publicEndpoint,
+                            text = endpoint.text,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (endpoint.isLive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),

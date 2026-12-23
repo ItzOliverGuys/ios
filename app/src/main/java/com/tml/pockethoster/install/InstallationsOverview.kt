@@ -113,7 +113,7 @@ object InstallationsOverview {
         fun entry(c: ComponentId) = catalog?.firstOrNull { it.component == c }
         val lines = mutableListOf<InstallationLine>()
 
-        for (c in listOf(ComponentId.DEBIAN_13, ComponentId.UBUNTU_24_04)) {
+        for (c in ComponentId.entries.filter { it.category == ComponentCategory.LINUX_DISTRIBUTION }) {
             val e = entry(c)
             lines += line(c.id, c, c.displayName, e?.artifacts.orEmpty(), installed.filter { it.component == c }, jobs.filter { it.component == c }, device, catalog == null, e?.error)
         }

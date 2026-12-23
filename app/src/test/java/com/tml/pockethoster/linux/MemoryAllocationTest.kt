@@ -9,11 +9,11 @@ class MemoryAllocationTest {
     private val gib = 1024 * mib
 
     @Test
-    fun optionsRunFrom512MbTo16GbIn256ThenIn512Steps() {
+    fun optionsRunFrom768MbTo16GbIn256ThenIn512Steps() {
         val o = MemoryAllocation.options
-        assertEquals(512, o.first())
+        assertEquals(768, o.first())
         assertEquals(16 * 1024, o.last())
-        assertEquals(listOf(512, 768, 1024, 1280), o.take(4))
+        assertEquals(listOf(768, 1024, 1280, 1536), o.take(4))
         assertTrue(4096 in o)
         assertEquals(4608, o[o.indexOf(4096) + 1])
         o.zipWithNext().forEach { (a, b) -> assertEquals(if (a < 4096) 256 else 512, b - a) }
@@ -22,9 +22,9 @@ class MemoryAllocationTest {
 
     @Test
     fun clampKeepsTheFixedRangeAndSnapsToSteps() {
-        assertEquals(512, MemoryAllocation.clamp(0))
-        assertEquals(512, MemoryAllocation.clamp(-5))
-        assertEquals(512, MemoryAllocation.clamp(600))
+        assertEquals(768, MemoryAllocation.clamp(0))
+        assertEquals(768, MemoryAllocation.clamp(-5))
+        assertEquals(768, MemoryAllocation.clamp(600))
         assertEquals(768, MemoryAllocation.clamp(700))
         assertEquals(2048, MemoryAllocation.clamp(2048))
         assertEquals(4096, MemoryAllocation.clamp(4200))
@@ -35,7 +35,7 @@ class MemoryAllocationTest {
     }
 
     @Test
-    fun automaticIsHalfOfRamBetween768MbAnd4Gb() {
+    fun automaticIsHalfOfFreeRamBetween768MbAnd4Gb() {
         assertEquals(2048, MemoryAllocation.automaticMb(4 * gib))
         assertEquals(1792, MemoryAllocation.automaticMb(3_865_470_566L))
         assertEquals(3072, MemoryAllocation.automaticMb(6 * gib))
@@ -60,7 +60,7 @@ class MemoryAllocationTest {
         assertEquals(1024, MemoryAllocation.effectiveMb(1024, 6 * gib))
         // Above the phone's RAM is allowed (warned about in the screen).
         assertEquals(16384, MemoryAllocation.effectiveMb(16384, 4 * gib))
-        assertEquals(512, MemoryAllocation.effectiveMb(100, 4 * gib))
+        assertEquals(768, MemoryAllocation.effectiveMb(100, 4 * gib))
     }
 
     @Test

@@ -160,8 +160,6 @@ fun CreateServerScreen(
     }
     val deviceProfile = remember(context) { DeviceProfile(Build.SUPPORTED_ABIS.toList(), readTotalRamBytes(context)) }
     val today = remember { LocalDate.now().toString() }
-    var pendingInstall by remember { mutableStateOf<RequiredComponent?>(null) }
-    var installMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         // Reads install manifests and jobs from disk (off the main thread) and keeps them fresh.
@@ -390,9 +388,7 @@ fun CreateServerScreen(
                             recommendation = recommendation,
                             installsLoaded = installs.loaded,
                             onUseRecommended = useRecommended,
-                            onInstall = { pendingInstall = it },
                             onOpenInstallations = onOpenInstallations,
-                            message = installMessage,
                         )
                     }
                     1 -> {
@@ -408,9 +404,7 @@ fun CreateServerScreen(
                             recommendation = recommendation,
                             installsLoaded = installs.loaded,
                             onUseRecommended = useRecommended,
-                            onInstall = { pendingInstall = it },
                             onOpenInstallations = onOpenInstallations,
-                            message = installMessage,
                         )
                     }
                     2 -> MemoryStep(
@@ -626,11 +620,6 @@ fun CreateServerScreen(
         }
     }
 
-    RecommendationInstallHost(
-        pending = pendingInstall,
-        onDone = { pendingInstall = null },
-        onResult = { message -> scope.launch { installMessage = message } },
-    )
 }
 
 /**
@@ -641,63 +630,6 @@ fun CreateServerScreen(
  * trackable in Profile → Installations. Readiness refreshes when the job finishes, because the
  * install state flow (and with it the recommendation) is re-read then.
  */
-@Composable
-private fun RecommendationInstallHost(
-    pending: RequiredComponent?,
-    onDone: () -> Unit,
-    onResult: (String) -> Unit,
-) {
-    val context = LocalContext.current.applicationContext
-    val starter = rememberInstallStarter()
-    val component = pending ?: return
-    val setId = component.dependencySet
-    val distro = component.component
-    if (setId != null && distro != null) {
-        RecommendationPackagesDialog(
-            component = component,
-            onConfirm = {
-                onDone()
-                starter.start {
-                    InstallationsController.installDependencies(context, distro, setId) { result ->
-                        onResult(
-                            when (result) {
-                                is EnqueueResult.Enqueued -> context.getString(R.string.deps_install_started, setId.title, distro.displayName)
-                                is EnqueueResult.AlreadyRunning -> "${distro.displayName} already has an install in progress"
-                                is EnqueueResult.AlreadyInstalled -> "${setId.title} are already installed"
-                                is EnqueueResult.NotInstallable -> result.reason
-                            },
-                        )
-                    }
-                }
-            },
-            onDismiss = onDone,
-        )
-        return
-    }
-    RecommendationInstallDialog(
-        component = component,
-        onConfirm = {
-            onDone()
-            val artifact = component.artifact ?: return@RecommendationInstallDialog
-            // The same path as Profile → Installations: InstallationManager via the controller.
-            starter.start {
-                InstallationsController.install(context, artifact) { result ->
-                    onResult(
-                        when (result) {
-                            is EnqueueResult.Enqueued -> context.getString(
-                                R.string.recommendation_install_started, artifact.component.displayName, artifact.version,
-                            )
-                            is EnqueueResult.AlreadyRunning -> "${artifact.component.displayName} already has an install in progress"
-                            is EnqueueResult.AlreadyInstalled -> "${artifact.component.displayName} ${artifact.version} is already installed"
-                            is EnqueueResult.NotInstallable -> result.reason
-                        },
-                    )
-                }
-            }
-        },
-        onDismiss = onDone,
-    )
-}
 
 @Composable
 private fun WizardTopBar(
@@ -1058,8 +990,12 @@ private fun VersionStep(
         )
         return
     }
-    versions.forEachIndexed { index, option ->
-        val isSelected = option == selected
+    val newest = versions.first()
+    var showAll by rememberSaveable(software) { mutableStateOf(false) }
+    // Keep the wizard short: one version card, the full list only when asked for.
+    val shown = if (showAll) versions else listOf(selected ?: newest)
+    shown.forEach { option ->
+        val isSelected = option == selected || (selected == null && option == newest)
         Surface(
             onClick = { onSelect(option) },
             modifier = Modifier.fillMaxWidth(),
@@ -1089,7 +1025,7 @@ private fun VersionStep(
                             MaterialTheme.colorScheme.onSurface
                         },
                     )
-                    if (index == 0) {
+                    if (option == newest) {
                         Text(
                             text = stringResource(R.string.version_latest_installed),
                             style = MaterialTheme.typography.bodySmall,
@@ -1109,6 +1045,11 @@ private fun VersionStep(
                     )
                 }
             }
+        }
+    }
+    if (versions.size > 1) {
+        TextButton(onClick = { showAll = !showAll }) {
+            Text(if (showAll) "Show less" else "Change version")
         }
     }
 }
@@ -1146,6 +1087,7 @@ private fun MemoryStep(
                 enabled = true,
                 onAutomaticChange = onAutomaticChange,
                 onChosenChange = onChosenChange,
+                hideSliderWhenAutomatic = true,
             )
         }
     }
@@ -1235,131 +1177,140 @@ private fun WorldStep(
             )
         },
     )
-    OutlinedTextField(
-        value = seed,
-        onValueChange = onSeedChange,
-        label = { Text(stringResource(R.string.field_seed)) },
-        singleLine = true,
-        isError = showErrors && seedIssue != null,
-        supportingText = if (showErrors && seedIssue != null) {
-            { ValidationMessage(issueMessage(seedIssue)) }
-        } else {
-            null
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Text(
-        text = stringResource(R.string.world_size_label),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorldSize.entries.forEach { size ->
-            FilterChip(
-                selected = size == worldSize,
-                onClick = { onWorldSizeChange(size) },
-                label = { Text(stringResource(size.labelRes())) },
-            )
-        }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    // A hidden field with an error must never block Next silently.
+    val advancedHasIssue = seedIssue != null || maxPlayersIssue != null || portIssue != null
+    val advancedOpen = showAdvanced || (showErrors && advancedHasIssue)
+    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+        Text(if (advancedOpen) "Hide advanced settings" else "Advanced settings")
     }
-    Text(
-        text = stringResource(R.string.difficulty_label),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorldDifficulty.entries.chunked(2).forEach { rowItems ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowItems.forEach { option ->
-                    FilterChip(
-                        selected = option == difficulty,
-                        onClick = { onDifficultyChange(option) },
-                        label = { Text(stringResource(option.labelRes())) },
-                    )
-                }
-            }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (advancedOpen) {
         OutlinedTextField(
-            value = maxPlayersText,
-            onValueChange = onMaxPlayersChange,
-            label = { Text(stringResource(R.string.max_players_label)) },
+            value = seed,
+            onValueChange = onSeedChange,
+            label = { Text(stringResource(R.string.field_seed)) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = showErrors && maxPlayersIssue != null,
-            supportingText = if (showErrors && maxPlayersIssue != null) {
-                { ValidationMessage(issueMessage(maxPlayersIssue)) }
+            isError = showErrors && seedIssue != null,
+            supportingText = if (showErrors && seedIssue != null) {
+                { ValidationMessage(issueMessage(seedIssue)) }
             } else {
                 null
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = portText,
-            onValueChange = onPortChange,
-            label = { Text(stringResource(R.string.port_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = showErrors && portIssue != null,
-            supportingText = when {
-                showErrors && portIssue == ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> {
-                    { ValidationMessage(stringResource(R.string.error_port_relay_range, portRange.first, portRange.last)) }
-                }
-                showErrors && portIssue != null -> {
-                    { ValidationMessage(issueMessage(portIssue)) }
-                }
-                else -> null
-            },
-            modifier = Modifier.weight(1f),
+        Text(
+            text = stringResource(R.string.world_size_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
         )
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Public,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.create_public_ip_toggle),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.create_public_ip_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = publicIpEnabled,
-                    onCheckedChange = onPublicIpEnabledChange,
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WorldSize.entries.forEach { size ->
+                FilterChip(
+                    selected = size == worldSize,
+                    onClick = { onWorldSizeChange(size) },
+                    label = { Text(stringResource(size.labelRes())) },
                 )
             }
-            if (publicIpEnabled) {
-                publicIpEndpoint?.let { endpoint ->
-                    Text(
-                        text = stringResource(R.string.public_ip_enabled_value, endpoint),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
+        }
+        Text(
+            text = stringResource(R.string.difficulty_label),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WorldDifficulty.entries.chunked(2).forEach { rowItems ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowItems.forEach { option ->
+                        FilterChip(
+                            selected = option == difficulty,
+                            onClick = { onDifficultyChange(option) },
+                            label = { Text(stringResource(option.labelRes())) },
+                        )
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = maxPlayersText,
+                onValueChange = onMaxPlayersChange,
+                label = { Text(stringResource(R.string.max_players_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = showErrors && maxPlayersIssue != null,
+                supportingText = if (showErrors && maxPlayersIssue != null) {
+                    { ValidationMessage(issueMessage(maxPlayersIssue)) }
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = portText,
+                onValueChange = onPortChange,
+                label = { Text(stringResource(R.string.port_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = showErrors && portIssue != null,
+                supportingText = when {
+                    showErrors && portIssue == ValidationIssue.FRP_PORT_OUTSIDE_RELAY_RANGE -> {
+                        { ValidationMessage(stringResource(R.string.error_port_relay_range, portRange.first, portRange.last)) }
+                    }
+                    showErrors && portIssue != null -> {
+                        { ValidationMessage(issueMessage(portIssue)) }
+                    }
+                    else -> null
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.create_public_ip_toggle),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.create_public_ip_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = publicIpEnabled,
+                        onCheckedChange = onPublicIpEnabledChange,
+                    )
+                }
+                if (publicIpEnabled) {
+                    publicIpEndpoint?.let { endpoint ->
+                        Text(
+                            text = stringResource(R.string.public_ip_enabled_value, endpoint),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -1410,11 +1361,11 @@ private fun ReviewStep(
         onEdit = { onEditStep(2) },
     ) {
         val context = LocalContext.current
-        val phoneTotal = remember(context) { readTotalRamBytes(context) }
+        val phoneFree = remember(context) { readFreeRamBytes(context) }
         ReviewRow(
             stringResource(R.string.review_memory),
             memoryLimitMb?.let(MemoryAllocation::label)
-                ?: stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal))),
+                ?: stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree))),
         )
     }
     ReviewSection(
@@ -1628,4 +1579,11 @@ private fun readTotalRamBytes(context: Context): Long? {
     val info = ActivityManager.MemoryInfo()
     activityManager.getMemoryInfo(info)
     return info.totalMem.takeIf { it > 0 }
+}
+
+private fun readFreeRamBytes(context: Context): Long? {
+    val activityManager = context.getSystemService(ActivityManager::class.java) ?: return null
+    val info = ActivityManager.MemoryInfo()
+    activityManager.getMemoryInfo(info)
+    return info.availMem.takeIf { it > 0 }
 }

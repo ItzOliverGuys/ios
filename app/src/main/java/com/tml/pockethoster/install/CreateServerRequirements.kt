@@ -14,7 +14,6 @@ val ServerSoftware.component: ComponentId
 val LinuxEnvironment.component: ComponentId
     get() = when (this) {
         LinuxEnvironment.DEBIAN_13 -> ComponentId.DEBIAN_13
-        LinuxEnvironment.UBUNTU_24_04 -> ComponentId.UBUNTU_24_04
     }
 
 enum class RequirementStatus(val label: String) {

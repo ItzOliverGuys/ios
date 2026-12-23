@@ -62,7 +62,6 @@ class RecommendationEngineTest {
 
     private val fullCatalog = listOf(
         CatalogEntry(ComponentId.DEBIAN_13, listOf(distro(ComponentId.DEBIAN_13, "13.2+20261208"))),
-        CatalogEntry(ComponentId.UBUNTU_24_04, listOf(distro(ComponentId.UBUNTU_24_04, "24.04.5"))),
         CatalogEntry(ComponentId.DOTNET_RUNTIME, listOf(dotnet("8.0.34"))),
         CatalogEntry(ComponentId.TERRARIA_SERVER, listOf(terraria("1.4.6.2"), terraria("1.4.6.1"))),
         CatalogEntry(ComponentId.TMODLOADER_SERVER, tmlCatalog),
@@ -188,12 +187,12 @@ class RecommendationEngineTest {
     }
 
     @Test
-    fun ubuntuNeedsItsOwnIcuPackage() {
-        val r = engine.recommend(input(linux = LinuxEnvironment.UBUNTU_24_04, installed = listOf(installed(ComponentId.UBUNTU_24_04, "24.04.5"))))
-        assertEquals(LinuxEnvironment.UBUNTU_24_04, r.distro)
+    fun debianNeedsItsIcuPackage() {
+        val r = engine.recommend(input(installed = listOf(installed(ComponentId.DEBIAN_13, "13.2"))))
+        assertEquals(LinuxEnvironment.DEBIAN_13, r.distro)
         val deps = r.component(RequiredKind.SYSTEM_PACKAGE)
-        assertEquals(".NET 8 dependencies (ICU 74, OpenSSL, zlib…)", deps.name)
-        assertTrue(deps.missingPackages.contains("libicu74"))
+        assertEquals(".NET 8 dependencies (ICU 76, OpenSSL, zlib…)", deps.name)
+        assertTrue(deps.missingPackages.contains("libicu76"))
         // Installed distribution but its dpkg database was not read: not offered.
         assertFalse(deps.canInstall)
     }
@@ -323,15 +322,10 @@ class RecommendationEngineTest {
     }
 
     @Test
-    fun distroDefaultsToDebianAndReusesInstalledUbuntu() {
+    fun distroIsAlwaysDebian() {
         assertEquals(LinuxEnvironment.DEBIAN_13, engine.recommend(input()).distro)
-        val ubuntuOnly = engine.recommend(input(installed = listOf(installed(ComponentId.UBUNTU_24_04, "24.04.5"))))
-        assertEquals(LinuxEnvironment.UBUNTU_24_04, ubuntuOnly.distro)
-        assertTrue(ubuntuOnly.why.any { it.contains("already installed") })
-        val both = engine.recommend(
-            input(installed = listOf(installed(ComponentId.UBUNTU_24_04, "24.04.5"), installed(ComponentId.DEBIAN_13, "13.2"))),
-        )
-        assertEquals(LinuxEnvironment.DEBIAN_13, both.distro)
+        val installedDebian = engine.recommend(input(installed = listOf(installed(ComponentId.DEBIAN_13, "13.2"))))
+        assertEquals(LinuxEnvironment.DEBIAN_13, installedDebian.distro)
         assertTrue(engine.recommend(input()).why.none { it.contains("faster") })
     }
 

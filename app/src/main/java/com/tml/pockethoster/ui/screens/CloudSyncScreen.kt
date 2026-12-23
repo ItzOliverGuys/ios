@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,8 +88,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tml.pockethoster.data.ImportSource
+import com.tml.pockethoster.data.PrivateServerStorage
+import com.tml.pockethoster.data.ServerFiles
 import com.tml.pockethoster.data.ServerRepository
+import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.data.TreeImportSource
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigValidator
+import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.sync.DEFAULT_SYNC_SERVER_URL
@@ -656,11 +665,69 @@ fun CloudSyncScreen(
         }
     }
 
+    // Folder import: pick an existing server folder, copy it in, and share it as-is.
+    val importFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true
+            busyLabel = "Importing server folder…"
+            setBanner(null)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val source = TreeImportSource.fromTree(context.contentResolver, uri)
+                    val fileNames = source.allFileNames()
+                    // The kind of server comes from what the folder holds.
+                    val software = when {
+                        fileNames.any { it.endsWith(".tmod", ignoreCase = true) || it.equals("tModLoader.dll", ignoreCase = true) } ->
+                            ServerSoftware.TMODLOADER
+                        fileNames.any { it.equals("TerrariaServer.exe", ignoreCase = true) } -> ServerSoftware.TERRARIA
+                        else -> ServerSoftware.TMODLOADER
+                    }
+                    val worldName = fileNames.firstOrNull { it.endsWith(".wld", ignoreCase = true) }
+                        ?.dropLast(4)
+                        ?.takeIf { ServerConfigValidator.validateWorldName(it) == null }
+                    val created = repository.createServer(
+                        ServerDraft(
+                            name = source.name.take(ServerConfigValidator.MAX_NAME_LENGTH),
+                            software = software,
+                            worldName = (worldName ?: source.name).take(ServerConfigValidator.MAX_WORLD_NAME_LENGTH),
+                        ),
+                    )
+                    try {
+                        val serverFiles = ServerFiles(PrivateServerStorage.repository(context.filesDir), created.id)
+                        serverFiles.ensureExists()
+                        serverFiles.importItems(listOf(source), emptyList())
+                        if (software.supportsMods) {
+                            ServerRuntimePaths.ensureSubdirectories(context.filesDir, created.id)
+                        } else {
+                            ServerRuntimePaths.worldsDir(context.filesDir, created.id).mkdirs()
+                            ServerRuntimePaths.logsDir(context.filesDir, created.id).mkdirs()
+                        }
+                    } catch (err: Exception) {
+                        runCatching { repository.deleteServer(created.id) }
+                        throw err
+                    }
+                    coordinator.shareLocalServer(created, groupName = created.name)
+                }
+            }.onSuccess { result ->
+                onServersChanged()
+                copyText(context, "Invite code", result.group.inviteCode)
+                setBanner("${result.summary} · Invite code ${result.group.inviteCode} copied!")
+                refreshAll()
+            }.onFailure { err ->
+                setBanner(err.message ?: "Could not import the folder", isError = true)
+            }
+            busy = false
+            busyLabel = null
+        }
+    }
+
     // Dialog 1: Share a Server (1-tap Aternos-style creation + link + upload)
     if (showShareDialog) {
         var selectedServerId by remember(unlinkedServers) { mutableStateOf(unlinkedServers.firstOrNull()?.id) }
         var groupName by remember(unlinkedServers) { mutableStateOf(unlinkedServers.firstOrNull()?.name.orEmpty()) }
-        var uploadInitial by remember { mutableStateOf(true) }
+        var uploadWorld by remember { mutableStateOf(true) }
+        var uploadMods by remember { mutableStateOf(true) }
 
         AlertDialog(
             onDismissRequest = { showShareDialog = false },
@@ -732,16 +799,42 @@ fun CloudSyncScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedButton(
+                        onClick = {
+                            showShareDialog = false
+                            importFolderLauncher.launch(null)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Choose a server folder…") }
+                    Text(
+                        text = "Terraria or tModLoader is detected from the folder. Everything in it is copied to the shared server, so friends don't re-download the world or mods.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
                     if (selectedServerId != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { uploadInitial = !uploadInitial },
+                                .clickable { uploadWorld = !uploadWorld },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(checked = uploadInitial, onCheckedChange = { uploadInitial = it })
+                            Checkbox(checked = uploadWorld, onCheckedChange = { uploadWorld = it })
                             Text(
-                                text = "Upload existing world & modpack right away",
+                                text = "Upload world files",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { uploadMods = !uploadMods },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = uploadMods, onCheckedChange = { uploadMods = it })
+                            Text(
+                                text = "Upload mods & configs (friends don't re-download them)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -764,8 +857,8 @@ fun CloudSyncScreen(
                                         coordinator.shareLocalServer(
                                             server = chosenServer,
                                             groupName = finalName,
-                                            uploadWorld = uploadInitial,
-                                            uploadMods = uploadInitial,
+                                            uploadWorld = uploadWorld,
+                                            uploadMods = uploadMods,
                                         )
                                     } else {
                                         val g = api.createGroup(finalName)
@@ -852,7 +945,8 @@ fun CloudSyncScreen(
                                     if (autoAddLocal && !existingValid) {
                                         val created = coordinator.createLinkedLocalServer(repository, joined)
                                         val pullMsg = if (joined.world.revision > 0 || joined.modManifestRevision > 0) {
-                                            runCatching { coordinator.pullLatestToServer(created) }
+                                            // World only: mods are synced when the server is actually hosted.
+                                            runCatching { coordinator.pullLatestToServer(created, includeMods = false) }
                                                 .getOrElse { err -> "Sync warning: ${err.message ?: err.javaClass.simpleName}" }
                                         } else {
                                             "No cloud world uploaded yet — start the server to create it."
@@ -2302,3 +2396,7 @@ private fun shareInviteCode(context: Context, groupName: String, code: String) {
         copyText(context, "Invite code", code)
     }
 }
+
+/** Every file name in an import source tree, folders not included. */
+private fun ImportSource.allFileNames(): List<String> =
+    if (isDirectory) children().flatMap { it.allFileNames() } else listOf(name)

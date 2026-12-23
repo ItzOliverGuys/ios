@@ -60,10 +60,9 @@ import com.tml.pockethoster.R
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.linux.ServerTelemetry
-import com.tml.pockethoster.service.LocalNetwork
+import com.tml.pockethoster.service.ServerAddress
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
-import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.sync.ServerSyncLink
 import com.tml.pockethoster.sync.SyncGroup
 import com.tml.pockethoster.ui.components.PlayersActionSheet
@@ -277,9 +276,10 @@ private fun ActiveHostingBanner(
         }
     }
 
-    val tunnelReady = runStatus.tunnelState == TunnelState.CONNECTED && runStatus.publicAddress != null
-    val localAddress = remember(server.id, server.world.port) { LocalNetwork.lanEndpoint(server.world.port) }
-    val displayAddress = if (tunnelReady) runStatus.publicAddress!! else localAddress
+    // One address per server, everywhere in the app (live public > configured public > LAN).
+    val endpoint = ServerAddress.of(server, runStatus)
+    val displayAddress = endpoint.text
+    val tunnelReady = endpoint.kind != ServerAddress.Kind.LAN
 
     val accent = when (runStatus.state) {
         ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary

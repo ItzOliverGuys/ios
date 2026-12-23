@@ -464,6 +464,7 @@ class ServerHostService : Service() {
         modRepo.memoryStore.recordLastRun(enabledMods)
 
         val totalRam = LinuxTools.totalRam(this)
+        val freeRam = LinuxTools.freeRam(this)
         activeAutomation = server.automation
         val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
         val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
@@ -479,9 +480,10 @@ class ServerHostService : Service() {
                 }
             }
         }
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        // Automatic uses the RAM free right now, so the GC limit fits what the phone can give.
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, freeRam, is32Bit = is32Bit)
         activeMemoryLimitMb = memoryMb
-        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        val invocation = TmlLinuxLaunch.build(environment, serverDir, dotnetDir, shim.parentFile!!, totalRam, memoryMb, is32Bit = is32Bit)
         frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installed)
         if (server.publicIp.enabled && frpSetup == null && !frpSkipped) return null
@@ -494,7 +496,7 @@ class ServerHostService : Service() {
                 (totalRam?.let { " · phone RAM ${MemoryAllocation.gb(it, 1)}" } ?: ""),
             isError = false,
         )
-        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        runStartupDiagnostics(TmlLinuxLaunch.environment(environment, serverDir, dotnetDir, shim.parentFile!!), dotnet.version, totalRam, memoryMb, is32Bit = is32Bit)
         if (forceStopped.get()) return null
         appendLine("$APP World: ${server.world.worldName} (${server.world.worldSize}, ${server.world.difficulty}) on port ${server.world.port}", isError = false)
         appendLine("$APP Mods enabled (${enabledMods.size}): ${if (enabledMods.isEmpty()) "none" else enabledMods.joinToString(", ")}", isError = false)
@@ -598,6 +600,7 @@ class ServerHostService : Service() {
         val config = ServerRuntimePaths.writeTerrariaServerConfig(filesDir, server, TerrariaLinuxLaunch.SERVER_GUEST_DIR)
         val serverDir = ServerRuntimePaths.serverDir(filesDir, server.id)
         val totalRam = LinuxTools.totalRam(this)
+        val freeRam = LinuxTools.freeRam(this)
         activeAutomation = server.automation
         val worldNameFile = TerrariaServerConfigGenerator.worldFileName(server)
         val worldsDir = ServerRuntimePaths.worldsDir(filesDir, server.id)
@@ -613,9 +616,9 @@ class ServerHostService : Service() {
                 }
             }
         }
-        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, totalRam, is32Bit = is32Bit)
+        val memoryMb = MemoryAllocation.effectiveMb(server.memoryLimitMb, freeRam, is32Bit = is32Bit)
         activeMemoryLimitMb = memoryMb
-        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, server.memoryLimitMb, is32Bit = is32Bit)
+        val invocation = TerrariaLinuxLaunch.build(environment, serverDir, totalRam, memoryMb, is32Bit = is32Bit)
         val installedAll = ManifestStore(layout).loadAll().filter { File(filesDir, it.relativePath).isDirectory }
         frpSkipped = false
         val frpSetup = prepareFrpTunnel(server, environment, installedAll)
@@ -872,8 +875,9 @@ class ServerHostService : Service() {
                         }
                         if (rss > 0L) {
                             activeRssBytes = rss
-                            val delta = kotlin.math.abs(rss - lastBroadcastRss)
-                            if (lastBroadcastRss < 0L || delta >= 2L * MIB) {
+                            // Broadcast every change, so every RAM stat in the app follows the
+                            // process as closely as the sample interval allows.
+                            if (rss != lastBroadcastRss) {
                                 lastBroadcastRss = rss
                                 updateState(currentState, statusDetail)
                             }

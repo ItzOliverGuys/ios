@@ -152,6 +152,8 @@ fun ServerSettingsScreen(
     initialOpenCloudSync: Boolean = false,
     /** True when this specific server is currently starting, running, or stopping locally. */
     isServerRunningLocally: Boolean = false,
+    /** Live resident memory of this server's process tree in bytes, 0 when it is not running. */
+    liveRamBytes: Long = 0L,
     /** Increments whenever sync account/group state changes externally. */
     syncRefreshTick: Int = 0,
     onSyncStateChanged: () -> Unit = {},
@@ -199,6 +201,7 @@ fun ServerSettingsScreen(
                 onOpenCloudSync = onOpenCloudSync,
                 initialOpenCloudSync = initialOpenCloudSync,
                 isServerRunningLocally = isServerRunningLocally,
+                liveRamBytes = liveRamBytes,
                 syncRefreshTick = syncRefreshTick,
                 onSyncStateChanged = onSyncStateChanged,
                 onBack = onBack,
@@ -375,13 +378,15 @@ private fun ServerConfig.toDraft(
     port = port,
 )
 
-private fun readPhoneTotalBytes(context: Context): Long? = readPhoneRam(context)?.totalBytes
+private fun readPhoneFreeBytes(context: Context): Long? = readPhoneRam(context)?.availableBytes
 
 @Composable
-private fun memoryLabel(server: ServerConfig, phoneTotal: Long?): String {
+private fun memoryLabel(server: ServerConfig, phoneFree: Long?, liveBytes: Long = 0L): String {
+    // While the server runs, the stat shows what it is actually using right now.
+    if (liveBytes > 0L) return MemoryAllocation.formatBytes(liveBytes)
     val limit = server.memoryLimitMb
     return if (limit == null) {
-        stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)))
+        stringResource(R.string.ss_memory_auto, MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree)))
     } else {
         MemoryAllocation.label(limit)
     }
@@ -397,6 +402,7 @@ private fun ServerSettingsPages(
     onOpenCloudSync: () -> Unit,
     initialOpenCloudSync: Boolean = false,
     isServerRunningLocally: Boolean = false,
+    liveRamBytes: Long = 0L,
     syncRefreshTick: Int = 0,
     onSyncStateChanged: () -> Unit = {},
     onBack: () -> Unit,
@@ -407,10 +413,10 @@ private fun ServerSettingsPages(
     var page by rememberSaveable(initial.id, initialOpenCloudSync) {
         mutableStateOf<SettingsPage?>(if (initialOpenCloudSync) SettingsPage.CLOUD_SYNC else null)
     }
-    var phoneTotal by remember { mutableStateOf<Long?>(null) }
+    var phoneFree by remember { mutableStateOf<Long?>(null) }
     var modCounts by remember(initial.id) { mutableStateOf(0 to 0) }
     var syncLink by remember(initial.id) { mutableStateOf<ServerSyncLink?>(null) }
-    LaunchedEffect(Unit) { phoneTotal = withContext(Dispatchers.IO) { readPhoneTotalBytes(context) } }
+    LaunchedEffect(Unit) { phoneFree = withContext(Dispatchers.IO) { readPhoneFreeBytes(context) } }
     LaunchedEffect(initial.id, page, syncRefreshTick) {
         syncLink = withContext(Dispatchers.IO) { SyncStore(context.filesDir).getLinkForServer(initial.id) }
         if (server.software.supportsMods) {
@@ -432,9 +438,10 @@ private fun ServerSettingsPages(
     when (page) {
         null -> SettingsOverview(
             server = server,
-            phoneTotal = phoneTotal,
+            phoneFree = phoneFree,
             modCounts = modCounts,
             syncLink = syncLink,
+            liveRamBytes = liveRamBytes,
             onOpen = { page = it },
             onBack = onBack,
             modifier = modifier,
@@ -467,9 +474,10 @@ private fun ServerSettingsPages(
 @Composable
 private fun SettingsOverview(
     server: ServerConfig,
-    phoneTotal: Long?,
+    phoneFree: Long?,
     modCounts: Pair<Int, Int>,
     syncLink: ServerSyncLink?,
+    liveRamBytes: Long,
     onOpen: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -489,7 +497,8 @@ private fun SettingsOverview(
         ) {
             ServerHeaderCard(
                 server = server,
-                memory = memoryLabel(server, phoneTotal),
+                memory = memoryLabel(server, phoneFree, liveRamBytes),
+                memoryIsLive = liveRamBytes > 0L,
                 onClick = { onOpen(SettingsPage.SERVER) },
             )
             ServerSettingsLayout.sections(server.software).forEach { section ->
@@ -512,7 +521,7 @@ private fun SettingsOverview(
                                 SettingsNavRow(
                                     icon = row.icon(),
                                     title = stringResource(row.titleRes()),
-                                    summary = rowSummary(row, server, phoneTotal, modCounts),
+                                    summary = rowSummary(row, server, phoneFree, modCounts),
                                     onClick = { onOpen(row.page()) },
                                 )
                             }
@@ -545,7 +554,7 @@ private fun SettingsOverview(
 }
 
 @Composable
-private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?, modCounts: Pair<Int, Int>): String =
+private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneFree: Long?, modCounts: Pair<Int, Int>): String =
     when (row) {
         SettingsRow.GAMEPLAY -> stringResource(server.world.difficulty.labelRes())
         SettingsRow.WORLD -> stringResource(
@@ -568,7 +577,7 @@ private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?
             stringResource(R.string.ss_performance_fixed, MemoryAllocation.label(it))
         } ?: stringResource(
             R.string.ss_performance_auto,
-            MemoryAllocation.label(MemoryAllocation.automaticMb(phoneTotal)),
+            MemoryAllocation.label(MemoryAllocation.automaticMb(phoneFree)),
         )
         SettingsRow.NETWORK -> {
             val endpoint = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
@@ -582,7 +591,7 @@ private fun rowSummary(row: SettingsRow, server: ServerConfig, phoneTotal: Long?
     }
 
 @Composable
-private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -> Unit) {
+private fun ServerHeaderCard(server: ServerConfig, memory: String, memoryIsLive: Boolean = false, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(UiTokens.CardRadius),
@@ -625,7 +634,7 @@ private fun ServerHeaderCard(server: ServerConfig, memory: String, onClick: () -
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 HeaderStat(stringResource(R.string.ss_stat_version), server.version ?: stringResource(R.string.version_not_selected), Modifier.weight(1f))
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                HeaderStat(stringResource(R.string.ss_stat_memory), memory, Modifier.weight(1f))
+                HeaderStat(stringResource(if (memoryIsLive) R.string.ss_stat_memory_live else R.string.ss_stat_memory), memory, Modifier.weight(1f))
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 HeaderStat(stringResource(R.string.ss_stat_max_players), server.world.maxPlayers.toString(), Modifier.weight(1f))
             }

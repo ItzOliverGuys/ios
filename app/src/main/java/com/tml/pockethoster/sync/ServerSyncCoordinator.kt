@@ -8,6 +8,7 @@ import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerDraft
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.TerrariaServerConfigGenerator
+import com.tml.pockethoster.domain.TmodReader
 import com.tml.pockethoster.linux.MemoryAllocation
 import com.tml.pockethoster.runtime.WorkshopBridgeClient
 import com.tml.pockethoster.runtime.WorkshopContentInstaller
@@ -274,6 +275,8 @@ class ServerSyncCoordinator(
         )
 
         var downloadedCustom = 0
+        var replacedCustom = 0
+        val serverModsDir = ServerRuntimePaths.modsDir(filesDir, server.id)
         manifest.customMods.forEachIndexed { idx, custom ->
             val safeName = safeCustomModFileName(custom.name) ?: return@forEachIndexed
             val target = File(libraryDir, safeName)
@@ -283,6 +286,9 @@ class ServerSyncCoordinator(
                 api.downloadCustomMod(groupId, custom.sha256, target)
                 downloadedCustom++
             }
+            // Mod IDs, not just file names: any other copy of the same mod (older version, other
+            // file name) is removed so the shared custom version is the one that loads.
+            replacedCustom += pruneOtherCopiesOfSameMod(target, libraryDir, serverModsDir)
         }
 
         val installedWorkshop = modRepo.listMods().mapNotNull { it.workshopId?.trim() }.toSet()
@@ -329,9 +335,29 @@ class ServerSyncCoordinator(
         val parts = mutableListOf("Synced ${manifest.enabled.size} mods (rev ${resp.revision})")
         if (downloadedWorkshop > 0) parts += "$downloadedWorkshop installed from Workshop"
         if (downloadedCustom > 0) parts += "$downloadedCustom custom downloaded"
+        if (replacedCustom > 0) parts += "$replacedCustom old mod file(s) replaced"
         if (workshopFailures.isNotEmpty()) parts += "${workshopFailures.size} Workshop download(s) failed"
         if (stillMissing.isNotEmpty()) parts += "${stillMissing.size} still missing (${stillMissing.take(3).joinToString(", ")})"
         return parts.joinToString(" · ")
+    }
+
+    /**
+     * Deletes every `.tmod` in [dirs] that holds the same mod ID as [keep] but is a different
+     * file, so one mod ID resolves to exactly one file: the version the shared modpack has.
+     */
+    private fun pruneOtherCopiesOfSameMod(keep: File, vararg dirs: File): Int {
+        if (!keep.isFile) return 0
+        val keepId = runCatching { TmodReader.readCached(keep) }.getOrNull()?.name?.lowercase(Locale.US) ?: return 0
+        var removed = 0
+        dirs.distinct().forEach { dir ->
+            dir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) && it.name != keep.name }
+                ?.forEach { other ->
+                    val otherId = runCatching { TmodReader.readCached(other) }.getOrNull()?.name?.lowercase(Locale.US)
+                    if (otherId == keepId && other.delete()) removed++
+                }
+        }
+        return removed
     }
 
     /**
@@ -568,7 +594,7 @@ class ServerSyncCoordinator(
     }
 
     /** Manual pull from Server Settings (does not claim host lease). */
-    fun pullLatestToServer(server: ServerConfig): String {
+    fun pullLatestToServer(server: ServerConfig, includeMods: Boolean = true): String {
         val link = store.getLinkForServer(server.id)
             ?: throw IllegalStateException("Server is not linked to a cloud group")
         val worldFileName = TerrariaServerConfigGenerator.worldFileName(server)
@@ -610,7 +636,7 @@ class ServerSyncCoordinator(
         }
 
         var nextModRev = link.localModManifestRevision
-        if (server.software.supportsMods) {
+        if (includeMods && server.software.supportsMods) {
             val modLogs = mutableListOf<String>()
             val modResp = pullModManifestIntoServer(server, link.groupId) { msg, _ -> modLogs += msg }
             nextModRev = modResp.revision

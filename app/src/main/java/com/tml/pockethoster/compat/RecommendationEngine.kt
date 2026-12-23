@@ -176,7 +176,7 @@ class RecommendationEngine(private val data: CompatibilityData) {
         val effective = effectiveVersion?.let { assessments[it] ?: assess(softwareId, it, input) }
         val recommendedAssessment = recommended?.let { assessments[it.version] }
 
-        val distro = recommendDistro(input.installed)
+        val distro = recommendDistro()
         val best = effective?.best
         val distroStatus = best?.entry?.distros?.get(distro.storageKey) ?: CompatStatus.UNKNOWN
         val arch = architecture(input.device, best)
@@ -393,14 +393,8 @@ class RecommendationEngine(private val data: CompatibilityData) {
         }
     }
 
-    /** Debian 13 (the default) unless only Ubuntu 24.04 is installed, so nothing is downloaded twice. */
-    private fun recommendDistro(installed: List<InstalledComponent>): LinuxEnvironment {
-        val installedEnvs = LinuxEnvironment.entries.filter { env -> installed.any { it.component == env.component } }
-        return when {
-            LinuxEnvironment.DEFAULT in installedEnvs || installedEnvs.isEmpty() -> LinuxEnvironment.DEFAULT
-            else -> installedEnvs.first()
-        }
-    }
+    /** Debian 13, the only Linux environment the app offers. */
+    private fun recommendDistro(): LinuxEnvironment = LinuxEnvironment.DEFAULT
 
     private fun distroReason(
         distro: LinuxEnvironment,
@@ -409,17 +403,13 @@ class RecommendationEngine(private val data: CompatibilityData) {
         runtimeType: RuntimeType?,
     ): String {
         val name = profile?.displayName ?: distro.component.displayName
-        val base = if (distro == LinuxEnvironment.DEFAULT) {
-            "Linux: $name, the app default."
-        } else {
-            "Linux: $name, because it is already installed and ${LinuxEnvironment.DEFAULT.component.displayName} is not."
-        }
+        val base = "Linux: $name, the app default."
         val detail = when (runtimeType) {
-            RuntimeType.DOTNET -> profile?.dotnet8Note?.let { " $it Debian 13 and Ubuntu 24.04 are both on that list; no speed difference is claimed." }
+            RuntimeType.DOTNET -> profile?.dotnet8Note
             RuntimeType.MONO -> profile?.monoPackage?.let { " It packages $it." }
             else -> null
         }
-        return base + (detail ?: "")
+        return base + (detail?.let { " $it" } ?: "")
     }
 
     private fun architecture(device: DeviceProfile, best: RuntimeOption?): ArchitectureCheck {

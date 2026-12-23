@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.People
@@ -103,6 +104,7 @@ import com.tml.pockethoster.linux.ServerTelemetry
 import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
+import com.tml.pockethoster.service.ServerAddress
 import com.tml.pockethoster.service.TunnelState
 import com.tml.pockethoster.ui.theme.DangerRed
 import com.tml.pockethoster.ui.components.ForceStopDialog
@@ -560,81 +562,80 @@ fun ConsoleScreen(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // Clean Public IP / Tunnel bar (never clips raw Go log strings!)
-            val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {
-                runStatus.publicAddress
-            } else {
-                server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
+            // One address per server, in one place (live public > configured public > LAN).
+            val endpoint = ServerAddress.of(server, if (isThisServerActive) runStatus else null)
+            val isTunnelErr = isThisServerActive && runStatus.tunnelState == TunnelState.ERROR
+            val tunnelColor = when {
+                endpoint.isLive -> MaterialTheme.colorScheme.primary
+                !isThisServerActive -> MaterialTheme.colorScheme.onSurfaceVariant
+                isTunnelErr -> MaterialTheme.colorScheme.error
+                endpoint.kind == ServerAddress.Kind.PUBLIC -> StatusAmber
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
-            if (publicEndpoint != null) {
-                val isTunnelErr = isThisServerActive && runStatus.tunnelState == TunnelState.ERROR
-                val tunnelColor = when {
-                    !isThisServerActive -> MaterialTheme.colorScheme.onSurfaceVariant
-                    runStatus.tunnelState == TunnelState.CONNECTED -> MaterialTheme.colorScheme.primary
-                    isTunnelErr -> MaterialTheme.colorScheme.error
-                    else -> StatusAmber
-                }
-                val tunnelLabel = when {
-                    !isThisServerActive -> "Public IP: $publicEndpoint"
-                    runStatus.tunnelState == TunnelState.CONNECTED -> "Public IP live: $publicEndpoint"
-                    isTunnelErr -> "Tunnel error · Tap for details"
-                    runStatus.tunnelState == TunnelState.CONNECTING -> "Connecting tunnel ($publicEndpoint)…"
-                    else -> "Public IP: $publicEndpoint"
-                }
-                Surface(
-                    onClick = {
-                        if (isTunnelErr) {
-                            showTunnelErrorDialog = true
-                        } else {
-                            val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("Public IP", publicEndpoint))
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.ss_public_ip_copied, publicEndpoint),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isTunnelErr) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            val tunnelLabel = when {
+                endpoint.isLive -> "Public IP live: ${endpoint.text}"
+                isTunnelErr -> "Tunnel error · Tap for details"
+                isThisServerActive && runStatus.tunnelState == TunnelState.CONNECTING -> "Connecting tunnel (${endpoint.text})…"
+                endpoint.kind == ServerAddress.Kind.PUBLIC -> "Public IP: ${endpoint.text}"
+                else -> "LAN IP: ${endpoint.text}"
+            }
+            Surface(
+                onClick = {
+                    if (isTunnelErr) {
+                        showTunnelErrorDialog = true
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    border = BorderStroke(1.dp, tunnelColor.copy(alpha = 0.4f)),
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("Server address", endpoint.text))
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.ss_public_ip_copied, endpoint.text),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = if (isTunnelErr) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(1.dp, tunnelColor.copy(alpha = 0.4f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Icon(
+                        imageVector = when {
+                            isTunnelErr -> Icons.Outlined.ErrorOutline
+                            endpoint.kind == ServerAddress.Kind.LAN -> Icons.Outlined.Lan
+                            else -> Icons.Outlined.Public
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = tunnelColor,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tunnelLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tunnelColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!isTunnelErr) {
                         Icon(
-                            imageVector = if (isTunnelErr) Icons.Outlined.ErrorOutline else Icons.Outlined.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = stringResource(R.string.ss_public_ip_copy),
+                            modifier = Modifier.size(14.dp),
                             tint = tunnelColor,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = tunnelLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tunnelColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!isTunnelErr) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = stringResource(R.string.ss_public_ip_copy),
-                                modifier = Modifier.size(14.dp),
-                                tint = tunnelColor,
-                            )
-                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
             }
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Saved session chips — only shown when history exists so live runs stay ultra-clean
             val pastSessions = sessions.filterNot { isThisServerBusy && it.id == runStatus.activeSessionId }

@@ -25,7 +25,6 @@ enum class ComponentId(
     val expansionFactor: Double,
 ) {
     DEBIAN_13("debian-13", "Debian 13 (trixie)", ComponentCategory.LINUX_DISTRIBUTION, false, "linux/distros/debian-13", 3.5),
-    UBUNTU_24_04("ubuntu-24.04", "Ubuntu 24.04 LTS", ComponentCategory.LINUX_DISTRIBUTION, false, "linux/distros/ubuntu-24.04", 3.5),
     DOTNET_RUNTIME("dotnet-runtime", ".NET Runtime", ComponentCategory.DOTNET_RUNTIME, true, "runtimes/dotnet", 2.8),
     TERRARIA_SERVER("terraria-server", "Terraria Dedicated Server", ComponentCategory.TERRARIA, true, "software/terraria", 2.5),
     TMODLOADER_SERVER("tmodloader-server", "tModLoader Dedicated Server", ComponentCategory.TMODLOADER, true, "software/tmodloader", 2.6),
