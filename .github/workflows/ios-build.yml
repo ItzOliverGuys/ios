@@ -5,6 +5,13 @@ on:
     branches: [main, ios]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ipa_runner:
+        description: 'macOS runner label for the iPhone IPA job'
+        default: 'macos-26-intel'
+      sim_runner:
+        description: 'macOS (Apple Silicon) runner label for the simulator jobs'
+        default: 'macos-latest'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -16,7 +23,7 @@ permissions:
 jobs:
   shared-ios:
     name: Shared KMP framework & tests (iOS simulator)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.sim_runner || 'macos-latest' }}
     timeout-minutes: 60
 
     steps:
@@ -46,7 +53,7 @@ jobs:
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
-    runs-on: macos-latest
+    runs-on: ${{ inputs.sim_runner || 'macos-latest' }}
     timeout-minutes: 90
 
     steps:
@@ -173,7 +180,7 @@ jobs:
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
     name: iPhone IPA (Release, unsigned)
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.ipa_runner || 'macos-26-intel' }}
     timeout-minutes: 60
 
     steps:
