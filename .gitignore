@@ -22,5 +22,9 @@ xcuserdata/
 /iosApp/Bootstrap/obj/
 /iosApp/Compat/*/bin/
 /iosApp/Compat/*/obj/
+/iosApp/TmlHooks/bin/
+/iosApp/TmlHooks/obj/
+# frpc static library for iOS: built in CI by native/frpc-ios/build-ios.sh, never committed.
+/native/frpc-ios/build/
 /shared/build/
 /sharedUi/build/

@@ -83,11 +83,11 @@ cp -f "${BOOTSTRAP}" "${APP}/dotnet/"
 for dep in "${BOOTSTRAP_DIR}"/*.dll; do
   case "$(basename "${dep}")" in
     PocketHost.Bootstrap.dll) ;;
-    Terraria*|FNA*|ReLogic*) echo "error: ${dep} must not be bundled"; exit 1 ;;
+    Terraria*|FNA*|ReLogic*|tModLoader*|MonoMod*) echo "error: ${dep} must not be bundled"; exit 1 ;;
     *) cp -f "${dep}" "${APP}/dotnet/" ;;
   esac
 done
-for required in System.Security.Permissions.dll System.IO.Packaging.dll Mono.Cecil.dll System.Windows.Forms.dll; do
+for required in System.Security.Permissions.dll System.IO.Packaging.dll Mono.Cecil.dll System.Windows.Forms.dll PocketHost.TmlHooks.dll; do
   if [ ! -f "${APP}/dotnet/${required}" ]; then
     echo "error: ${required} missing from ${BOOTSTRAP_DIR} (restore/build iosApp/Bootstrap)"
     exit 1

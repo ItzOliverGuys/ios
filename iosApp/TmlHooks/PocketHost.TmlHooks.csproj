@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Managed hook slots for tModLoader on iOS (our code). iOS forbids runtime code generation, so
+    MonoMod's native detours cannot work there. TmlPatcher (iosApp/Bootstrap) rewrites the user's own
+    copy of tModLoader.dll so each hookable method checks a slot defined here and, when mods added
+    hooks, runs them as an ordinary managed delegate chain around the original body.
+    net8.0 so the Linux interpreter harness (Mono 8) and the app (Mono 10) share one build.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>PocketHost.TmlHooks</AssemblyName>
+    <RootNamespace>PocketHost.TmlHooks</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

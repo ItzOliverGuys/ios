@@ -44,5 +44,7 @@
   <ItemGroup>
     <!-- Inert System.Windows.Forms stand-in (our code), copied next to the bootstrap and bundled with it. -->
     <ProjectReference Include="../Compat/System.Windows.Forms/System.Windows.Forms.csproj" />
+    <!-- Managed hook slots the JIT-less tModLoader copy calls (TmlPatcher.cs); our code, bundled next to the bootstrap. -->
+    <ProjectReference Include="../TmlHooks/PocketHost.TmlHooks.csproj" />
   </ItemGroup>
 </Project>

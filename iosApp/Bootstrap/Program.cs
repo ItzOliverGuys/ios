@@ -62,6 +62,8 @@ public static class Program
             {
                 "selftest" => SelfTest(),
                 "run" when args.Length >= 4 => Run(args[3], args[4..]),
+                // tModLoader: <tModLoader.dll> <cache dir> [server args...] (TmlLauncher / TmlPatcher).
+                "runtml" when args.Length >= 5 => TmlLauncher.Run(args[3], args[5..], args[4], _log),
                 // Local check: patch the server and report what changed, without running it.
                 "patch" when args.Length >= 4 => TerrariaPatcher.EnsurePatched(args[3], _log) != null ? 0 : 1,
                 _ => 64,
