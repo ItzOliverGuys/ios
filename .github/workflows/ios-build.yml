@@ -173,7 +173,7 @@ jobs:
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
     name: iPhone IPA (Release, unsigned)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 60
 
     steps:
