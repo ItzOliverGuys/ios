@@ -11,6 +11,8 @@ import kotlinx.cinterop.usePinned
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
@@ -136,6 +138,9 @@ object DarwinFs {
         mkdirs(to.substringBeforeLast('/'))
         return fm.moveItemAtPath(from, toPath = to, error = null)
     }
+
+    /** When the file at [path] was created, or null. */
+    fun creationDate(path: String): NSDate? = fm.attributesOfItemAtPath(path, null)?.get(NSFileCreationDate) as? NSDate
 
     fun copy(from: String, to: String): Boolean = fm.copyItemAtPath(from, toPath = to, error = null)
 

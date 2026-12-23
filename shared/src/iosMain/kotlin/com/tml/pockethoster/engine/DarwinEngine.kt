@@ -162,6 +162,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         )
         if (!DarwinFs.write(configPath, configText.encodeToByteArray())) return EngineResult.Failed("Could not write serverconfig.txt.")
         val logPath = paths.latestLogFile(server.id)
+        val rotated = LogRotation.rotate(paths.logsDir(server.id), logPath)
         openLog(logPath)
 
         val output = Pipe.open() ?: return EngineResult.Failed("Could not open the console pipe.")
@@ -194,6 +195,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             scope = scope,
         )
         appLine("Wrote serverconfig.txt; console log: ${visiblePath(logPath)}", scope = scope)
+        if (rotated != null) appLine(rotated, scope = scope)
         if (captureError != null) appLine("Native runtime output is not captured: $captureError", isError = true, scope = scope)
         appLine(
             if (MonoHost.isStarted) "Mono runtime already running in this app session (server start #$run, runtime kept alive between runs)"
