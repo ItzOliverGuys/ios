@@ -37,9 +37,9 @@ class IosAppPlatform(private val paths: DarwinPaths) : AppPlatform {
     private val store = DarwinServerStore(paths)
 
     override val displayName: String = "iOS"
-    override val tModLoaderSupported: Boolean = false
+    override val tModLoaderSupported: Boolean = true
     override val forceStopSupported: Boolean = false
-    override val memoryAllocationSupported: Boolean = false
+    override val memoryAllocationSupported: Boolean = true
     override val fileOperationsSupported: Boolean = true
     override val profilesPersisted: Boolean = true
     override val importExportSupported: Boolean = true

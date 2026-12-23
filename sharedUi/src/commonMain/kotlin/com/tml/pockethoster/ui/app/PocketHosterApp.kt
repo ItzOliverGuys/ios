@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.engine.AppErrors
 import com.tml.pockethoster.engine.Engine
 import com.tml.pockethoster.engine.EngineConsoleLine
@@ -266,7 +267,22 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         if (createdNotice?.first == id) createdNotice = null
     }
 
-    fun request(version: String) = RuntimeInstallRequest(RuntimeComponents.TERRARIA_SERVER, version)
+    /** [version] is a Terraria version, or [TML_KEY] for the tModLoader install. */
+    fun request(version: String) =
+        if (version == TML_KEY) RuntimeInstallRequest(RuntimeComponents.TMODLOADER_SERVER, "latest")
+        else RuntimeInstallRequest(RuntimeComponents.TERRARIA_SERVER, version)
+
+    /** Saves an edited profile and shows it; false (with [storageError] set) when it could not be saved. */
+    fun updateServer(server: ServerConfig): Boolean {
+        val error = platform.saveServer(server)
+        if (error != null) {
+            storageError = error
+            return false
+        }
+        val i = servers.indexOfFirst { it.id == server.id }
+        if (i >= 0) servers[i] = server
+        return true
+    }
 
     fun isInstalled(version: String?): Boolean {
         @Suppress("UNUSED_VARIABLE")
@@ -314,6 +330,16 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         return result is EngineResult.Accepted
     }
 }
+
+/** The install key (and stored version) of tModLoader servers: one tModLoader install serves them all. */
+internal const val TML_KEY = "tModLoader"
+
+/** The install a server needs: its Terraria version, or [TML_KEY]. */
+internal fun installKey(server: ServerConfig): String? = if (server.software == ServerSoftware.TMODLOADER) TML_KEY else server.version
+
+/** What a server needs installed before it can start, as the install card says it. */
+internal fun needsInstallText(version: String): String =
+    if (version == TML_KEY) "Install tModLoader first (Settings › Installations)" else "Install Terraria $version first"
 
 internal fun EngineResult.text(): String = when (this) {
     is EngineResult.Accepted -> detail

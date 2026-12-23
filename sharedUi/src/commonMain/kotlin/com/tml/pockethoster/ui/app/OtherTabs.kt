@@ -2,6 +2,10 @@
 
 package com.tml.pockethoster.ui.app
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -150,13 +154,17 @@ internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
-                ListRow(
-                    leading = { Icon(Icons.Outlined.Extension, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    title = stringResource(Res.string.server_type_tmodloader),
-                    subtitle = if (state.platform.tModLoaderSupported) "" else stringResource(Res.string.platform_tmodloader_cannot_run, state.platform.displayName),
-                    onClick = null,
-                    enabled = state.platform.tModLoaderSupported,
-                )
+                if (!state.platform.tModLoaderSupported) {
+                    ListRow(
+                        leading = { Icon(Icons.Outlined.Extension, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        title = stringResource(Res.string.server_type_tmodloader),
+                        subtitle = stringResource(Res.string.platform_tmodloader_cannot_run, state.platform.displayName),
+                        onClick = null,
+                        enabled = false,
+                    )
+                } else {
+                    TmlInstallRow(state)
+                }
             }
             items(TerrariaServerPackageSpec.KNOWN_VERSIONS) { version ->
                 val installed = state.isInstalled(version)
@@ -198,6 +206,56 @@ internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
     }
 }
 
+/**
+ * tModLoader: the official release from GitHub (github.com/tModLoader/tModLoader, tModLoader.zip), or a
+ * tModLoader.zip the user put in the app's folder with the Files app (On My iPhone › Pocket Hoster),
+ * which Install unpacks instead of downloading. Nothing of tModLoader ships with the app.
+ */
+@Composable
+private fun TmlInstallRow(state: AppState) {
+    val installed = state.isInstalled(TML_KEY)
+    val installing = TML_KEY in state.installing
+    val progress = state.installing[TML_KEY]
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Extension, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("tModLoader", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        when {
+                            installing && progress != null && progress.bytesTotal > 0 ->
+                                stringResource(Res.string.platform_installing, mb(progress.bytesDone), mb(progress.bytesTotal))
+                            installing -> stringResource(Res.string.platform_installing_plain)
+                            installed -> stringResource(Res.string.platform_installed)
+                            else -> stringResource(Res.string.platform_not_installed)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = { state.install(TML_KEY) }, enabled = !installing) {
+                    Text(if (installed) "Reinstall" else "Install")
+                }
+            }
+            Text(
+                "Downloads the official tModLoader.zip release from GitHub. To use your own copy instead, put tModLoader.zip in " +
+                    "On My iPhone › Pocket Hoster with the Files app, then tap Install. Runs without JIT: mods that need IL edits or " +
+                    "native detours are skipped (the console lists them). One tModLoader start per app session.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            state.installErrors[TML_KEY]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
 /** Server details: the saved configuration, with Console and Delete. */
 @Composable
 internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState: ServerRunState, onDismiss: () -> Unit) {
@@ -213,6 +271,18 @@ internal fun ServerDetailsDialog(server: ServerConfig, state: AppState, runState
                 DetailLine(stringResource(Res.string.field_seed_short), server.world.seed.ifEmpty { stringResource(Res.string.review_random_seed) })
                 DetailLine(stringResource(Res.string.port_label), server.world.port.toString())
                 DetailLine(stringResource(Res.string.max_players_label), server.world.maxPlayers.toString())
+                if (state.platform.memoryAllocationSupported) {
+                    // Saved when the finger lifts; applies from the next app session's first start (see MemorySlider).
+                    var memory by remember(server.id) { mutableStateOf((server.memoryLimitMb ?: DEFAULT_MEMORY_MB).toFloat()) }
+                    MemorySlider(
+                        value = memory,
+                        onChange = { memory = it },
+                        onChangeFinished = {
+                            val mb = snapMemory(memory)
+                            if (mb != server.memoryLimitMb) state.updateServer(server.copy(memoryLimitMb = mb))
+                        },
+                    )
+                }
             }
         },
         confirmButton = {

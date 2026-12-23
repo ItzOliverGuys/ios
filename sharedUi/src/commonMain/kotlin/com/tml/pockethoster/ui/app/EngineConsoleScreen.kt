@@ -91,7 +91,7 @@ internal fun EngineConsoleScreen(
     val isThisServerActive = runStatus.activeServerId == server.id
     val isThisServerBusy = isThisServerActive && runStatus.state in ACTIVE_RUN_STATES
     val anyOtherRunning = runStatus.activeServerId != null && !isThisServerActive && runStatus.state in ACTIVE_RUN_STATES
-    val installed = state.isInstalled(server.version)
+    val installed = state.isInstalled(installKey(server))
     var commandText by remember(server.id) { mutableStateOf("") }
     var localLines by remember(server.id) { mutableStateOf<List<ConsoleLine>>(emptyList()) }
     val displayLines = lines + localLines
@@ -177,7 +177,7 @@ internal fun EngineConsoleScreen(
                     )
                 }
             } else {
-                InstallCard(state, server.version.orEmpty())
+                InstallCard(state, installKey(server).orEmpty())
             }
             state.lastMessage?.takeIf { isThisServerActive || !installed }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -301,7 +301,7 @@ internal fun InstallCard(state: AppState, version: String) {
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                stringResource(Res.string.platform_needs_install, version),
+                if (version == TML_KEY) needsInstallText(TML_KEY) else stringResource(Res.string.platform_needs_install, version),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -310,7 +310,11 @@ internal fun InstallCard(state: AppState, version: String) {
                 Icon(Icons.Outlined.Download, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (installing) stringResource(Res.string.platform_installing_plain) else stringResource(Res.string.platform_install_server, version),
+                    when {
+                        installing -> stringResource(Res.string.platform_installing_plain)
+                        version == TML_KEY -> "Install tModLoader (official GitHub release)"
+                        else -> stringResource(Res.string.platform_install_server, version)
+                    },
                 )
             }
             if (progress != null && progress.bytesTotal > 0) {

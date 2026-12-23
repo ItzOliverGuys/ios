@@ -374,8 +374,9 @@ private fun NoServersHint(platform: AppPlatform) {
 @Composable
 private fun EngineServerCard(server: ServerConfig, state: AppState, runState: ServerRunState, startEnabled: Boolean) {
     val status = ServerCardStatus.of(runState)
-    val installing = server.version != null && server.version in state.installing
-    val installed = state.isInstalled(server.version)
+    val key = installKey(server)
+    val installing = key != null && key in state.installing
+    val installed = state.isInstalled(key)
     val statusDotColor = when {
         runState == ServerRunState.ERROR -> MaterialTheme.colorScheme.error
         status == ServerCardStatus.ONLINE -> MaterialTheme.colorScheme.primary
@@ -386,7 +387,7 @@ private fun EngineServerCard(server: ServerConfig, state: AppState, runState: Se
         runState == ServerRunState.ERROR -> stringResource(Res.string.status_error)
         status != ServerCardStatus.OFFLINE -> null
         installing -> stringResource(Res.string.platform_installing_plain)
-        !installed -> stringResource(Res.string.platform_needs_install, server.version.orEmpty())
+        !installed -> if (key == TML_KEY) needsInstallText(TML_KEY) else stringResource(Res.string.platform_needs_install, server.version.orEmpty())
         else -> null
     }
     val controls = RunControls.of(runState, isThisServer = true)
@@ -546,7 +547,7 @@ private fun EngineServerCard(server: ServerConfig, state: AppState, runState: Se
 internal fun cardSubtitle(server: ServerConfig): String = stringResource(
     Res.string.card_subtitle,
     stringResource(if (server.software == ServerSoftware.TMODLOADER) Res.string.card_software_tml else Res.string.card_software_terraria),
-    server.version ?: stringResource(Res.string.version_not_selected),
+    if (server.software == ServerSoftware.TMODLOADER) "" else server.version ?: stringResource(Res.string.version_not_selected),
     server.world.maxPlayers,
 ).replace("  ", " ")
 

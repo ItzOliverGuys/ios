@@ -2,6 +2,10 @@
 
 package com.tml.pockethoster.ui.app
 
+import kotlin.math.roundToInt
+import androidx.compose.material3.Slider
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +85,9 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
     var step by remember { mutableStateOf(0) }
     var name by remember { mutableStateOf("") }
     var version by remember { mutableStateOf(TerrariaServerPackageSpec.KNOWN_VERSIONS.first()) }
+    var software by remember { mutableStateOf(ServerSoftware.TERRARIA) }
+    var memoryMb by remember { mutableStateOf(DEFAULT_MEMORY_MB.toFloat()) }
+    val isTml = software == ServerSoftware.TMODLOADER
     var worldName by remember { mutableStateOf("Pocket World") }
     var seed by remember { mutableStateOf("") }
     var worldSize by remember { mutableStateOf(WorldSize.SMALL) }
@@ -90,7 +97,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
     var showErrors by remember { mutableStateOf(false) }
 
     fun draft() = ServerDraft(
-        name = name, software = ServerSoftware.TERRARIA, version = version, worldName = worldName,
+        name = name, software = software, version = if (isTml) TML_KEY else version, worldName = worldName,
         worldSize = worldSize, difficulty = difficulty, seed = seed,
         maxPlayers = maxPlayers.toIntOrNull() ?: 0, port = port.toIntOrNull() ?: 0,
     )
@@ -153,8 +160,9 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                             icon = Icons.Outlined.VideogameAsset,
                             title = stringResource(Res.string.server_type_terraria),
                             description = stringResource(Res.string.server_type_terraria_description),
-                            selected = true,
+                            selected = !isTml,
                             enabled = true,
+                            onClick = { software = ServerSoftware.TERRARIA },
                         )
                         SoftwareOption(
                             icon = Icons.Outlined.Extension,
@@ -164,11 +172,19 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                             } else {
                                 stringResource(Res.string.platform_tmodloader_cannot_run, platform.displayName)
                             },
-                            selected = false,
+                            selected = isTml,
                             enabled = platform.tModLoaderSupported,
+                            onClick = { software = ServerSoftware.TMODLOADER },
                         )
                     }
-                    1 -> {
+                    1 -> if (isTml) {
+                        StepHeading(Res.string.step_version_title, "tModLoader servers use the tModLoader release in Settings › Installations.")
+                        NoteCard(
+                            Icons.Outlined.Extension,
+                            "Install tModLoader from Installations (the official GitHub release, or your own tModLoader.zip). It runs without JIT on " +
+                                "${platform.displayName}: mods that need IL edits or native detours are skipped, and the first start takes a few minutes.",
+                        )
+                    } else {
                         StepHeading(Res.string.step_version_title, stringResource(Res.string.step_version_description, stringResource(Res.string.card_software_terraria)))
                         // The same selectable cards as Android's Version step (no 48 dp radio rows):
                         // explicit text colors, compact 14 dp padding, and a check on the chosen one.
@@ -187,6 +203,8 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                         StepHeading(Res.string.step_memory_title, stringResource(Res.string.step_memory_description))
                         if (!platform.memoryAllocationSupported) {
                             NoteCard(Icons.Outlined.Memory, stringResource(Res.string.platform_memory_note, platform.displayName))
+                        } else {
+                            MemorySlider(value = memoryMb, onChange = { memoryMb = it })
                         }
                     }
                     3 -> {
@@ -221,8 +239,9 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                     else -> {
                         StepHeading(Res.string.step_review_title, stringResource(Res.string.step_review_description))
                         ReviewRow(stringResource(Res.string.field_server_name), name.trim())
-                        ReviewRow(stringResource(Res.string.review_software), stringResource(Res.string.server_type_terraria))
-                        ReviewRow(stringResource(Res.string.review_version), version)
+                        ReviewRow(stringResource(Res.string.review_software), stringResource(if (isTml) Res.string.server_type_tmodloader else Res.string.server_type_terraria))
+                        if (!isTml) ReviewRow(stringResource(Res.string.review_version), version)
+                        if (platform.memoryAllocationSupported) ReviewRow("RAM", memoryLabel(memoryMb.toInt()))
                         ReviewRow(stringResource(Res.string.field_world_name), worldName.trim())
                         ReviewRow(stringResource(Res.string.field_seed_short), seed.trim().ifEmpty { stringResource(Res.string.review_random_seed) })
                         ReviewRow(stringResource(Res.string.world_size_label), stringResource(worldSize.label()))
@@ -267,8 +286,9 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                 ServerConfig(
                                     id = Uuid.random().toString(),
                                     name = d.name.trim(),
-                                    software = ServerSoftware.TERRARIA,
-                                    version = version,
+                                    software = software,
+                                    version = if (isTml) TML_KEY else version,
+                                    memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb) else null,
                                     world = WorldSettings(d.worldName.trim(), d.worldSize, d.difficulty, d.seed.trim(), d.maxPlayers, d.port),
                                     createdAt = Clock.System.now().toEpochMilliseconds(),
                                 ),
@@ -328,10 +348,10 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SoftwareOption(icon: ImageVector, title: String, description: String, selected: Boolean, enabled: Boolean) {
+private fun SoftwareOption(icon: ImageVector, title: String, description: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit = {}) {
     val alpha = if (enabled) 1f else 0.5f
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
@@ -345,6 +365,47 @@ private fun SoftwareOption(icon: ImageVector, title: String, description: String
             }
             RadioButton(selected = selected, onClick = null, enabled = enabled)
         }
+    }
+}
+
+internal const val MIN_MEMORY_MB = 512
+internal const val MAX_MEMORY_MB = 3072
+internal const val DEFAULT_MEMORY_MB = 1536
+
+/** The slider's value rounded to 128 MB steps. */
+internal fun snapMemory(value: Float): Int =
+    ((value / 128f).roundToInt() * 128).coerceIn(MIN_MEMORY_MB, MAX_MEMORY_MB)
+
+internal fun memoryLabel(mb: Int): String =
+    if (mb % 1024 == 0) "${mb / 1024} GB" else "${(mb * 10 / 1024) / 10.0} GB ($mb MB)"
+
+/**
+ * RAM for the server's .NET heap, 512 MB to 3 GB. The runtime starts once per app session, so the
+ * first server started after opening the app sets it for that session.
+ */
+@Composable
+internal fun MemorySlider(value: Float, onChange: (Float) -> Unit, onChangeFinished: (() -> Unit)? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "RAM: ${memoryLabel(snapMemory(value))}",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            onValueChangeFinished = onChangeFinished,
+            valueRange = MIN_MEMORY_MB.toFloat()..MAX_MEMORY_MB.toFloat(),
+            steps = (MAX_MEMORY_MB - MIN_MEMORY_MB) / 128 - 1,
+        )
+        Text(
+            "The server's .NET heap may grow to this size. The runtime starts once per app session, so the first server you " +
+                "start after opening the app sets it; to change it, close the app fully and reopen it. Too high and iOS may close " +
+                "the app; tModLoader with mods needs about 1.5 GB or more.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
