@@ -26,7 +26,9 @@ class ServerProfileCodecTest {
         val text = ServerProfileCodec.encode(server)
         assertTrue(text.all { it.code in 0x0A..0x7E }, "ASCII only")
         assertEquals(server, ServerProfileCodec.decode(text, id))
+        // One port: with Public IP on, the game port and the relay port are the same number.
         val custom = server.copy(
+            world = server.world.copy(port = 23456),
             publicIp = PublicIpConfig(true, remotePort = 23456),
             automation = ServerAutomationConfig(autoRestartOnCrash = true, autoSaveIntervalMinutes = 15),
         )
