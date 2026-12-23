@@ -16,7 +16,7 @@ permissions:
 jobs:
   shared-ios:
     name: Shared KMP framework & tests (iOS simulator)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
@@ -46,7 +46,7 @@ jobs:
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 90
 
     steps:
@@ -159,7 +159,7 @@ jobs:
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
     name: iPhone IPA (Release, unsigned)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
