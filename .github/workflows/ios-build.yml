@@ -19,6 +19,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   shared-ios:
@@ -50,6 +51,11 @@ jobs:
           chmod +x gradlew
           ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --stacktrace
           ls -la shared/build/bin/iosSimulatorArm64/debugFramework/
+      - name: Stop the other jobs if this one failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
@@ -176,6 +182,11 @@ jobs:
             probe.log
             latest.log
           if-no-files-found: warn
+      - name: Stop the other jobs if this one failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
@@ -258,3 +269,8 @@ jobs:
           path: tML-Pocket-Hoster-ios-unsigned.ipa
           archive: false
           if-no-files-found: error
+      - name: Stop the other jobs if this one failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
