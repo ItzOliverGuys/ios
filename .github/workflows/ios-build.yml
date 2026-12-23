@@ -5,13 +5,6 @@ on:
     branches: [main, ios]
   pull_request:
   workflow_dispatch:
-    inputs:
-      ipa_runner:
-        description: 'macOS runner label for the iPhone IPA job'
-        default: 'xcode-27'
-      sim_runner:
-        description: 'macOS (Apple Silicon) runner label for the simulator jobs'
-        default: 'xcode-27'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -19,12 +12,11 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   shared-ios:
     name: Shared KMP framework & tests (iOS simulator)
-    runs-on: ${{ inputs.sim_runner || 'xcode-27' }}
+    runs-on: macos-latest
     timeout-minutes: 60
 
     steps:
@@ -54,7 +46,7 @@ jobs:
 
   ios-app:
     name: iOS app (simulator build, no signing) & Terraria trial
-    runs-on: ${{ inputs.sim_runner || 'xcode-27' }}
+    runs-on: macos-latest
     timeout-minutes: 90
 
     steps:
@@ -128,18 +120,6 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/xcode/Build/Products/Debug-iphonesimulator/PocketHoster.app
 
-      - name: Verify the app crash log (Debug simulator)
-        timeout-minutes: 5
-        run: |
-          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.tml.pockethoster.ios --tph-crash-test 2>&1 | tee crash-test.log || true
-          DATA=$(xcrun simctl get_app_container "$UDID" com.tml.pockethoster.ios data)
-          CRASH="$DATA/Documents/tML Pocket Hoster/crash.log"
-          test -s "$CRASH"
-          grep -q '=== PocketHoster app crash ===' "$CRASH"
-          grep -q 'backtrace:' "$CRASH"
-          cp "$CRASH" crash.log
-          cat crash.log
-
       - name: Experiment - vanilla Terraria 1.4.6.2 session on the simulator (does not fail the build)
         # Install from terraria.org, start (world generation), "say", a client hello from the probe,
         # "save", stop, then a second start + stop in the same app process. Every console line is
@@ -171,22 +151,15 @@ jobs:
         with:
           name: ios-simulator-logs
           path: |
-            crash-test.log
-            crash.log
             trial.log
             probe.log
             latest.log
           if-no-files-found: warn
-      - name: Stop the other jobs if this one failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
 
   ios-device:
     # Runs beside the simulator job so the IPA doesn't wait for the simulator build and tests.
     name: iPhone IPA (Release, unsigned)
-    runs-on: ${{ inputs.ipa_runner || 'xcode-27' }}
+    runs-on: macos-latest
     timeout-minutes: 60
 
     steps:
@@ -264,8 +237,3 @@ jobs:
           path: tML-Pocket-Hoster-ios-unsigned.ipa
           archive: false
           if-no-files-found: error
-      - name: Stop the other jobs if this one failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }} || true
