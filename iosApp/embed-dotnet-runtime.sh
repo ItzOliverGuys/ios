@@ -47,6 +47,34 @@ for lib in "${PACK}"/native/*.dylib; do
     codesign --verify "${dest}" 2>/dev/null || codesign --force --sign - --timestamp=none "${dest}"
   fi
 done
+# iPhone: the ios-arm64 pack's libmonosgen-2.0.dylib loads its components (marshal-ilgen, ...) as
+# separate dylibs, but that pack ships the components only as static libraries. Without
+# marshal-ilgen the interpreter crashes (SIGSEGV in emit_native_wrapper_ilgen) the first time it
+# compiles a P/Invoke. The simulator pack has libmono-component-marshal-ilgen.dylib, which is why
+# the simulator worked. So on iPhone, relink libmonosgen-2.0.dylib from the static runtime with
+# marshal-ilgen built in and the other components as their stubs (same install name and exports).
+if [ "${PLATFORM_NAME}" = "iphoneos" ]; then
+  N="${PACK}/native"
+  OUT="${DERIVED_FILE_DIR:-${TARGET_TEMP_DIR}}/mono-static/libmonosgen-2.0.dylib"
+  mkdir -p "$(dirname "${OUT}")"
+  set -- \
+    -dynamiclib -arch arm64 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+    -miphoneos-version-min="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}" \
+    -install_name "@rpath/libmonosgen-2.0.dylib" \
+    -Wl,-force_load,"${N}/libmonosgen-2.0.a" \
+    "${N}/libmono-component-marshal-ilgen-static.a" \
+    "${N}/libmono-component-debugger-stub-static.a" \
+    "${N}/libmono-component-hot_reload-stub-static.a" \
+    "${N}/libmono-component-diagnostics_tracing-stub-static.a" \
+    -framework CoreFoundation -framework Foundation -lz -liconv -lc++ -lobjc
+  if xcrun --sdk iphoneos clang "$@" -o "${OUT}"; then
+    echo "note: relinked libmonosgen-2.0.dylib with marshal-ilgen (static components)"
+  else
+    echo "warning: strict relink failed; retrying with -undefined dynamic_lookup"
+    xcrun --sdk iphoneos clang "$@" -Wl,-undefined,dynamic_lookup -o "${OUT}"
+  fi
+  cp -f "${OUT}" "${APP}/Frameworks/libmonosgen-2.0.dylib"
+fi
 cp -f "${PACK}"/lib/net10.0/*.dll "${APP}/dotnet/"
 cp -f "${PACK}"/native/System.Private.CoreLib.dll "${APP}/dotnet/"
 cp -f "${BOOTSTRAP}" "${APP}/dotnet/"

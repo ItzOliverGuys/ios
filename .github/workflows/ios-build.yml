@@ -86,6 +86,8 @@ jobs:
           test -f ipa/Payload/PocketHoster.app/dotnet/Mono.Cecil.dll
           test -f ipa/Payload/PocketHoster.app/dotnet/System.IO.Packaging.dll
           test -f ipa/Payload/PocketHoster.app/dotnet/System.Windows.Forms.dll
+          # marshal-ilgen must be inside the iPhone runtime (see embed-dotnet-runtime.sh); report it.
+          if nm ipa/Payload/PocketHoster.app/Frameworks/libmonosgen-2.0.dylib | grep -q -i 'marshal_ilgen'; then echo "marshal-ilgen: built in"; else echo "::warning::marshal-ilgen not found in libmonosgen-2.0.dylib"; fi
           (cd ipa && zip -qry ../tML-Pocket-Hoster-ios-unsigned.ipa Payload)
           ls -la tML-Pocket-Hoster-ios-unsigned.ipa
 
