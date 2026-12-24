@@ -135,8 +135,15 @@ public static class TmlLauncher
             string[] lines;
             using (var fs = new FileStream(newest, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var sr = new StreamReader(fs)) lines = sr.ReadToEnd().Split('\n');
+            // The fatal error is the first FATAL/ERROR entry; later lines are mostly the exit unwinding.
+            var first = Array.FindIndex(lines, l => l.Contains("/FATAL]") || l.Contains("/ERROR]"));
+            if (first >= 0)
+            {
+                log.WriteLine($"[tml-ios] First error in {Path.GetFileName(newest)}:");
+                foreach (var line in lines.Skip(first).Take(40)) if (line.Length > 0) log.WriteLine("  " + line.TrimEnd('\r'));
+            }
             log.WriteLine($"[tml-ios] Last lines of {Path.GetFileName(newest)}:");
-            foreach (var line in lines.Skip(Math.Max(0, lines.Length - 40))) if (line.Length > 0) log.WriteLine("  " + line.TrimEnd('\r'));
+            foreach (var line in lines.Skip(Math.Max(0, lines.Length - 20))) if (line.Length > 0) log.WriteLine("  " + line.TrimEnd('\r'));
         }
         catch (Exception e)
         {

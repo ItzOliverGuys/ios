@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 8;
+    public const int Version = 9;
 
     private static readonly string[] DetourTypes =
     {
@@ -635,7 +635,11 @@ public static class TmlPatcher
         // SDL2: a dedicated server needs none of it, and iOS has no SDL2 library, yet tModLoader calls it on
         // the server path too (FNA logging, DPI setup, and the fatal-error message box, whose SDL_GetError
         // failing hides the real error). Every SDL2.SDL call becomes "pop the arguments, push a default".
-        var sdlCalls = StubSdl(module);
+        var sdlCalls = StubCalls(module, mr => mr.DeclaringType.FullName == "SDL2.SDL");
+        // System.Console on iOS has no terminal: title, colors, cursor and window size throw
+        // PlatformNotSupportedException (tModLoader's server sets the title and colors at startup and in its
+        // first-chance exception logger). Those calls become no-ops; reading and writing lines still work.
+        var consoleCalls = StubCalls(module, mr => mr.DeclaringType.FullName == "System.Console" && ConsoleNoOps.Contains(mr.Name));
 
         // Any other `new Hook(...)` / `new ILHook(...)` tModLoader makes for itself becomes null with a log line.
         var skipped = 0;
@@ -671,7 +675,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server)");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>
@@ -708,8 +712,19 @@ public static class TmlPatcher
         log.WriteLine($"[tml-ios] MonoMod.RuntimeDetour: hook endpoints routed, {ctors} detour constructors now throw PlatformNotSupportedException");
     }
 
-    /// <summary>Replaces each call to an SDL2.SDL method with pops of its arguments and the return type's default.</summary>
-    private static int StubSdl(ModuleDefinition module)
+    private static readonly HashSet<string> ConsoleNoOps = new()
+    {
+        "set_Title", "get_Title", "Clear", "Beep", "ResetColor",
+        "set_ForegroundColor", "get_ForegroundColor", "set_BackgroundColor", "get_BackgroundColor",
+        "set_InputEncoding", "set_OutputEncoding", "set_CursorVisible", "get_CursorVisible", "SetCursorPosition",
+        "get_CursorLeft", "set_CursorLeft", "get_CursorTop", "set_CursorTop", "get_CursorSize", "set_CursorSize",
+        "get_WindowWidth", "set_WindowWidth", "get_WindowHeight", "set_WindowHeight", "get_BufferWidth",
+        "set_BufferWidth", "get_BufferHeight", "set_BufferHeight", "SetWindowSize", "SetBufferSize",
+        "get_KeyAvailable", "set_TreatControlCAsInput", "get_TreatControlCAsInput",
+    };
+
+    /// <summary>Replaces each static call matching <paramref name="match"/> with pops of its arguments and the return type's default.</summary>
+    private static int StubCalls(ModuleDefinition module, Func<MethodReference, bool> match)
     {
         var count = 0;
         foreach (var type in module.GetTypes())
@@ -720,7 +735,7 @@ public static class TmlPatcher
             foreach (var ins in m.Body.Instructions.ToList())
             {
                 if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) || ins.Operand is not MethodReference mr) continue;
-                if (mr.DeclaringType.FullName != "SDL2.SDL" || mr.HasThis) continue;
+                if (mr.HasThis || !match(mr)) continue;
                 var replacement = new List<Instruction>();
                 for (var i = 0; i < mr.Parameters.Count; i++) replacement.Add(il.Create(OpCodes.Pop));
                 var ret = mr.ReturnType;
@@ -782,7 +797,7 @@ public static class TmlPatcher
                 }
                 else if (t.FullName == "System.String")
                 {
-                    list.Add(il.Create(OpCodes.Ldstr, "SDL is not available on iOS"));
+                    list.Add(il.Create(OpCodes.Ldstr, ""));
                 }
                 else
                 {
