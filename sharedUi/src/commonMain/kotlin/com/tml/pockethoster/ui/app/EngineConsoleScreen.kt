@@ -182,6 +182,9 @@ internal fun EngineConsoleScreen(
             state.lastMessage?.takeIf { isThisServerActive || !installed }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            state.automationNote?.takeIf { state.lastStartedId == server.id }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

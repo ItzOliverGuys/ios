@@ -75,6 +75,48 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
             }
         }
 
+        // Periodic auto-save: sends `save` every N minutes while the server runs.
+        val runningServer = state.servers.firstOrNull { it.id == engineState.serverId }
+        val autoSaveMinutes = runningServer?.automation?.autoSaveIntervalMinutes ?: 0
+        LaunchedEffect(engineState.runState, engineState.serverId, autoSaveMinutes) {
+            if (engineState.runState != EngineRunState.RUNNING || autoSaveMinutes <= 0) return@LaunchedEffect
+            while (true) {
+                kotlinx.coroutines.delay(autoSaveMinutes * 60_000L)
+                if (state.engine.currentState.runState != EngineRunState.RUNNING) break
+                if (state.send("save")) state.automationNote = "Auto-save sent (every $autoSaveMinutes min)."
+            }
+        }
+
+        // Clean restart after the first World generation, to release its peak memory.
+        LaunchedEffect(engineState.runState, state.worldGenRestartId) {
+            val id = state.worldGenRestartId ?: return@LaunchedEffect
+            if (engineState.runState == EngineRunState.RUNNING && engineState.serverId == id) {
+                state.worldGenRestartId = null
+                val server = state.servers.firstOrNull { it.id == id } ?: return@LaunchedEffect
+                state.send("save")
+                kotlinx.coroutines.delay(5_000)
+                state.automationNote = "World generated: restarting once to free memory."
+                AppErrors.guard("Restart") { state.restart(server) }
+            }
+        }
+
+        // Watchdog: restart a server that crashed, at most 3 times in 10 minutes.
+        LaunchedEffect(engineState.runState) {
+            if (engineState.runState != EngineRunState.ERROR || state.pendingRestartId != null) return@LaunchedEffect
+            val server = state.servers.firstOrNull { it.id == state.lastStartedId } ?: return@LaunchedEffect
+            if (!server.automation.autoRestartOnCrash) return@LaunchedEffect
+            state.watchdogRestarts.removeAll { it.elapsedNow() > kotlin.time.Duration.parse("10m") }
+            if (state.watchdogRestarts.size >= 3) {
+                state.automationNote = "Watchdog: 3 crash restarts in 10 minutes, not restarting again."
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(3_000)
+            if (state.engine.currentState.runState != EngineRunState.ERROR) return@LaunchedEffect
+            state.watchdogRestarts.add(kotlin.time.TimeSource.Monotonic.markNow())
+            state.automationNote = "Watchdog: the server crashed, restarting (${state.watchdogRestarts.size}/3)."
+            AppErrors.guard("Watchdog restart") { state.start(server) }
+        }
+
         // The root is not inside a Surface (the grid backdrop shows through), so nothing provides a
         // content color: Text and Icon without an explicit color would fall back to black, which is
         // nearly invisible on the dark theme. Provide the theme's onBackground for the whole app.
@@ -308,9 +350,27 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         )
     }
 
+    /** The server last started from the app (the watchdog restarts this one after a crash). */
+    var lastStartedId by mutableStateOf<String?>(null)
+    /** Set when a server started without a world: restart it once after World generation (option). */
+    var worldGenRestartId by mutableStateOf<String?>(null)
+    /** Watchdog restart times, to cap restarts at 3 per 10 minutes. */
+    val watchdogRestarts = mutableListOf<kotlin.time.TimeMark>()
+    /** The last automatic action (auto-save, watchdog), shown on the Console. */
+    var automationNote by mutableStateOf<String?>(null)
+
     fun start(server: ServerConfig) {
         if (createdNotice?.first == server.id) createdNotice = null
-        lastMessage = engine.start(server).text()
+        val hasWorld = platform.worldFileExists(server)
+        if (hasWorld && server.automation.autoSnapshotOnStart && platform.worldSnapshotsSupported) {
+            platform.createWorldSnapshot(server, automatic = true)?.let { automationNote = "Pre-start backup failed: $it" }
+        }
+        val result = engine.start(server)
+        lastMessage = result.text()
+        if (result is EngineResult.Accepted) {
+            lastStartedId = server.id
+            worldGenRestartId = if (!hasWorld && server.automation.restartAfterFirstWorldGen) server.id else null
+        }
         consoleServerId = server.id
     }
 

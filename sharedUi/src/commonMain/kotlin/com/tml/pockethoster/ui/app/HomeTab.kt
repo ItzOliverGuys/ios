@@ -124,11 +124,11 @@ internal fun HomeTab(state: AppState, runStatus: ServerRunStatus) {
     }
     state.detailsServerId?.let { id ->
         state.servers.firstOrNull { it.id == id }?.let { server ->
-            ServerDetailsDialog(
+            ServerSettingsScreen(
                 server = server,
                 state = state,
                 runState = if (runStatus.activeServerId == id) runStatus.state else ServerRunState.STOPPED,
-                onDismiss = { state.detailsServerId = null },
+                onClose = { state.detailsServerId = null },
             )
         }
     }

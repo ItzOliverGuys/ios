@@ -37,6 +37,26 @@ interface AppPlatform {
     /** Test Relay Connection: a short TCP check of the relay; [onDone] gets (reachable, message) on the main thread. */
     fun testRelay(onDone: (Boolean, String) -> Unit) = onDone(false, "Not available on $displayName.")
 
+    /** World backups (snapshots) of a server's world files, kept in the server's own folder. */
+    val worldSnapshotsSupported: Boolean get() = false
+
+    /** The server's world snapshots, newest first. */
+    fun listWorldSnapshots(server: ServerConfig): List<WorldSnapshotInfo> = emptyList()
+
+    /**
+     * Copies the server's current world files into a new snapshot. [automatic] snapshots (taken
+     * before a start) keep only the newest [AUTO_SNAPSHOTS_KEPT]. Returns why it failed, or null.
+     */
+    fun createWorldSnapshot(server: ServerConfig, automatic: Boolean): String? = "Not available on $displayName."
+
+    /** Puts a snapshot's world files back in place of the current ones (server must be stopped). */
+    fun restoreWorldSnapshot(server: ServerConfig, snapshotId: String): String? = "Not available on $displayName."
+
+    fun deleteWorldSnapshot(server: ServerConfig, snapshotId: String): String? = "Not available on $displayName."
+
+    /** Whether the server's world file exists yet (false before its first world generation). */
+    fun worldFileExists(server: ServerConfig): Boolean = true
+
     /** Import from and export to other apps (the system file picker and share sheet). */
     val importExportSupported: Boolean get() = false
 
@@ -111,3 +131,15 @@ sealed class TextFileResult {
 
     data class Failed(val reason: String) : TextFileResult()
 }
+
+/** Snapshots taken automatically before a start that are kept; older automatic ones are deleted. */
+const val AUTO_SNAPSHOTS_KEPT = 5
+
+/** One world snapshot of a server. */
+data class WorldSnapshotInfo(
+    val id: String,
+    val createdAtMs: Long,
+    val automatic: Boolean,
+    val sizeBytes: Long,
+    val fileCount: Int,
+)

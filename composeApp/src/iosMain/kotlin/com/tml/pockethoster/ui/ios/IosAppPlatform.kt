@@ -17,6 +17,10 @@ import com.tml.pockethoster.storage.ServerStorageLayout
 import com.tml.pockethoster.ui.app.AppPlatform
 import com.tml.pockethoster.ui.app.ServerFileEntry
 import com.tml.pockethoster.ui.app.TextFileResult
+import com.tml.pockethoster.ui.app.WorldSnapshotInfo
+import com.tml.pockethoster.ui.app.AUTO_SNAPSHOTS_KEPT
+import com.tml.pockethoster.domain.TerrariaServerConfigText
+import platform.Foundation.timeIntervalSince1970
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSString
 import platform.Foundation.NSURL
@@ -182,6 +186,79 @@ class IosAppPlatform(private val paths: DarwinPaths) : AppPlatform {
         onDone(null)
     }
 
+    // World snapshots: copies of the world's files (.wld, .twld and their .bak) in
+    // <server>/WorldBackups/<createdMs>-<auto|manual>/, so the Files app shows them too.
+    override val worldSnapshotsSupported: Boolean = true
+
+    private fun snapshotsDir(serverId: String) = "${paths.serverDir(serverId)}/$SNAPSHOTS_DIR"
+
+    private fun worldFiles(server: ServerConfig): List<String> {
+        val base = TerrariaServerConfigText.worldFileName(server)
+        return DarwinFs.list(paths.worldsDir(server.id)).filter { it.startsWith("$base.") }
+    }
+
+    override fun worldFileExists(server: ServerConfig): Boolean =
+        DarwinFs.exists("${paths.worldsDir(server.id)}/${TerrariaServerConfigText.worldFileName(server)}.wld")
+
+    override fun listWorldSnapshots(server: ServerConfig): List<WorldSnapshotInfo> {
+        if (!ServerStorageLayout.isSafeSegment(server.id)) return emptyList()
+        val dir = snapshotsDir(server.id)
+        if (!DarwinFs.isDirectory(dir)) return emptyList()
+        return DarwinFs.list(dir).mapNotNull { id ->
+            val created = id.substringBefore('-').toLongOrNull() ?: return@mapNotNull null
+            val folder = "$dir/$id"
+            if (!DarwinFs.isDirectory(folder)) return@mapNotNull null
+            val files = DarwinFs.list(folder)
+            WorldSnapshotInfo(
+                id = id,
+                createdAtMs = created,
+                automatic = id.endsWith("-auto"),
+                sizeBytes = files.sumOf { DarwinFs.size("$folder/$it") ?: 0L },
+                fileCount = files.size,
+            )
+        }.sortedByDescending { it.createdAtMs }
+    }
+
+    override fun createWorldSnapshot(server: ServerConfig, automatic: Boolean): String? {
+        if (!ServerStorageLayout.isSafeSegment(server.id)) return "Invalid server"
+        val files = worldFiles(server)
+        if (files.isEmpty()) return "This world has not been generated yet. Start the server once first."
+        val now = (NSDate().timeIntervalSince1970 * 1000).toLong()
+        val id = "$now-${if (automatic) "auto" else "manual"}"
+        val folder = "${snapshotsDir(server.id)}/$id"
+        if (!DarwinFs.mkdirs(folder)) return "Could not create the backup folder"
+        val worlds = paths.worldsDir(server.id)
+        val failed = files.count { !DarwinFs.copy("$worlds/$it", "$folder/$it") }
+        if (failed > 0) {
+            DarwinFs.remove(folder)
+            return "Could not copy the world files"
+        }
+        if (automatic) {
+            listWorldSnapshots(server).filter { it.automatic }.drop(AUTO_SNAPSHOTS_KEPT)
+                .forEach { DarwinFs.remove("${snapshotsDir(server.id)}/${it.id}") }
+        }
+        return null
+    }
+
+    override fun restoreWorldSnapshot(server: ServerConfig, snapshotId: String): String? {
+        if (!ServerStorageLayout.isSafeSegment(server.id) || !ServerStorageLayout.isSafeSegment(snapshotId)) return "Invalid backup"
+        val folder = "${snapshotsDir(server.id)}/$snapshotId"
+        val files = DarwinFs.list(folder)
+        if (files.isEmpty()) return "Backup not found"
+        val worlds = paths.worldsDir(server.id)
+        DarwinFs.mkdirs(worlds)
+        // Keep what is being replaced as one more automatic backup, so a restore can be undone.
+        if (worldFiles(server).isNotEmpty()) createWorldSnapshot(server, automatic = true)
+        worldFiles(server).forEach { DarwinFs.remove("$worlds/$it") }
+        val failed = files.count { !DarwinFs.copy("$folder/$it", "$worlds/$it") }
+        return if (failed == 0) null else "Could not restore $failed file(s)"
+    }
+
+    override fun deleteWorldSnapshot(server: ServerConfig, snapshotId: String): String? {
+        if (!ServerStorageLayout.isSafeSegment(server.id) || !ServerStorageLayout.isSafeSegment(snapshotId)) return "Invalid backup"
+        return if (DarwinFs.remove("${snapshotsDir(server.id)}/$snapshotId")) null else "Could not delete the backup"
+    }
+
     /** Not known yet: reading the Wi-Fi address needs network APIs this build does not use. */
     override fun lanEndpoint(port: Int): String? = null
 
@@ -237,5 +314,6 @@ class IosAppPlatform(private val paths: DarwinPaths) : AppPlatform {
     private companion object {
         /** The same limit as Android's text editor (TextFiles.MAX_EDITABLE_BYTES). */
         const val MAX_EDITABLE_BYTES: Long = 2L * 1024 * 1024
+        const val SNAPSHOTS_DIR = "WorldBackups"
     }
 }
