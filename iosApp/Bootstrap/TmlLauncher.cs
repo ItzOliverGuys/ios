@@ -33,6 +33,7 @@ public static class TmlLauncher
         // -tphbasedir <dir> (the app's own argument, not tModLoader's): tModLoader makes AppContext.BaseDirectory
         // its working directory and writes tModLoader-Logs there. On iOS that is inside the read-only app bundle,
         // so the app points it at the server's own folder (Files app: <server>/tModLoader-Logs).
+        string? tmlLogsDir = null;
         var args = new List<string>(serverArgs);
         var baseIndex = args.IndexOf("-tphbasedir");
         if (baseIndex >= 0 && baseIndex + 1 < args.Count)
@@ -43,7 +44,10 @@ public static class TmlLauncher
             if (!baseDir.EndsWith(Path.DirectorySeparatorChar)) baseDir += Path.DirectorySeparatorChar;
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", baseDir);
             log.WriteLine($"[tml-ios] tModLoader logs: {Path.Combine(baseDir, "tModLoader-Logs")}");
+            tmlLogsDir = Path.Combine(baseDir, "tModLoader-Logs");
         }
+        // MonoLaunch's native-library resolver lists Libraries/Native/<OS> and throws when it is missing.
+        try { Directory.CreateDirectory(Path.Combine(installDir, "Libraries", "Native", "OSX")); } catch (Exception) { }
         serverArgs = args.ToArray();
         HookSlots.Log = log;
         var hooksPath = typeof(HookSlots).Assembly.Location;
@@ -117,6 +121,26 @@ public static class TmlLauncher
         thread.Start();
         thread.Join();
         log.WriteLine($"[tml-ios] tModLoader ended with code {code} ({StackSpill.Count} deep-recursion thread hand-offs)");
+        if (code != 0 && tmlLogsDir != null) EchoLogTail(tmlLogsDir, log);
         return code;
+    }
+
+    /// <summary>On a failed run, copies the end of tModLoader's own newest log to the console (its fatal error is there).</summary>
+    private static void EchoLogTail(string logsDir, TextWriter log)
+    {
+        try
+        {
+            var newest = Directory.EnumerateFiles(logsDir, "*.log").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            if (newest == null) return;
+            string[] lines;
+            using (var fs = new FileStream(newest, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs)) lines = sr.ReadToEnd().Split('\n');
+            log.WriteLine($"[tml-ios] Last lines of {Path.GetFileName(newest)}:");
+            foreach (var line in lines.Skip(Math.Max(0, lines.Length - 40))) if (line.Length > 0) log.WriteLine("  " + line.TrimEnd('\r'));
+        }
+        catch (Exception e)
+        {
+            log.WriteLine($"[tml-ios] Could not read tModLoader's log: {e.Message}");
+        }
     }
 }

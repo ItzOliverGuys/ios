@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 7;
+    public const int Version = 8;
 
     private static readonly string[] DetourTypes =
     {
@@ -632,6 +632,11 @@ public static class TmlPatcher
             }
         }
 
+        // SDL2: a dedicated server needs none of it, and iOS has no SDL2 library, yet tModLoader calls it on
+        // the server path too (FNA logging, DPI setup, and the fatal-error message box, whose SDL_GetError
+        // failing hides the real error). Every SDL2.SDL call becomes "pop the arguments, push a default".
+        var sdlCalls = StubSdl(module);
+
         // Any other `new Hook(...)` / `new ILHook(...)` tModLoader makes for itself becomes null with a log line.
         var skipped = 0;
         foreach (var type in module.GetTypes())
@@ -666,7 +671,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server)");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>
@@ -701,6 +706,91 @@ public static class TmlPatcher
             }
         }
         log.WriteLine($"[tml-ios] MonoMod.RuntimeDetour: hook endpoints routed, {ctors} detour constructors now throw PlatformNotSupportedException");
+    }
+
+    /// <summary>Replaces each call to an SDL2.SDL method with pops of its arguments and the return type's default.</summary>
+    private static int StubSdl(ModuleDefinition module)
+    {
+        var count = 0;
+        foreach (var type in module.GetTypes())
+        foreach (var m in type.Methods)
+        {
+            if (!m.HasBody || type.FullName == "SDL2.SDL") continue;
+            var il = m.Body.GetILProcessor();
+            foreach (var ins in m.Body.Instructions.ToList())
+            {
+                if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) || ins.Operand is not MethodReference mr) continue;
+                if (mr.DeclaringType.FullName != "SDL2.SDL" || mr.HasThis) continue;
+                var replacement = new List<Instruction>();
+                for (var i = 0; i < mr.Parameters.Count; i++) replacement.Add(il.Create(OpCodes.Pop));
+                var ret = mr.ReturnType;
+                var last = DefaultValue(m, il, ret);
+                replacement.AddRange(last);
+                // The call instruction itself becomes the last instruction, so branches to it stay valid.
+                var tail = replacement.Count > 0 ? replacement[^1] : il.Create(OpCodes.Nop);
+                if (replacement.Count > 0) replacement.RemoveAt(replacement.Count - 1);
+                foreach (var r in replacement) il.InsertBefore(ins, r);
+                ins.OpCode = tail.OpCode;
+                ins.Operand = tail.Operand;
+                if (replacement.Count > 0)
+                {
+                    foreach (var other in m.Body.Instructions)
+                    {
+                        if (other.Operand == ins && !replacement.Contains(other)) other.Operand = replacement[0];
+                        if (other.Operand is Instruction[] targets) for (var t = 0; t < targets.Length; t++) if (targets[t] == ins) targets[t] = replacement[0];
+                    }
+                    foreach (var h in m.Body.ExceptionHandlers)
+                    {
+                        if (h.TryStart == ins) h.TryStart = replacement[0];
+                        if (h.HandlerStart == ins) h.HandlerStart = replacement[0];
+                        if (h.TryEnd == ins) h.TryEnd = replacement[0];
+                        if (h.HandlerEnd == ins) h.HandlerEnd = replacement[0];
+                        if (h.FilterStart == ins) h.FilterStart = replacement[0];
+                    }
+                }
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>Instructions that push default(<paramref name="t"/>) (none for void).</summary>
+    private static List<Instruction> DefaultValue(MethodDefinition m, ILProcessor il, TypeReference t)
+    {
+        var list = new List<Instruction>();
+        switch (t.MetadataType)
+        {
+            case MetadataType.Void: break;
+            case MetadataType.Boolean: case MetadataType.Char: case MetadataType.SByte: case MetadataType.Byte:
+            case MetadataType.Int16: case MetadataType.UInt16: case MetadataType.Int32: case MetadataType.UInt32:
+                list.Add(il.Create(OpCodes.Ldc_I4_0)); break;
+            case MetadataType.Int64: case MetadataType.UInt64:
+                list.Add(il.Create(OpCodes.Ldc_I8, 0L)); break;
+            case MetadataType.Single: list.Add(il.Create(OpCodes.Ldc_R4, 0f)); break;
+            case MetadataType.Double: list.Add(il.Create(OpCodes.Ldc_R8, 0d)); break;
+            case MetadataType.IntPtr: case MetadataType.UIntPtr: case MetadataType.Pointer: case MetadataType.FunctionPointer:
+                list.Add(il.Create(OpCodes.Ldc_I4_0)); list.Add(il.Create(OpCodes.Conv_U)); break;
+            default:
+                if (t.IsValueType || (t.Resolve()?.IsValueType ?? false))
+                {
+                    var local = new VariableDefinition(m.Module.ImportReference(t));
+                    m.Body.Variables.Add(local);
+                    m.Body.InitLocals = true;
+                    list.Add(il.Create(OpCodes.Ldloca, local));
+                    list.Add(il.Create(OpCodes.Initobj, m.Module.ImportReference(t)));
+                    list.Add(il.Create(OpCodes.Ldloc, local));
+                }
+                else if (t.FullName == "System.String")
+                {
+                    list.Add(il.Create(OpCodes.Ldstr, "SDL is not available on iOS"));
+                }
+                else
+                {
+                    list.Add(il.Create(OpCodes.Ldnull));
+                }
+                break;
+        }
+        return list;
     }
 
     private static void ReplaceBody(MethodDefinition? m, Action<ILProcessor> emit)
