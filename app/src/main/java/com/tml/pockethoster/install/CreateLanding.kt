@@ -32,8 +32,18 @@ object CreateLanding {
      * A vanilla Terraria server gets the installed server files copied in when its version is
      * installed (the wizard only offers installed versions); otherwise the first Start copies them.
      */
-    fun decideFor(software: ServerSoftware, hasTModLoaderInstalled: Boolean, hasTerrariaInstalled: Boolean): AfterCreate = when (software) {
-        ServerSoftware.TMODLOADER -> decide(true, hasTModLoaderInstalled)
+    fun decideFor(
+        software: ServerSoftware,
+        hasTModLoaderInstalled: Boolean,
+        hasTerrariaInstalled: Boolean,
+        /**
+         * True while the Create wizard's background install of this software's server files is
+         * still running: no "install tModLoader" message then, the first Start copies it in.
+         */
+        softwareInstalling: Boolean = false,
+    ): AfterCreate = when (software) {
+        ServerSoftware.TMODLOADER ->
+            if (!hasTModLoaderInstalled && softwareInstalling) AfterCreate.NOTHING else decide(true, hasTModLoaderInstalled)
         ServerSoftware.TERRARIA -> if (hasTerrariaInstalled) AfterCreate.COPY_TERRARIA else AfterCreate.NOTHING
     }
 }

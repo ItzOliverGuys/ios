@@ -154,6 +154,7 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
                         onBack = { state.consoleServerId = null },
                     )
                     state.showCreate -> CreateServerWizard(
+                        state = state,
                         platform = platform,
                         onCancel = { state.showCreate = false },
                         onCreated = { server ->
@@ -358,6 +359,16 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
     val watchdogRestarts = mutableListOf<kotlin.time.TimeMark>()
     /** The last automatic action (auto-save, watchdog), shown on the Console. */
     var automationNote by mutableStateOf<String?>(null)
+    /**
+     * Starts [version]'s install (a Terraria version or [TML_KEY]) unless it is already installing
+     * or installed. The Create wizard calls this when a software (and, for vanilla Terraria, its
+     * version) is picked, so the install runs in the background while the wizard goes on.
+     * Nothing installs at launch; Installations' Install/Reinstall still call [install] directly.
+     */
+    fun ensureInstalled(version: String) {
+        if (version.isEmpty() || version in installing || isInstalled(version)) return
+        install(version)
+    }
 
     fun start(server: ServerConfig) {
         if (createdNotice?.first == server.id) createdNotice = null

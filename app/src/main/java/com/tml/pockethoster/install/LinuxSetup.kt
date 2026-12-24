@@ -103,7 +103,7 @@ data class LinuxSetupStep(
 
 enum class LinuxStartGate {
     START,
-    /** Required Linux components are missing: the install dialog shows. */
+    /** Linux components this server needs are missing: Start says which (no launch-time dialog). */
     INSTALL_COMPONENTS,
     /** No tModLoader server package: point to Installations (never auto-downloaded). */
     INSTALL_TMODLOADER,
@@ -204,6 +204,11 @@ object LinuxSetup {
          * Installations when a tModLoader server is picked (Create sends the user there).
          */
         includeRuntime: Boolean = true,
+        /**
+         * The .NET 8 Debian packages as a step. Only tModLoader (and Steam Workshop) need them;
+         * the setup for a vanilla Terraria server leaves them out.
+         */
+        includeDotnetDependencies: Boolean = true,
     ): LinuxSetupState {
         val distro = archiveStep(
             LinuxSetupStepId.DISTRO,
@@ -220,7 +225,11 @@ object LinuxSetup {
             },
             runtimeArtifact(catalog)?.sizeBytes,
         )
-        val deps = dependencyStep(LinuxSetupStepId.DEPENDENCIES, DEPENDENCY_SET, distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
+        val deps = if (includeDotnetDependencies) {
+            dependencyStep(LinuxSetupStepId.DEPENDENCIES, DEPENDENCY_SET, distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
+        } else {
+            null
+        }
         val mono = if (includeMono) {
             dependencyStep(LinuxSetupStepId.MONO, MONO_SET, distro.installed, distroPackages[DISTRO], records, jobs, packageInstall)
         } else {
@@ -388,10 +397,11 @@ object LinuxSetup {
         // setup) it goes first, so Terraria setup finishes before tModLoader setup's packages;
         // the .NET 8 packages are queued once Mono is done.
         val mono = state.steps.firstOrNull { it.id == LinuxSetupStepId.MONO }
-        val depsBusy = state.step(LinuxSetupStepId.DEPENDENCIES).status == LinuxSetupStatus.IN_PROGRESS
+        val deps = state.steps.firstOrNull { it.id == LinuxSetupStepId.DEPENDENCIES }
+        val depsBusy = deps?.status == LinuxSetupStatus.IN_PROGRESS
         if (!depsBusy) packages(mono, LinuxSetupAction.InstallMono)
         val monoBusy = mono?.status == LinuxSetupStatus.IN_PROGRESS || actions.any { it == LinuxSetupAction.InstallMono }
-        if (!monoBusy) packages(state.step(LinuxSetupStepId.DEPENDENCIES), LinuxSetupAction.InstallDependencies)
+        if (!monoBusy) packages(deps, LinuxSetupAction.InstallDependencies)
         return actions
     }
 

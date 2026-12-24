@@ -33,4 +33,16 @@ class CreateLandingTest {
         assertEquals(AfterCreate.NOTHING, CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TERRARIA, true, hasTerrariaInstalled = false))
         assertEquals(AfterCreate.COPY_TMODLOADER, CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TMODLOADER, true, hasTerrariaInstalled = false))
     }
+
+    @Test
+    fun tModLoaderStillInstallingFromTheWizardShowsNoMissingMessage() {
+        assertEquals(
+            AfterCreate.NOTHING,
+            CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TMODLOADER, false, hasTerrariaInstalled = false, softwareInstalling = true),
+        )
+        assertEquals(
+            AfterCreate.TMODLOADER_MISSING,
+            CreateLanding.decideFor(com.tml.pockethoster.domain.ServerSoftware.TMODLOADER, false, hasTerrariaInstalled = false, softwareInstalling = false),
+        )
+    }
 }

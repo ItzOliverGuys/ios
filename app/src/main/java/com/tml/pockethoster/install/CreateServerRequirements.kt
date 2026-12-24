@@ -59,8 +59,8 @@ data class RequirementState(
 
 /**
  * The result of the first Create step's install check. Only the server software is checked: the
- * Linux environment (Debian 13) and .NET 8 are installed by the launch-time "Install required
- * components" dialog before any server can start, so the wizard no longer asks about them.
+ * wizard installs it together with the Linux environment (Debian 13) and its runtime in the
+ * background as soon as the software is picked ([SoftwareSetup]); nothing installs at launch.
  */
 data class CreateServerGate(
     val software: RequirementState,
