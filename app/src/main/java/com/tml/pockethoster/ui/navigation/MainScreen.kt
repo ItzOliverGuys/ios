@@ -89,16 +89,17 @@ import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.CreateLanding
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
+import com.tml.pockethoster.install.LinuxSetupState
+import com.tml.pockethoster.install.LinuxSetupStepId
+import com.tml.pockethoster.install.SoftwareSetup
 import com.tml.pockethoster.install.LinuxStartGate
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.runtime.TmlPackageManager
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRuntimeController
-import com.tml.pockethoster.ui.components.LinuxSetupDialog
 import com.tml.pockethoster.ui.components.MissingDependenciesDialog
 import com.tml.pockethoster.service.ConsoleCommands
 import kotlinx.coroutines.launch
-import com.tml.pockethoster.ui.components.rememberInstallStarter
 import com.tml.pockethoster.runtime.WorkshopDependencyInstaller
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.LocalHasRootBackdrop
@@ -142,7 +143,6 @@ fun MainScreen(
     val packageManager = remember(context) { TmlPackageManager(context) }
     val installs by InstallationsController.state.collectAsState()
     val catalog by InstallationsController.catalog.collectAsState()
-    val installStarter = rememberInstallStarter()
     val runtimeController = remember(context) { ServerRuntimeController(context) }
     val runStatus by runtimeController.status.collectAsState()
     val copyJobs by ServerCopyController.state.collectAsState()
@@ -169,9 +169,10 @@ fun MainScreen(
     var modsServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var modsOpenedForWorkshop by rememberSaveable { mutableStateOf(false) }
     var modsReturnToFiles by rememberSaveable { mutableStateOf(false) }
-    // Set once the user pressed Install in the required-components dialog: from then on, a step
-    // that becomes installable (the .NET 8 dependencies once Debian 13 lands) is queued too.
-    var linuxSetupRequested by rememberSaveable { mutableStateOf(false) }
+    // The server software picked in the Create wizard, comma-separated ServerSoftware names: what
+    // each needs is installed in the background, and a step that becomes installable later (the
+    // Debian packages once Debian 13 lands) is queued too. Nothing installs at launch.
+    var autoInstallNames by rememberSaveable { mutableStateOf("") }
     // Shown when Start is pressed for a server whose software, Mono/.NET 8 runtime, or frpc is missing.
     var missingSetupPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
     // The "Server created" message on Home after Create; cleared when dismissed or that server starts.
@@ -222,29 +223,54 @@ fun MainScreen(
         openConsoleServerId = server.id
     }
 
-    // First launch installs two things: Terraria setup (Debian 13 + the Mono packages vanilla
-    // Terraria runs on) and tModLoader setup (the .NET 8 runtime + its Debian packages). frpc for
-    // Public IP is added in Installations, with no second popup.
-    val linuxSetup = remember(installs, catalog.entries) {
-        LinuxSetup.state(
+    // Nothing is installed at launch. What each server software needs on the Linux engine:
+    // tModLoader setup (Debian 13 + the .NET 8 runtime + its Debian packages, which Steam Workshop
+    // needs too) and Terraria setup (Debian 13 + the Mono packages vanilla Terraria runs on). The
+    // Create wizard installs them when a software is picked; Installations installs them by hand.
+    val tmlSetup = remember(installs, catalog.entries) {
+        SoftwareSetup.linuxState(
+            software = ServerSoftware.TMODLOADER,
             installed = installs.installed,
             jobs = installs.jobs,
             distroPackages = installs.distroPackages,
             records = installs.dependencyRecords,
             packageInstall = installs.packageInstall,
             catalog = catalog.entries,
-            includeMono = true,
-            includeRuntime = true,
         )
     }
+    val terrariaSetup = remember(installs, catalog.entries) {
+        SoftwareSetup.linuxState(
+            software = ServerSoftware.TERRARIA,
+            installed = installs.installed,
+            jobs = installs.jobs,
+            distroPackages = installs.distroPackages,
+            records = installs.dependencyRecords,
+            packageInstall = installs.packageInstall,
+            catalog = catalog.entries,
+        )
+    }
+    fun setupFor(software: ServerSoftware): LinuxSetupState =
+        if (software == ServerSoftware.TMODLOADER) tmlSetup else terrariaSetup
+    // Debian 13 itself, for the server cards' "Linux components needed" line.
+    val linuxBaseInstalled = tmlSetup.step(LinuxSetupStepId.DISTRO).installed
+    val autoInstallSoftware: Set<ServerSoftware> = remember(autoInstallNames) {
+        autoInstallNames.split(',').mapNotNull { name -> ServerSoftware.entries.firstOrNull { it.name == name } }.toSet()
+    }
 
-    fun runLinuxSetup(retry: Boolean) {
-        // A press with no usable download sources yet fetches them again; the effect below
-        // queues the installs once they arrive.
-        if (retry && (catalog.entries == null || linuxSetup.catalogError != null)) {
+    /**
+     * Queues what [software] still needs: Debian 13, its runtime (.NET 8 or Mono), the Debian
+     * packages and its server files, reusing the Installations artifacts and jobs. Running,
+     * waiting and installed steps are skipped, so this never starts a duplicate.
+     */
+    fun runSoftwareSetup(software: ServerSoftware, retry: Boolean) {
+        if (catalog.entries == null) {
+            InstallationsController.loadCatalog(force = retry)
+        } else if (retry && catalog.entries.orEmpty().any { it.error != null }) {
             InstallationsController.loadCatalog(force = true)
         }
-        LinuxSetup.nextActions(linuxSetup, catalog.entries, retry).forEach { action ->
+        val linux = setupFor(software)
+        val server = SoftwareSetup.serverState(software, installs.installed, installs.jobs)
+        SoftwareSetup.actions(software, linux, server, installs.jobs, catalog.entries, retry).forEach { action ->
             when (action) {
                 is LinuxSetupAction.Install -> InstallationsController.install(context, action.artifact) { }
                 LinuxSetupAction.InstallDependencies ->
@@ -256,10 +282,18 @@ fun MainScreen(
         }
     }
 
+    /** Called by the Create wizard when a software is picked (or Retry is pressed). */
+    fun requestSoftwareSetup(software: ServerSoftware, retry: Boolean) {
+        if (software !in autoInstallSoftware) {
+            autoInstallNames = (autoInstallSoftware + software).joinToString(",") { it.name }
+        }
+        if (installs.loaded) runSoftwareSetup(software, retry)
+    }
+
     // Start launches right away with the mods already enabled for that server; mods are
-    // enabled or disabled beforehand from the Mods screen. While the Linux components are
-    // missing the install dialog is showing (it cannot be dismissed); a missing tModLoader
-    // package points to Installations and is never downloaded without the user's say.
+    // enabled or disabled beforehand from the Mods screen. While Linux components the server
+    // needs are missing, Start says which (still installing, or install them in Installations);
+    // a missing tModLoader package points to Installations. Nothing installs at launch.
     // Start runs the server with the Linux (PRoot) engine from the server's own tModLoader copy;
     // a server without one gets it copied first (with progress in the Console).
     // Before Start or Restart of a tModLoader server, its enabled mods are checked for required
@@ -302,10 +336,11 @@ fun MainScreen(
             Toast.makeText(context, context.getString(R.string.server_copy_wait, it.percent), Toast.LENGTH_SHORT).show()
             return
         }
+        val serverSetup = setupFor(server.software)
         when (
             LinuxSetup.startGate(
                 isTModLoaderServer = server.software == ServerSoftware.TMODLOADER,
-                allInstalled = linuxSetup.allInstalled,
+                allInstalled = serverSetup.allInstalled,
                 hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
             )
         ) {
@@ -323,7 +358,11 @@ fun MainScreen(
                     executeServerLaunch(server, notice)
                 }
             }
-            LinuxStartGate.INSTALL_COMPONENTS -> InstallationsController.refresh(context)
+            LinuxStartGate.INSTALL_COMPONENTS -> {
+                // No launch-time install dialog any more: say what this server still needs.
+                InstallationsController.refresh(context)
+                if (installs.loaded) missingSetupPrompt = SoftwareSetup.missingMessage(server.software, serverSetup)
+            }
             LinuxStartGate.INSTALL_TMODLOADER -> {
                 missingSetupPrompt = context.getString(R.string.tml_missing_title) to context.getString(R.string.tml_missing_body)
             }
@@ -382,21 +421,30 @@ fun MainScreen(
         }
     }
 
-    // Read installs from disk and the download sources once at launch, for the setup dialog.
+    // Read installs from disk and the download sources once at launch (nothing is installed here).
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { InstallationsController.manager(context) }
         InstallationsController.refresh(context)
         InstallationsController.loadCatalog()
     }
 
-    // After Install was pressed, queue whatever became installable (the .NET 8 dependencies need
-    // Debian 13 first). Failed or interrupted steps wait for Retry instead of looping.
-    LaunchedEffect(linuxSetupRequested, linuxSetup, catalog.entries) {
-        if (linuxSetupRequested && !linuxSetup.allInstalled) runLinuxSetup(retry = false)
+    // For each software picked in the Create wizard, queue whatever became installable (the Debian
+    // packages need Debian 13 first; apt runs one package set at a time). This keeps going after
+    // the wizard closes. Failed or interrupted steps wait for the wizard's Retry instead of looping.
+    // A software whose setup is complete is dropped, so a later manual removal in Installations is
+    // never reinstalled behind the user's back.
+    LaunchedEffect(autoInstallSoftware, installs, catalog.entries) {
+        if (!installs.loaded) return@LaunchedEffect
+        val done = autoInstallSoftware.filter { software ->
+            setupFor(software).allInstalled && SoftwareSetup.serverState(software, installs.installed, installs.jobs).ready
+        }.toSet()
+        (autoInstallSoftware - done).forEach { software -> runSoftwareSetup(software, retry = false) }
+        if (done.isNotEmpty()) autoInstallNames = (autoInstallSoftware - done).joinToString(",") { it.name }
     }
 
-    // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen
-    LaunchedEffect(runtimeRefreshTick, showInstallations) {
+    // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen,
+    // and when an install finishes (the wizard's background tModLoader install).
+    LaunchedEffect(runtimeRefreshTick, showInstallations, installs.installed) {
         installedTmlVersions = withContext(Dispatchers.IO) { packageManager.listInstalledTmlVersions() }
     }
 
@@ -438,24 +486,8 @@ fun MainScreen(
         }
     }
 
-    // Launch-time "Install required components" dialog for Debian 13 and the packages Linux +
-    // Workshop need. It never re-pops for .NET 8, Mono or frpc (those live in Installations).
-    val linuxDialogShowing = !showInstallations &&
-        LinuxSetup.shouldShowDialog(installs.loaded, linuxSetup.allInstalled, anyServerActive)
-    if (linuxDialogShowing) {
-        LinuxSetupDialog(
-            state = linuxSetup,
-            catalogLoading = catalog.loading,
-            catalogReady = catalog.entries != null,
-            installRequested = linuxSetupRequested,
-            onInstall = {
-                installStarter.start {
-                    linuxSetupRequested = true
-                    runLinuxSetup(retry = true)
-                }
-            },
-        )
-    }
+    // No launch-time install dialog: the Create wizard installs what the picked software needs,
+    // and Profile → Installations installs anything by hand.
 
     // Launch-time background access: notifications (Android 13+), then the battery explainer.
     // At most once each per launch while not granted, and never over another dialog.
@@ -466,7 +498,7 @@ fun MainScreen(
     var notificationDialogUp by remember { mutableStateOf(false) }
     val launchPrompt = BackgroundAccessPolicy.nextLaunchPrompt(
         state = backgroundAccess,
-        otherDialogShowing = linuxDialogShowing || missingSetupPrompt != null || deleteServerId != null || depPrompt != null ||
+        otherDialogShowing = missingSetupPrompt != null || deleteServerId != null || depPrompt != null ||
             pendingLaunchServer != null || notificationDialogUp,
         notificationsAskedThisRun = notificationsAsked,
         batteryAskedThisRun = batteryAsked,
@@ -555,7 +587,7 @@ fun MainScreen(
             report = prompt.report,
             isRestart = prompt.restart,
             busy = depBusy,
-            linuxReady = linuxSetup.allInstalled,
+            linuxReady = tmlSetup.allInstalled,
             progressMessage = depProgress,
             message = prompt.message,
             onEnable = { dependency ->
@@ -688,6 +720,7 @@ fun MainScreen(
                                     software = created.software,
                                     hasTModLoaderInstalled = installedTmlVersions.isNotEmpty(),
                                     hasTerrariaInstalled = installs.installed.any { it.component == ComponentId.TERRARIA_SERVER },
+                                    softwareInstalling = SoftwareSetup.installingVersion(created.software, installs.jobs) != null,
                                 )
                                 when (after) {
                                     AfterCreate.COPY_TMODLOADER, AfterCreate.COPY_TERRARIA -> ServerCopyController.start(context, created)
@@ -714,6 +747,8 @@ fun MainScreen(
                                 selectedTab = MainTab.Home
                             },
                             onOpenInstallations = { showInstallations = true },
+                            autoInstallRequested = autoInstallSoftware,
+                            onAutoInstall = { software, retry -> requestSoftwareSetup(software, retry) },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -746,7 +781,7 @@ fun MainScreen(
                         isActiveServer = isThisActive,
                         runState = runStatus.state,
                         anotherServerRunning = anyServerActive && !isThisActive,
-                        linuxReady = linuxSetup.allInstalled,
+                        linuxReady = setupFor(selectedServer.software).allInstalled,
                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
                         onStartServer = { requestStartServer(selectedServer) },
                         onStopServer = { runtimeController.stopServer() },
@@ -843,7 +878,7 @@ fun MainScreen(
                                                         },
                                                         onOpenServerSettings = { selectedSettingsServerId = it.id },
                                                         runStatus = runStatus,
-                                                        linuxReady = linuxSetup.allInstalled,
+                                                        linuxReady = linuxBaseInstalled,
                                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
                                                         copyStates = computedCopyStates,
                                                         onStartServer = ::requestStartServer,
@@ -856,7 +891,7 @@ fun MainScreen(
                                                     MainTab.Mods -> ModsScreen(
                                                         servers = moddableServers,
                                                         selectedServer = activeModServer,
-                                                        linuxReady = linuxSetup.allInstalled,
+                                                        linuxReady = tmlSetup.allInstalled,
                                                         openOnWorkshop = modsOpenedForWorkshop,
                                                         workshopSearch = modsWorkshopSearch,
                                                         isTabActive = active,

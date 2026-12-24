@@ -97,7 +97,9 @@ import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.RequirementState
 import com.tml.pockethoster.install.RequirementStatus
-import com.tml.pockethoster.install.VersionOrder
+import com.tml.pockethoster.install.LinuxSetupStatus
+import com.tml.pockethoster.install.SoftwareSetup
+import com.tml.pockethoster.install.SoftwareSetupProgress
 import com.tml.pockethoster.install.component
 import com.tml.pockethoster.linux.DependencySetId
 import com.tml.pockethoster.linux.DependencySets
@@ -126,6 +128,13 @@ fun CreateServerScreen(
     onDone: () -> Unit,
     /** Opens Profile → Installations so a missing install can be added. */
     onOpenInstallations: () -> Unit,
+    /** The software whose requirements were already asked to install in the background. */
+    autoInstallRequested: Set<ServerSoftware> = emptySet(),
+    /**
+     * Installs what a software needs in the background (Debian 13, its runtime, the Debian
+     * packages and its server files); `true` for Retry. Never starts a duplicate.
+     */
+    onAutoInstall: (ServerSoftware, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val initialGeneratedName = rememberSaveable { TerrariaNameGenerator.generate() }
@@ -184,50 +193,64 @@ fun CreateServerScreen(
         CreateServerRequirements.gate(software, installs.installed, installs.jobs)
     }
     val installedVersions = gate.software.installedVersions
-    val version = pickedVersion?.takeIf { it in installedVersions } ?: installedVersions.firstOrNull()
-    // Continue is allowed while the server software or its runtime is missing: Next installs them.
+    // While the server files are still installing in the background, the server is created with
+    // the version being installed (Start resolves it once installed).
+    val installingVersion = remember(installs, software) { SoftwareSetup.installingVersion(software, installs.jobs) }
+    val version = pickedVersion?.takeIf { it in installedVersions } ?: installedVersions.firstOrNull() ?: installingVersion
+    // Continue is allowed while the server software or its runtime is missing: picking it installs them.
     val basicsReady = installs.loaded && gate.software.status != RequirementStatus.NOT_AVAILABLE_ARM64
     val requirementsStarter = rememberInstallStarter()
+    // Software whose background install this wizard started (comma-separated names), so its
+    // status stays on screen through "Installed".
+    var startedHere by rememberSaveable { mutableStateOf("") }
 
     /**
-     * Next on the first step installs what the picked server needs and is still missing: its
-     * server files (newest stable release) and its runtime, Mono for Terraria or .NET 8 for
-     * tModLoader. The catalog only offers this device's architecture (arm64 or armhf).
+     * Picking a software (and Continue on the first step, for the preselected one) starts
+     * installing everything it needs in the background while the wizard goes on: tModLoader gets
+     * Debian 13, the .NET 8 runtime, its Debian packages and the tModLoader server; vanilla
+     * Terraria gets Debian 13, the Mono packages and the Terraria server files (newest stable
+     * release; the catalog only offers this device's architecture). Picking the other software
+     * starts that one too; nothing already started is cancelled.
      */
-    fun installRequirements() {
-        val entries = catalog.entries
-        if (entries == null) {
-            InstallationsController.loadCatalog(force = true)
+    fun startAutoInstall(choice: ServerSoftware, retry: Boolean = false) {
+        if (!installs.loaded) return
+        val server = SoftwareSetup.serverState(choice, installs.installed, installs.jobs)
+        if (server.status == RequirementStatus.NOT_AVAILABLE_ARM64) return
+        val linuxReady = SoftwareSetup.linuxState(
+            software = choice,
+            installed = installs.installed,
+            jobs = installs.jobs,
+            distroPackages = installs.distroPackages,
+            records = installs.dependencyRecords,
+            packageInstall = installs.packageInstall,
+            catalog = catalog.entries,
+        ).allInstalled
+        // Everything already installed: nothing to start (and no notification permission prompt).
+        if (!retry && linuxReady && server.ready) return
+        if (choice.name !in startedHere.split(',')) {
+            startedHere = (startedHere.split(',').filter { it.isNotEmpty() } + choice.name).joinToString(",")
         }
-        val actions = mutableListOf<() -> Unit>()
-        val softwareState = gate.software
-        if (!softwareState.ready && softwareState.status != RequirementStatus.INSTALLING &&
-            softwareState.status != RequirementStatus.UPDATING
-        ) {
-            entries?.firstOrNull { it.component == software.component }?.artifacts
-                ?.filter { it.notInstallableReason == null }
-                ?.let { list -> list.filter { !it.prerelease }.ifEmpty { list } }
-                ?.maxWithOrNull { a, b -> VersionOrder.compare(a.version, b.version) }
-                ?.let { artifact -> actions += { InstallationsController.install(context, artifact) { } } }
-        }
-        when (software) {
-            ServerSoftware.TERRARIA -> {
-                val monoSet = DependencySets.get(LinuxSetup.DISTRO, DependencySetId.MONO)
-                val db = installs.distroPackages[LinuxSetup.DISTRO] ?: DpkgDatabase.EMPTY
-                val monoBusy = installs.jobs.any { it.isDependency && it.component == LinuxSetup.DISTRO && it.dependencySet == DependencySetId.MONO.id && it.phase.active }
-                if (monoSet != null && DependencySets.missing(monoSet, db).isNotEmpty() && !monoBusy) {
-                    actions += { InstallationsController.installDependencies(context, LinuxSetup.DISTRO, DependencySetId.MONO) { } }
-                }
-            }
-            ServerSoftware.TMODLOADER -> {
-                val runtime = CreateServerRequirements.runtimeState(installs.installed, installs.jobs)
-                if (!runtime.ready && runtime.status != RequirementStatus.INSTALLING && runtime.status != RequirementStatus.UPDATING) {
-                    LinuxSetup.runtimeArtifact(entries)?.let { artifact -> actions += { InstallationsController.install(context, artifact) { } } }
-                }
-            }
-        }
-        if (actions.isNotEmpty()) requirementsStarter.start { actions.forEach { it() } }
+        requirementsStarter.start { onAutoInstall(choice, retry) }
     }
+    val setupLinux = remember(installs, catalog.entries, software) {
+        SoftwareSetup.linuxState(
+            software = software,
+            installed = installs.installed,
+            jobs = installs.jobs,
+            distroPackages = installs.distroPackages,
+            records = installs.dependencyRecords,
+            packageInstall = installs.packageInstall,
+            catalog = catalog.entries,
+        )
+    }
+    val setupProgress = remember(setupLinux, gate, installs.jobs, software) {
+        SoftwareSetup.progress(software = software, linux = setupLinux, server = gate.software, jobs = installs.jobs)
+    }
+    // The download sources were checked but have nothing to install for a missing item.
+    val setupSourceProblem = remember(setupLinux, gate, catalog.entries, software) {
+        SoftwareSetup.sourceProblem(software, setupLinux, gate.software, catalog.entries)
+    }
+    val setupRequested = software in autoInstallRequested || software.name in startedHere.split(',')
     // The newest installed .NET 8.0 runtime (from the launch dialog) is saved with the profile, when present.
     val dotnetRuntime = remember(installs) { CreateServerRequirements.newServerDotnet(installs.installed, installs.jobs) }
 
@@ -325,7 +348,7 @@ fun CreateServerScreen(
             return
         }
         showErrors = false
-        if (step == 0) installRequirements()
+        if (step == 0 && !setupRequested) startAutoInstall(software)
         if (step < STEP_COUNT - 1) step += 1
     }
 
@@ -394,6 +417,7 @@ fun CreateServerScreen(
                                 softwarePicked = true
                                 pickedVersion = null
                                 showErrors = false
+                                if (it !in autoInstallRequested && it.name !in startedHere.split(',')) startAutoInstall(it)
                             },
                             installsLoaded = installs.loaded,
                             gate = gate,
@@ -403,6 +427,14 @@ fun CreateServerScreen(
                             publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                             showErrors = showErrors,
                         )
+                        if (installs.loaded && (setupRequested || !setupProgress.allInstalled)) {
+                            SoftwareSetupCard(
+                                progress = setupProgress,
+                                requested = setupRequested,
+                                sourceProblem = setupSourceProblem.takeIf { setupRequested },
+                                onRetry = { startAutoInstall(software, retry = true) },
+                            )
+                        }
                         RecommendationSection(
                             recommendation = recommendation,
                             installsLoaded = installs.loaded,
@@ -411,11 +443,20 @@ fun CreateServerScreen(
                         )
                     }
                     1 -> {
+                        if (installs.loaded && !setupProgress.allInstalled) {
+                            SoftwareSetupCard(
+                                progress = setupProgress,
+                                requested = setupRequested,
+                                sourceProblem = setupSourceProblem.takeIf { setupRequested },
+                                onRetry = { startAutoInstall(software, retry = true) },
+                            )
+                        }
                         VersionStep(
                             software = software,
                             installingText = gate.software.takeIf { !it.ready && installs.loaded }?.statusText,
                             downloads = installs.jobs.filter { it.phase.active },
                             versions = installedVersions,
+                            installingVersion = installingVersion,
                             selected = version,
                             onSelect = { pickedVersion = it },
                         )
@@ -977,6 +1018,114 @@ private fun RequirementOptionCard(
     }
 }
 
+/**
+ * The background install the software pick started: overall progress across everything the
+ * software needs (read from the real jobs; queued and waiting items count as 0), the item running
+ * now, "Installed" when done, or the failure with Retry. The wizard can go on meanwhile.
+ */
+@Composable
+private fun SoftwareSetupCard(
+    progress: SoftwareSetupProgress,
+    requested: Boolean,
+    /** The download sources have nothing to install for a missing item (Retry checks them again). */
+    sourceProblem: String?,
+    onRetry: () -> Unit,
+) {
+    val softwareName = stringResource(progress.software.labelRes())
+    val broken = progress.broken
+    val running = progress.running
+    val next = progress.next
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(UiTokens.CardRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when {
+                progress.allInstalled -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "$softwareName and everything it needs: installed",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                (broken != null || sourceProblem != null) && running == null -> {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    broken == null -> "Couldn't get the downloads for $softwareName"
+                                    broken.status == LinuxSetupStatus.PAUSED -> "${broken.title}: install interrupted"
+                                    broken.status == LinuxSetupStatus.UNAVAILABLE -> "${broken.title}: not available"
+                                    else -> "${broken.title}: install failed"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            (broken?.problem ?: sourceProblem)?.takeIf { it.isNotBlank() }?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "You can still create the server; it starts once this is installed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (progress.retryable || sourceProblem != null) {
+                            TextButton(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                }
+                running != null || requested -> {
+                    val status = when {
+                        running != null -> listOfNotNull(running.phase ?: "Installing", running.title).joinToString(" · ")
+                        next != null && next.status == LinuxSetupStatus.WAITING -> "Waiting · ${next.title}"
+                        next != null -> "Queued · ${next.title}"
+                        else -> "Queued"
+                    }
+                    key(progress.software) {
+                        DownloadProgressRow(
+                            title = "Installing $softwareName · ${progress.percent}%",
+                            status = status,
+                            progress = progress.fraction.toFloat(),
+                        )
+                    }
+                    Text(
+                        text = "Installing in the background. Keep going; the server can be created before it finishes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> Text(
+                    text = "$softwareName: not installed yet. " +
+                        progress.items.filter { !it.installed }.joinToString(", ") { it.title } + " will install when you continue.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 /** One short line for a download row: bytes and speed while downloading, else the phase. */
 private fun createDownloadStatus(job: InstallJob): String = when {
     job.phase == JobPhase.DOWNLOADING && job.isArchive -> InstallNotificationModel.downloadText(job)
@@ -991,6 +1140,8 @@ private fun VersionStep(
     /** Installs running or queued now (started by Next on the first step): one bar each. */
     downloads: List<InstallJob>,
     versions: List<String>,
+    /** The version of the server files installing now; the server is created with it. */
+    installingVersion: String?,
     selected: String?,
     onSelect: (String) -> Unit,
 ) {
@@ -1018,6 +1169,14 @@ private fun VersionStep(
                 }
             }
         }
+    }
+    if (versions.isEmpty() && installingVersion != null) {
+        Text(
+            text = "$softwareName $installingVersion is installing in the background. You can keep going: the server is created with this version.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
     }
     if (versions.isEmpty() && downloads.isNotEmpty()) return
     if (versions.isEmpty() && installingText != null) {

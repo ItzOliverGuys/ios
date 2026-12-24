@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -85,8 +86,13 @@ private const val STEP_COUNT = 5
  * World · Review. Software and memory the platform cannot host are shown disabled with a note.
  */
 @Composable
-internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onCreated: (ServerConfig) -> Unit) {
+internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel: () -> Unit, onCreated: (ServerConfig) -> Unit) {
     var step by remember { mutableStateOf(0) }
+    // True once the Terraria version was chosen (tapped on the Version step, or that step was
+    // continued with the preselected one): only then does vanilla Terraria's install start.
+    var versionPicked by remember { mutableStateOf(false) }
+    // Install keys (Terraria versions, TML_KEY) this wizard started, so their status stays shown.
+    var startedKeys by remember { mutableStateOf(setOf<String>()) }
     var name by remember { mutableStateOf("") }
     var version by remember { mutableStateOf(TerrariaServerPackageSpec.KNOWN_VERSIONS.first()) }
     var software by remember { mutableStateOf(ServerSoftware.TERRARIA) }
@@ -125,6 +131,22 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
         showErrors = false
         if (step == 0) onCancel() else step -= 1
     }
+
+    // Picking a software starts what it needs in the background: tModLoader at once; vanilla
+    // Terraria as soon as its version is chosen too. Already installing or installed is skipped,
+    // and switching starts the other one without cancelling the first.
+    fun autoInstall(key: String) {
+        if (key.isEmpty()) return
+        if (!state.isInstalled(key)) startedKeys = startedKeys + key
+        state.ensureInstalled(key)
+    }
+    fun autoInstallSelection() {
+        when {
+            isTml -> if (platform.tModLoaderSupported) autoInstall(TML_KEY)
+            versionPicked -> autoInstall(version)
+        }
+    }
+    val currentKey: String? = if (isTml) TML_KEY.takeIf { platform.tModLoaderSupported } else version.takeIf { versionPicked }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
@@ -206,7 +228,10 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                             description = stringResource(Res.string.server_type_terraria_description),
                             selected = !isTml,
                             enabled = true,
-                            onClick = { software = ServerSoftware.TERRARIA },
+                            onClick = {
+                                software = ServerSoftware.TERRARIA
+                                if (versionPicked) autoInstall(version)
+                            },
                         )
                         SoftwareOption(
                             icon = Icons.Outlined.Extension,
@@ -218,14 +243,20 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                             },
                             selected = isTml,
                             enabled = platform.tModLoaderSupported,
-                            onClick = { software = ServerSoftware.TMODLOADER },
+                            onClick = {
+                                software = ServerSoftware.TMODLOADER
+                                autoInstall(TML_KEY)
+                            },
                         )
+                        if (currentKey != null) WizardInstallStatus(state, currentKey, startedKeys)
                     }
                     1 -> if (isTml) {
                         StepHeading(Res.string.step_version_title, "tModLoader servers use the tModLoader release in Settings › Installations.")
+                        if (currentKey != null) WizardInstallStatus(state, currentKey, startedKeys)
                         NoteCard(
                             Icons.Outlined.Extension,
-                            "Install tModLoader from Installations (the official GitHub release, or your own tModLoader.zip). It runs without JIT on " +
+                            "tModLoader installs in the background once picked (the official GitHub release, or your own tModLoader.zip in the " +
+                                "app's folder); Installations can reinstall it. It runs without JIT on " +
                                 "${platform.displayName}: mods that need IL edits or native detours are skipped, and the first start takes a few minutes.",
                         )
                     } else {
@@ -238,10 +269,15 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                     title = "Terraria $v",
                                     subtitle = if (index == 0) stringResource(Res.string.platform_latest_version) else null,
                                     selected = version == v,
-                                    onClick = { version = v },
+                                    onClick = {
+                                        version = v
+                                        versionPicked = true
+                                        autoInstall(v)
+                                    },
                                 )
                             }
                         }
+                        if (currentKey != null) WizardInstallStatus(state, currentKey, startedKeys)
                     }
                     2 -> {
                         StepHeading(Res.string.step_memory_title, stringResource(Res.string.step_memory_description))
@@ -282,6 +318,7 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                     }
                     else -> {
                         StepHeading(Res.string.step_review_title, stringResource(Res.string.step_review_description))
+                        if (currentKey != null) WizardInstallStatus(state, currentKey, startedKeys)
                         ReviewRow(stringResource(Res.string.field_server_name), name.trim())
                         ReviewRow(stringResource(Res.string.review_software), stringResource(if (isTml) Res.string.server_type_tmodloader else Res.string.server_type_terraria))
                         if (!isTml) ReviewRow(stringResource(Res.string.review_version), version)
@@ -313,6 +350,10 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                                 showErrors = true
                             } else {
                                 showErrors = false
+                                // Continuing past Basics confirms the software; past Version, the
+                                // (possibly preselected) Terraria version.
+                                if (step == 1 && !isTml) versionPicked = true
+                                if (step <= 1) autoInstallSelection()
                                 step += 1
                             }
                         },
@@ -342,6 +383,80 @@ internal fun CreateServerWizard(platform: AppPlatform, onCancel: () -> Unit, onC
                         },
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(Res.string.create_server)) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The wizard's inline status of the background install of [key] (a Terraria version or
+ * [TML_KEY]): installing with the real downloaded share, installed, or failed with Retry.
+ * Shown once this wizard started it, or while it installs or has failed. The server can be
+ * created meanwhile; Start keeps its own "install first" check.
+ */
+@Composable
+private fun WizardInstallStatus(state: AppState, key: String, startedKeys: Set<String>) {
+    val installing = key in state.installing
+    val error = state.installErrors[key]
+    val installed = !installing && state.isInstalled(key)
+    if (key !in startedKeys && !installing && error == null) return
+    val label = if (key == TML_KEY) "tModLoader" else "Terraria $key"
+    val progress = state.installing[key]
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when {
+                installing -> {
+                    val known = progress?.takeIf { it.bytesTotal > 0 }
+                    val fraction = known?.let { (it.bytesDone.toFloat() / it.bytesTotal).coerceIn(0f, 1f) }
+                    Text(
+                        if (fraction != null) "Installing $label · ${(fraction * 100).toInt()}%" else "Installing $label…",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (known != null && fraction != null) {
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            "${mb(known.bytesDone)} of ${mb(known.bytesTotal)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        "Installing in the background. Keep going; the server can be created before it finishes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text("$label installed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
+                else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (error != null) "$label: install failed" else "$label: not installed",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text(
+                            "You can still create the server; it starts once this is installed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = { state.ensureInstalled(key) }) { Text(if (error != null) "Retry" else "Install") }
                 }
             }
         }
