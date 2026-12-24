@@ -213,6 +213,18 @@ public static class HookSlots
     /// <summary>tModLoader's calls to Environment.Exit: ending the process would close the whole app, so the run ends instead.</summary>
     public static void Exit(int exitCode) => throw new TmlServerExit(exitCode);
 
+    /// <summary>
+    /// tModLoader picks per-OS paths (Libraries/Native/&lt;OS&gt;, Steamworks) and throws "Unknown OS." for
+    /// anything but Windows, Linux and macOS. On iOS it is told it runs on macOS, the nearest desktop OS
+    /// (the launcher already loads the osx builds of per-OS managed libraries).
+    /// </summary>
+    public static bool IsOSPlatform(System.Runtime.InteropServices.OSPlatform platform) =>
+        System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(platform) ||
+        (platform == System.Runtime.InteropServices.OSPlatform.OSX && (OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()));
+
+    /// <summary>See <see cref="IsOSPlatform"/>: true on macOS and on iOS.</summary>
+    public static bool IsMacOS() => OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst();
+
     public static string Describe(MethodBase m) => $"{m.DeclaringType?.FullName}.{m.Name}";
 
     private static HookSlot? SlotFor(MethodBase method)

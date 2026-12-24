@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 6;
+    public const int Version = 7;
 
     private static readonly string[] DetourTypes =
     {
@@ -608,6 +608,30 @@ public static class TmlPatcher
             }
         }
 
+        // OS checks: iOS is none of Windows/Linux/macOS, and MonoLaunch's static constructor throws
+        // "Unknown OS." (NativePlatformDir). Report macOS on iOS, like the launcher's library choice.
+        var osChecks = 0;
+        var isOsPlatform = api.Static(module, "IsOSPlatform", 1);
+        var isMacOs = api.Static(module, "IsMacOS", 0);
+        foreach (var type in module.GetTypes())
+        foreach (var m in type.Methods)
+        {
+            if (!m.HasBody) continue;
+            foreach (var ins in m.Body.Instructions)
+            {
+                if (ins.Operand is not MethodReference mr) continue;
+                var owner = mr.DeclaringType.FullName;
+                if (owner == "System.Runtime.InteropServices.RuntimeInformation" && mr.Name == "IsOSPlatform" && mr.Parameters.Count == 1)
+                {
+                    ins.OpCode = OpCodes.Call; ins.Operand = isOsPlatform; osChecks++;
+                }
+                else if (owner == "System.OperatingSystem" && mr.Name == "IsMacOS" && mr.Parameters.Count == 0)
+                {
+                    ins.OpCode = OpCodes.Call; ins.Operand = isMacOs; osChecks++;
+                }
+            }
+        }
+
         // Any other `new Hook(...)` / `new ILHook(...)` tModLoader makes for itself becomes null with a log line.
         var skipped = 0;
         foreach (var type in module.GetTypes())
@@ -642,7 +666,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>
