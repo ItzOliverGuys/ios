@@ -98,6 +98,9 @@ class AptDependencyInstaller(
     private val targetArch: GuestArch = GuestArch.ARM64,
 ) {
     private val guest = GuestFs(rootfs)
+    private var ipv4Only = false
+    private val aptCommand: List<String>
+        get() = if (ipv4Only) APT_GET + listOf("-o", "Acquire::ForceIPv4=true") else APT_GET
 
     @Volatile
     private var abort: CancelSignal = CancelSignal { false }
@@ -122,6 +125,7 @@ class AptDependencyInstaller(
         abort: CancelSignal = CancelSignal { false },
     ): DependencyInstallResult = DistroLocks.withLock(distroId) {
         this.abort = abort
+        ipv4Only = false
         onProgress(DependencyProgress(DependencyPhase.PREPARING, null, null))
         val prepared = RootfsPreparer.prepare(rootfs)
         if (prepared.changed.isNotEmpty()) log("Prepared ${prepared.changed.joinToString()}")
@@ -180,7 +184,7 @@ class AptDependencyInstaller(
             .filter { it.isFile && it.name.contains("_Packages") }
         if (lists.isEmpty()) return false
         val marker = updateMarker(rootfs)
-        return marker.isFile && clock() - marker.lastModified() < indexMaxAgeMillis
+        return marker.isFile && clock() - marker.lastModified() in 0 until indexMaxAgeMillis
     }
 
     private fun checkArchitecture(cancel: CancelSignal) {
@@ -205,20 +209,23 @@ class AptDependencyInstaller(
 
     private fun updateIndexes(cancel: CancelSignal, onProgress: (DependencyProgress) -> Unit) {
         onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, null))
-        var hits = 0
-        val r = runner.run(APT_GET + listOf("update"), timeoutMillis = 15 * 60_000L, cancel = withAbort(cancel)) { _, line ->
-            logLine(line)
-            if (line.startsWith("Get:") || line.startsWith("Hit:")) {
-                hits++
-                onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, line.take(120)))
-            }
-        }
-        if (r.cancelled) stopped(r)
-        // apt-get update exits 0 even when some lists failed; "W:"/"E:" lines say so.
-        if (!r.ok || r.stderr.lines().any { it.startsWith("E:") }) {
-            throw DependencyInstallException("apt-get update failed (${r.describe()})", tail(r))
-        }
         val marker = updateMarker(rootfs)
+        if (marker.isFile && !marker.delete()) throw DependencyInstallException("Could not invalidate the package index timestamp")
+        while (true) {
+            if (abort.isCancelled()) throw DependencyInterruptedException("stopped before updating indexes")
+            if (cancel.isCancelled()) throw DependencyCancelledException()
+            val r = runner.run(aptCommand + UPDATE_OPTIONS + "update", timeoutMillis = 15 * 60_000L, cancel = withAbort(cancel)) { _, line ->
+                logLine(line)
+                if (line.startsWith("Get:") || line.startsWith("Hit:")) {
+                    onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, AptDiagnostics.sanitize(line).take(120)))
+                }
+            }
+            if (r.cancelled) stopped(r)
+            if (!AptDiagnostics.updateFailed(r)) break
+            if (ipv4Only || !AptDiagnostics.ipv6RouteFailed(r)) throw AptDiagnostics.failure("apt-get update failed", r)
+            log("IPv6 route unreachable; retrying once over IPv4")
+            ipv4Only = true
+        }
         marker.parentFile?.mkdirs()
         marker.writeText(clock().toString())
         marker.setLastModified(clock())
@@ -261,7 +268,7 @@ class AptDependencyInstaller(
                     updateIndexes(cancel, onProgress)
                     updated = true
                 }
-                else -> throw DependencyInstallException("apt-get install failed (${r.describe()})", tail(r))
+                else -> throw AptDiagnostics.failure("apt-get install failed", r)
             }
         }
     }
@@ -273,7 +280,7 @@ class AptDependencyInstaller(
         // Once dpkg unpacks, stopping would leave half-installed packages, so cancel is ignored.
         val guarded = CancelSignal { abort.isCancelled() || (!dpkgStarted.get() && cancel.isCancelled()) }
         return runner.run(
-            APT_GET + listOf("install", "-y", "--no-install-recommends") + DPKG_OPTIONS + packages,
+            aptCommand + listOf("install", "-y", "--no-install-recommends") + DPKG_OPTIONS + packages,
             timeoutMillis = 45 * 60_000L,
             cancel = guarded,
         ) { _, line ->
@@ -356,11 +363,11 @@ class AptDependencyInstaller(
     private fun runChecked(command: List<String>, cancel: CancelSignal, timeout: Long, what: String): GuestResult {
         val r = runner.run(command, timeoutMillis = timeout, cancel = withAbort(cancel)) { _, line -> logLine(line) }
         if (r.cancelled) stopped(r)
-        if (!r.ok) throw DependencyInstallException("$what (${r.describe()})", tail(r))
+        if (!r.ok) throw AptDiagnostics.failure(what, r)
         return r
     }
 
-    private fun logLine(line: String) = log(line)
+    private fun logLine(line: String) = log(AptDiagnostics.sanitize(line))
 
     private fun tail(r: GuestResult): String =
         (r.stdout.lines().takeLast(40) + r.stderr.lines().takeLast(40)).filter { it.isNotBlank() }.joinToString("\n")
@@ -370,6 +377,7 @@ class AptDependencyInstaller(
         fun updateMarker(rootfs: File): File = File(rootfs, "var/lib/tml-pocket-hoster/apt-updated")
 
         val APT_GET = listOf("apt-get", "-o", "APT::Sandbox::User=root", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3")
+        val UPDATE_OPTIONS = listOf("-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Languages=none")
         val DPKG_OPTIONS = listOf("-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold")
     }
 }

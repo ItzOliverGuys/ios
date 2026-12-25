@@ -94,6 +94,36 @@ class ProotRunner(
             return GuestResult(command, null, "", "", startError = it.reason)
         }
         environment.tmpDir.mkdirs()
+        if (command.firstOrNull() == "apt-get" && !cancel.isCancelled()) {
+            // Android resolves the Debian mirrors on the current network. The guest's public
+            // resolvers may be unreachable on Wi-Fi, a VPN, or a mobile network. Keep normal
+            // guest DNS as a fallback and scope the hosts file to just this invocation.
+            val hosts = DebianMirrorHosts.generate()
+            if (hosts != null) {
+                val file = runCatching { File.createTempFile("mirror-", ".hosts", environment.tmpDir) }.getOrNull()
+                if (file != null) try {
+                    if (runCatching { file.writeText(hosts) }.isSuccess) {
+                        val env = environment.copy(extraBinds = environment.extraBinds + Bind(file.absolutePath, "/etc/hosts"))
+                        return execute(env, command, guestEnv, timeoutMillis, cancel, onLine, start)
+                    }
+                } finally {
+                    file.delete()
+                }
+            }
+        }
+        return execute(environment, command, guestEnv, timeoutMillis, cancel, onLine, start)
+    }
+
+    private fun execute(
+        environment: ProotEnvironment,
+        command: List<String>,
+        guestEnv: Map<String, String>,
+        timeoutMillis: Long,
+        cancel: CancelSignal,
+        onLine: (OutputStream, String) -> Unit,
+        start: Long,
+    ): GuestResult {
+        if (cancel.isCancelled()) return GuestResult(command, null, "", "", cancelled = true)
         val invocation = ProotCommandBuilder.build(environment, command, guestEnv)
         val builder = ProcessBuilder(invocation.argv).directory(environment.tmpDir)
         builder.environment().clear()
