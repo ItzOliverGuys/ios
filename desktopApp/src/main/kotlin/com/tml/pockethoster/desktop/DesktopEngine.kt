@@ -431,9 +431,9 @@ class DesktopEngine(
 
                 var loggedIn = false
                 proc.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { raw ->
+                    for (raw in lines) {
                         val line = FrpLogParser.stripAnsi(raw).trim()
-                        if (line.isEmpty()) return@forEach
+                        if (line.isEmpty()) continue
                         val event = FrpLogParser.parse(line)
                         appendLine("[frpc] $line", isError = event is FrpLogEvent.Error, scope = scope)
                         when {
@@ -452,7 +452,7 @@ class DesktopEngine(
                                 _state.value = _state.value.copy(tunnelState = "ERROR", tunnelDetail = FRP_RELAY_DROPPED_DETAIL)
                                 appendLine("[Pocket Hoster] $FRP_RELAY_DROPPED_DETAIL", isError = true, scope = scope)
                                 killProcessTree(proc)
-                                return@useLines
+                                break
                             }
                             event is FrpLogEvent.Error -> {
                                 if (event.portInUse && attempt < MAX_FRP_REROLLS && running.get() && !stopRequested.get()) {
@@ -463,7 +463,7 @@ class DesktopEngine(
                                     )
                                     killProcessTree(proc)
                                     startFrpTunnelAsync(server, scope, portOverride = nextPort, attempt = attempt + 1)
-                                    return@useLines
+                                    break
                                 }
                                 _state.value = _state.value.copy(tunnelState = "ERROR", tunnelDetail = event.detail)
                                 appendLine("[Pocket Hoster] Tunnel error: ${event.detail}", isError = true, scope = scope)

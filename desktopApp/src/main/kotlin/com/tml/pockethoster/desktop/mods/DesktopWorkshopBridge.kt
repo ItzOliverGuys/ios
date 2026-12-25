@@ -5,7 +5,9 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.tml.pockethoster.desktop.DesktopInstallers
 import com.tml.pockethoster.desktop.DesktopPaths
 import java.io.BufferedReader
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -21,7 +23,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
-import org.jetbrains.skia.Image as SkiaImage
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -150,7 +151,8 @@ object DesktopImageCache {
 
     private fun decodeAndCache(key: String, bytes: ByteArray): ImageBitmap? = runCatching {
         if (cache.size >= MAX_ENTRIES) cache.clear()
-        val bmp = SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        val buffered = ImageIO.read(ByteArrayInputStream(bytes)) ?: return@runCatching null
+        val bmp = buffered.toComposeImageBitmap()
         cache[key] = bmp
         bmp
     }.onFailure {
@@ -289,22 +291,26 @@ class DesktopWorkshopBridge(
                 tmodFile.copyTo(destLib, overwrite = true)
 
                 val meta = runCatching { TmodReader.readCached(destLib) }.getOrNull()
-                val modId = meta?.internalName?.ifBlank { destLib.nameWithoutExtension } ?: destLib.nameWithoutExtension
+                val modId = meta?.name?.ifBlank { destLib.nameWithoutExtension } ?: destLib.nameWithoutExtension
                 val version = meta?.version.orEmpty()
-                val record = WorkshopModRecord(
+                val modTitle = meta?.cleanTitle?.ifBlank { download.title } ?: download.title.ifBlank { modId }
+                DesktopModMemoryStore(libDir).recordWorkshopModInstalled(
                     modId = modId,
                     workshopId = download.id,
-                    appId = download.appId,
-                    title = meta?.displayName?.ifBlank { download.title } ?: download.title.ifBlank { modId },
+                    title = modTitle,
                     version = version,
                     isPlugin = isPlugin,
-                    installedAtMillis = System.currentTimeMillis(),
                 )
-                DesktopModMemoryStore(libDir).recordWorkshopMod(record)
 
                 if (serverId != null) {
                     val srvModsDir = paths.modsDir(serverId).apply { mkdirs() }
-                    DesktopModMemoryStore(srvModsDir).recordWorkshopMod(record)
+                    DesktopModMemoryStore(srvModsDir).recordWorkshopModInstalled(
+                        modId = modId,
+                        workshopId = download.id,
+                        title = modTitle,
+                        version = version,
+                        isPlugin = isPlugin,
+                    )
                     val repo = DesktopModRepository(srvModsDir, libDir)
                     if (autoEnable) {
                         repo.setModEnabled(modId, true)
@@ -312,7 +318,7 @@ class DesktopWorkshopBridge(
                         repo.syncEnabledModsToServerDir()
                     }
                 }
-                return record.title
+                return modTitle
             } else {
                 // Terraria workshop world / resource pack
                 if (serverId == null) throw IOException("Select a server to install Terraria Workshop worlds or packs.")

@@ -84,7 +84,7 @@ fun DesktopCloudSyncTab(
     var session by remember { mutableStateOf(store.loadSession()) }
     var serverUrl by remember { mutableStateOf(store.getServerUrl()) }
     var groups by remember { mutableStateOf<List<SyncGroup>>(emptyList()) }
-    var links by remember { mutableStateOf<Map<String, ServerSyncLink>>(emptyMap()) }
+    var links by remember { mutableStateOf<List<ServerSyncLink>>(emptyList()) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -116,7 +116,7 @@ fun DesktopCloudSyncTab(
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val existingLink = store.loadLink(server.id)
+                    val existingLink = store.getLinkForServer(server.id)
                     val tmpZip = File(paths.runDir, "sync-pull-${server.id}.zip").apply { parentFile?.mkdirs() }
                     try {
                         val dl = api.downloadWorld(group.id, tmpZip, ifNoneMatchSha256 = existingLink?.localWorldSha256)
@@ -194,38 +194,46 @@ fun DesktopCloudSyncTab(
                             worldFileName = TerrariaServerConfigText.worldFileName(server),
                             outputZip = tmpZip,
                         ) ?: throw IllegalStateException("No world file found yet for ${server.name}. Start the server once to create the world.")
-                        val upload = api.uploadWorld(
-                            groupId = group.id,
-                            bundleZip = packed.zipFile,
-                            worldName = server.world.worldName,
-                            sha256 = packed.sha256,
-                            expectedRevision = null,
-                            leaseToken = null,
-                        )
-                        if (server.software == ServerSoftware.TMODLOADER) {
-                            val libDir = paths.sharedModsLibraryDir
-                            val modRepo = DesktopModRepository(paths.modsDir(server.id), libDir)
-                            val enabledIds = modRepo.readEnabledIds()
-                            val libMem = DesktopModMemoryStore(libDir).load()
-                            val wids = enabledIds.mapNotNull { libMem.recordForMod(it)?.workshopId?.takeIf(String::isNotBlank) }.distinct()
-                            api.putMods(
+                        val claim = api.claimHost(group.id, address = null)
+                        try {
+                            val upload = api.uploadWorld(
                                 groupId = group.id,
-                                software = server.software.name,
-                                softwareVersion = server.version,
-                                manifest = SyncModManifest(enabled = enabledIds, workshopIds = wids),
+                                leaseToken = claim.leaseToken,
+                                bundle = packed,
+                                baseRevision = claim.worldRevision,
+                                worldName = server.world.worldName,
                             )
+                            var modRev = claim.modManifestRevision
+                            if (server.software == ServerSoftware.TMODLOADER) {
+                                val libDir = paths.sharedModsLibraryDir
+                                val modRepo = DesktopModRepository(paths.modsDir(server.id), libDir)
+                                val enabledIds = modRepo.readEnabledIds()
+                                val libMem = DesktopModMemoryStore(libDir).load()
+                                val wids = enabledIds.mapNotNull { libMem.recordForMod(it)?.workshopId?.takeIf(String::isNotBlank) }.distinct()
+                                val modResp = api.putMods(
+                                    groupId = group.id,
+                                    manifest = SyncModManifest(enabled = enabledIds, workshopIds = wids),
+                                    software = "tmodloader",
+                                    softwareVersion = server.version,
+                                    leaseToken = claim.leaseToken,
+                                )
+                                modRev = modResp.revision
+                            }
+                            store.saveLink(
+                                ServerSyncLink(
+                                    serverId = server.id,
+                                    groupId = group.id,
+                                    groupName = group.name,
+                                    localWorldRevision = upload.revision,
+                                    localWorldSha256 = upload.sha256,
+                                    localModManifestRevision = modRev,
+                                    lastSyncedAtMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                            "Uploaded ${server.name} to ${group.name} (rev #${upload.revision})."
+                        } finally {
+                            runCatching { api.releaseHost(group.id, claim.leaseToken) }
                         }
-                        store.saveLink(
-                            ServerSyncLink(
-                                serverId = server.id,
-                                groupId = group.id,
-                                groupName = group.name,
-                                localWorldRevision = upload.revision,
-                                localWorldSha256 = upload.sha256,
-                                lastSyncedAtMillis = System.currentTimeMillis(),
-                            ),
-                        )
-                        "Uploaded ${server.name} to ${group.name} (rev #${upload.revision})."
                     } finally {
                         tmpZip.delete()
                     }
@@ -404,7 +412,7 @@ fun DesktopCloudSyncTab(
                     }
                 } else {
                     items(groups, key = { it.id }) { group ->
-                        val linkedServerId = links.values.firstOrNull { it.groupId == group.id }?.serverId
+                        val linkedServerId = links.firstOrNull { it.groupId == group.id }?.serverId
                         val linkedServer = linkedServerId?.let { id -> servers.firstOrNull { it.id == id } }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -492,7 +500,7 @@ fun DesktopCloudSyncTab(
                         busyMessage = "Creating group…"
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
-                                runCatching { api.createGroup(groupName.trim(), if (isTml) "TMODLOADER" else "TERRARIA", null) }
+                                runCatching { api.createGroup(groupName.trim(), if (isTml) "tmodloader" else "terraria", null) }
                             }
                             busyMessage = null
                             res.onSuccess { g ->
