@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class DesktopEngine(
     private val paths: DesktopPaths,
     private val installers: DesktopInstallers = DesktopInstallers(paths),
+    private val onBeforeStart: () -> Unit = {},
 ) : Engine {
     override val kind: EngineKind = EngineKind.DESKTOP
     override val displayName: String = "${paths.os.displayName} native engine"
@@ -65,6 +66,11 @@ class DesktopEngine(
     @Volatile private var activeServerId: String? = null
     @Volatile private var latestLogWriter: BufferedWriter? = null
     @Volatile private var monitorStop = AtomicBoolean(false)
+    @Volatile private var lowPowerPolling: Boolean = false
+
+    fun setLowPowerPolling(enabled: Boolean) {
+        lowPowerPolling = enabled
+    }
 
     override fun availability(): EngineAvailability = EngineAvailability.Available
 
@@ -112,6 +118,8 @@ class DesktopEngine(
         if (!running.compareAndSet(false, true)) {
             return EngineResult.Failed("Another server is already running.")
         }
+        // Reclaim UI image caches and stop the Steam Workshop helper before booting the server.
+        runCatching { onBeforeStart() }
         stopRequested.set(false)
         forceStopped.set(false)
         playerTracker.reset()
@@ -253,13 +261,20 @@ class DesktopEngine(
                             appendLine("[Pocket Hoster] Downloading .NET 8 runtime $pct%", scope = scope)
                         }
                     }
-                    appendLine("[Pocket Hoster] Launching native tModLoader with .NET 8 GC tuning (${dotnetBin.absolutePath})…", scope = scope)
+                    val systemRamBytes = DesktopLaunchBuilder.detectSystemRamBytes()
+                    val gcProfile = if (DesktopLaunchBuilder.isLowRamHost(systemRamBytes)) {
+                        "Workstation GC + ConserveMemory 9 (low-RAM mode)"
+                    } else {
+                        "Server GC + DATAS"
+                    }
+                    appendLine("[Pocket Hoster] Launching native tModLoader [$gcProfile] (${dotnetBin.absolutePath})…", scope = scope)
                     DesktopLaunchBuilder.buildTmlLaunch(
                         server = server,
                         dotnetBinary = dotnetBin,
                         tmlDir = paths.tmlDir,
                         configFile = configFile,
                         os = paths.os,
+                        totalSystemRamBytes = systemRamBytes,
                     )
                 }
                 ServerSoftware.TERRARIA -> {
@@ -355,8 +370,13 @@ class DesktopEngine(
         val limitMb = server.memoryLimitMb ?: 0
         return Thread({
             while (!stopFlag.get() && running.get() && !forceStopped.get()) {
+                val pollMs = when {
+                    lowPowerPolling -> 30_000L
+                    paths.os == DesktopOs.WINDOWS -> 15_000L
+                    else -> 6_000L
+                }
                 try {
-                    Thread.sleep(4_000L)
+                    Thread.sleep(pollMs)
                 } catch (_: InterruptedException) {
                     break
                 }

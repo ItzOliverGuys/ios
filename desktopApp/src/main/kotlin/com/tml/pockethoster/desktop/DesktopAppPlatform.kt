@@ -33,12 +33,15 @@ import javax.swing.SwingUtilities
  * - Rolling compressed world snapshots (`.wld` + `.twld`)
  * - 3-second TCP relay reachability check for `freefrp.com`
  */
-class DesktopAppPlatform(private val paths: DesktopPaths) : AppPlatform {
+class DesktopAppPlatform(
+    private val paths: DesktopPaths,
+    totalSystemRamBytes: Long = DesktopLaunchBuilder.detectSystemRamBytes(),
+) : AppPlatform {
     override val displayName: String = paths.os.displayName
     override val tModLoaderSupported: Boolean = true
     override val forceStopSupported: Boolean = true
     override val memoryAllocationSupported: Boolean = true
-    override val maxMemoryMb: Int = 16384
+    override val maxMemoryMb: Int = DesktopLaunchBuilder.computeMaxServerMemoryMb(totalSystemRamBytes, paths.os)
     override val singleSessionTml: Boolean = false
     override val fileOperationsSupported: Boolean = true
     override val profilesPersisted: Boolean = true

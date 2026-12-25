@@ -97,7 +97,12 @@ data class DesktopCollectionInstallResult(
 object DesktopImageCache {
     private val cache = ConcurrentHashMap<String, ImageBitmap>()
     private val failed = ConcurrentHashMap.newKeySet<String>()
-    private const val MAX_ENTRIES = 240
+    private const val MAX_ENTRIES = 64
+
+    fun clear() {
+        cache.clear()
+        failed.clear()
+    }
 
     fun loadTmodIcon(modFile: File): ImageBitmap? {
         val key = "tmod:${modFile.absolutePath}:${modFile.length()}:${modFile.lastModified()}"

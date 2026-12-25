@@ -1,15 +1,26 @@
 package com.tml.pockethoster.desktop
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
+import com.tml.pockethoster.desktop.mods.DesktopImageCache
 import com.tml.pockethoster.desktop.mods.DesktopModsTab
 import com.tml.pockethoster.desktop.mods.DesktopWorkshopBridge
 import com.tml.pockethoster.desktop.sync.DesktopCloudSyncTab
+import com.tml.pockethoster.engine.EngineRunState
 import com.tml.pockethoster.ui.app.PocketHosterApp
 import com.tml.pockethoster.ui.res.Res
 import com.tml.pockethoster.ui.res.ic_brand_logo
@@ -18,9 +29,17 @@ import org.jetbrains.compose.resources.painterResource
 fun main() {
     val paths = DesktopPaths.default().apply { ensureBaseDirs() }
     val installers = DesktopInstallers(paths)
-    val engine = DesktopEngine(paths, installers)
-    val platform = DesktopAppPlatform(paths)
     val workshop = DesktopWorkshopBridge(paths, installers)
+    val engine = DesktopEngine(
+        paths = paths,
+        installers = installers,
+        onBeforeStart = {
+            DesktopImageCache.clear()
+            workshop.shutdown()
+            System.gc()
+        },
+    )
+    val platform = DesktopAppPlatform(paths)
     val appearanceStore = DesktopAppearanceStore(paths.appearanceFile)
 
     Runtime.getRuntime().addShutdownHook(
@@ -34,6 +53,54 @@ fun main() {
     )
 
     application {
+        val appIcon = painterResource(Res.drawable.ic_brand_logo)
+        val engineState by engine.state.collectAsState()
+        val serverActive = engineState.runState == EngineRunState.STARTING ||
+            engineState.runState == EngineRunState.RUNNING ||
+            engineState.runState == EngineRunState.STOPPING
+
+        var windowVisible by remember { mutableStateOf(true) }
+        val trayState = rememberTrayState()
+
+        LaunchedEffect(windowVisible) {
+            engine.setLowPowerPolling(!windowVisible)
+        }
+
+        if (isTraySupported) {
+            val activeLabel = if (serverActive) {
+                "tML Pocket Hoster — ${engineState.serverName ?: "Server"} (${engineState.runState.name.lowercase()})"
+            } else {
+                "tML Pocket Hoster (${paths.os.displayName})"
+            }
+            Tray(
+                icon = appIcon,
+                state = trayState,
+                tooltip = activeLabel,
+                onAction = { windowVisible = true },
+                menu = {
+                    Item(
+                        text = if (windowVisible) "Hide to Tray (Save RAM)" else "Show Window",
+                        onClick = { windowVisible = !windowVisible },
+                    )
+                    if (serverActive) {
+                        Item(
+                            text = "Stop Server (${engineState.serverName ?: "Active"})",
+                            onClick = { engine.stop() },
+                        )
+                    }
+                    Separator()
+                    Item(
+                        text = "Exit tML Pocket Hoster",
+                        onClick = {
+                            workshop.shutdown()
+                            engine.shutdown()
+                            exitApplication()
+                        },
+                    )
+                },
+            )
+        }
+
         val windowState = rememberWindowState(
             width = 1220.dp,
             height = 800.dp,
@@ -41,13 +108,25 @@ fun main() {
         )
         Window(
             onCloseRequest = {
-                workshop.shutdown()
-                engine.shutdown()
-                exitApplication()
+                if (isTraySupported && serverActive) {
+                    windowVisible = false
+                    trayState.sendNotification(
+                        Notification(
+                            title = "tML Pocket Hoster",
+                            message = "${engineState.serverName ?: "Server"} is running in the tray to save RAM. Double-click the tray icon to reopen.",
+                            type = Notification.Type.Info,
+                        ),
+                    )
+                } else {
+                    workshop.shutdown()
+                    engine.shutdown()
+                    exitApplication()
+                }
             },
+            visible = windowVisible,
             state = windowState,
             title = "tML Pocket Hoster (${paths.os.displayName})",
-            icon = painterResource(Res.drawable.ic_brand_logo),
+            icon = appIcon,
         ) {
             val hostEngine = remember { engine }
             val hostPlatform = remember { platform }

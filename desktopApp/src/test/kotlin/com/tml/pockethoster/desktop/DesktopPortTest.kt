@@ -61,23 +61,53 @@ class DesktopPortTest {
     }
 
     @Test
-    fun launchBuilderAppliesDotnetGcTuningAndHeapLimit() {
+    fun launchBuilderAppliesAdaptiveDotnetGcTuningAndPhysicalRamCap() {
         val root = tempFolder.newFolder("launch")
-        val server = sampleServer(memoryLimitMb = 4096)
-        val spec = DesktopLaunchBuilder.buildTmlLaunch(
-            server = server,
+        val gib = 1024L * 1024L * 1024L
+
+        // 4 GB Windows laptop -> Workstation GC + ConserveMemory 9 + 65% (0x41) threshold
+        val lowRamServer = sampleServer(memoryLimitMb = 1536)
+        val lowSpec = DesktopLaunchBuilder.buildTmlLaunch(
+            server = lowRamServer,
+            dotnetBinary = File(root, "dotnet.exe"),
+            tmlDir = File(root, "tml"),
+            configFile = File(root, "serverconfig.txt"),
+            os = DesktopOs.WINDOWS,
+            totalSystemRamBytes = 4L * gib,
+        )
+        assertTrue(lowSpec.command.contains("-server"))
+        assertTrue(lowSpec.command.contains("-nosteam"))
+        assertEquals("0", lowSpec.envOverrides["DOTNET_gcServer"])
+        assertNull(lowSpec.envOverrides["DOTNET_GCDynamicAdaptationMode"])
+        assertEquals("9", lowSpec.envOverrides["DOTNET_GCConserveMemory"])
+        assertEquals("41", lowSpec.envOverrides["DOTNET_GCHighMemPercent"])
+        assertEquals("0", lowSpec.envOverrides["DOTNET_TieredPGO"])
+        assertEquals("60000000", lowSpec.envOverrides["DOTNET_GCHeapHardLimit"])
+
+        // 16 GB Linux PC -> Server GC + DATAS + ConserveMemory 7 + 75% (0x4B) threshold
+        val highRamServer = sampleServer(memoryLimitMb = 4096)
+        val highSpec = DesktopLaunchBuilder.buildTmlLaunch(
+            server = highRamServer,
             dotnetBinary = File(root, "dotnet"),
             tmlDir = File(root, "tml"),
             configFile = File(root, "serverconfig.txt"),
             os = DesktopOs.LINUX,
+            totalSystemRamBytes = 16L * gib,
         )
-        assertTrue(spec.command.contains("-server"))
-        assertTrue(spec.command.contains("-nosteam"))
-        assertEquals("7", spec.envOverrides["DOTNET_GCConserveMemory"])
-        assertEquals("4B", spec.envOverrides["DOTNET_GCHighMemPercent"])
-        assertEquals("0", spec.envOverrides["DOTNET_TieredPGO"])
-        assertEquals("100000000", spec.envOverrides["DOTNET_GCHeapHardLimit"])
-        assertEquals("2", spec.envOverrides["MALLOC_ARENA_MAX"])
+        assertEquals("1", highSpec.envOverrides["DOTNET_gcServer"])
+        assertEquals("1", highSpec.envOverrides["DOTNET_GCDynamicAdaptationMode"])
+        assertEquals("7", highSpec.envOverrides["DOTNET_GCConserveMemory"])
+        assertEquals("4B", highSpec.envOverrides["DOTNET_GCHighMemPercent"])
+        assertEquals("100000000", highSpec.envOverrides["DOTNET_GCHeapHardLimit"])
+        assertEquals("2", highSpec.envOverrides["MALLOC_ARENA_MAX"])
+
+        // Real physical RAM caps
+        assertEquals(2560, DesktopLaunchBuilder.computeMaxServerMemoryMb(4L * gib, DesktopOs.WINDOWS))
+        assertEquals(3072, DesktopLaunchBuilder.computeMaxServerMemoryMb(4L * gib, DesktopOs.LINUX))
+        assertEquals(6144, DesktopLaunchBuilder.computeMaxServerMemoryMb(8L * gib, DesktopOs.WINDOWS))
+        assertEquals(12288, DesktopLaunchBuilder.computeMaxServerMemoryMb(16L * gib, DesktopOs.WINDOWS))
+
+        // OS-specific stdin encoding
         assertEquals(Charsets.UTF_16LE, DesktopLaunchBuilder.stdinCharset(DesktopOs.WINDOWS))
         assertEquals(Charsets.UTF_8, DesktopLaunchBuilder.stdinCharset(DesktopOs.LINUX))
         assertEquals(Charsets.UTF_8, DesktopLaunchBuilder.stdinCharset(DesktopOs.MACOS))

@@ -73,6 +73,15 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.tml.pockethoster.desktop.MainKt"
+        jvmArgs(
+            "-Xms24m",
+            "-Xmx128m",
+            "-XX:+UseSerialGC",
+            "-XX:MaxMetaspaceSize=96m",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=20",
+            "-XX:TieredStopAtLevel=1",
+        )
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
