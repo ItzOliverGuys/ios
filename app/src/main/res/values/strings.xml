@@ -1,6 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tML Pocket Hoster</string>
+    <string name="settings_app_version">%1$s  ·  %2$s</string>
+    <string name="pixel_motion">Animated worlds</string>
+    <string name="pixel_motion_hint">Play cover GIFs and dashboard transitions</string>
+    <string name="world_cover">World cover</string>
+    <string name="cover_grove">Moonlit Grove</string>
+    <string name="cover_cinder">Ember Hollow</string>
+    <string name="cover_frost">Frostpeak</string>
+    <string name="cover_harbor">Starlight Harbor</string>
+    <string name="cover_dunes">Sunfire Dunes</string>
+    <string name="cover_shrine">Jade Shrine</string>
+    <string name="cover_spores">Glowcap Cavern</string>
+    <string name="cover_reef">Prism Reef</string>
+    <string name="cover_sky">Sky Gardens</string>
+    <string name="cover_mill">Breezy Meadow</string>
+    <string name="cover_eclipse">Eclipse Spires</string>
+    <string name="cover_blossom">Cherry Lagoon</string>
+    <string name="other_servers">Other servers</string>
+    <string name="sort_recent">Recent</string>
+    <string name="sort_title">Name</string>
+    <string name="sort_type">Type</string>
+    <string name="dashboard_shared">Shared</string>
+    <string name="dashboard_hosted_by">Hosted by @%1$s</string>
+    <string name="dashboard_players">Players</string>
+    <string name="dashboard_memory">RAM</string>
+    <string name="dashboard_uptime">Uptime</string>
+    <string name="dashboard_world">World</string>
+    <string name="dashboard_limits">RAM limit</string>
+    <string name="dashboard_auto">Auto</string>
+    <string name="dashboard_lan">LAN</string>
+    <string name="dashboard_public">Public IP</string>
+    <string name="dashboard_start">Start server</string>
+    <string name="dashboard_mods">%1$d mods</string>
+    <string name="dashboard_welcome">Your first server</string>
+    <string name="dashboard_welcome_hint">Create a Terraria or tModLoader server, then invite your friends to play.</string>
     <string name="home_tagline">POCKET SERVER CONSOLE</string>
 
     <string name="nav_home">Home</string>
@@ -139,7 +173,7 @@
     <string name="recommendation_install_message">Downloads %1$s from %2$s and stores the files in app storage. Nothing is started.</string>
     <string name="recommendation_install_confirm">Install</string>
     <string name="recommendation_size_unknown">an unknown size</string>
-    <string name="recommendation_install_started">Installing %1$s %2$s. Progress is shown in Profile → Installations.</string>
+    <string name="recommendation_install_started">Installing %1$s %2$s. Progress is shown in Settings → Installations.</string>
     <string name="create_checking_installations">Checking installations…</string>
     <string name="error_name_required">Server name is required</string>
     <string name="error_name_too_long">Server name is too long (max %1$d characters)</string>
@@ -451,7 +485,7 @@
     <string name="linux_setup_retry">Retry</string>
     <string name="linux_setup_installing">Installing…</string>
     <string name="tml_missing_title">tModLoader isn\'t installed</string>
-    <string name="tml_missing_body">This server needs a tModLoader server package. Install one from Profile → Installations, then press Start again.</string>
+    <string name="tml_missing_body">This server needs a tModLoader server package. Install one from Settings → Installations, then press Start again.</string>
     <string name="tml_missing_open">Open Installations</string>
     <string name="mods_title">Mods</string>
     <string name="mods_subtitle">Manage .tmod files, dependencies, Steam Workshop, and Mod Packs.</string>

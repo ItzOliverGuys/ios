@@ -109,6 +109,21 @@ class SoftwareSetupTest {
     }
 
     @Test
+    fun cancelDoesNotRequeueOnProgressButExplicitRetryStillWorks() {
+        val software = ServerSoftware.TMODLOADER
+        val jobs = listOf(
+            job(ComponentId.DEBIAN_13, "13.9+20261201", JobPhase.CANCELLED),
+            job(ComponentId.DOTNET_RUNTIME, "8.0.34", JobPhase.DOWNLOADING),
+            job(ComponentId.TMODLOADER_SERVER, "v2026.10.3.0", JobPhase.CANCELLED),
+        )
+        val server = SoftwareSetup.serverState(software, emptyList(), jobs)
+        val linux = linux(software, jobs = jobs)
+        assertTrue(SoftwareSetup.actions(software, linux, server, jobs, catalog, retry = false).isEmpty())
+        assertTrue(SoftwareSetup.progress(software, linux, server, jobs).retryable)
+        assertEquals(2, SoftwareSetup.actions(software, linux, server, jobs, catalog, retry = true).size)
+    }
+
+    @Test
     fun progressComesFromRealJobsOnly() {
         val software = ServerSoftware.TERRARIA
         val server = SoftwareSetup.serverState(software, emptyList(), emptyList())

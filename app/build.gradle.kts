@@ -134,6 +134,8 @@ val syncWorkshopBridge by tasks.registering {
     val publishDir = rootProject.file("workshop-bridge/publish")
     val outAssetsDir = generatedWorkshopAssetsDir
 
+    // Rebuild the bundle if the bridge was published after an initial UI-only build.
+    inputs.files(fileTree(publishDir) { include("*.dll", "*.json") })
     outputs.dir(outAssetsDir)
 
     doLast {

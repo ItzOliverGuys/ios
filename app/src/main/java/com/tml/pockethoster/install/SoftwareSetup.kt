@@ -109,7 +109,9 @@ object SoftwareSetup {
         val actions = LinuxSetup.nextActions(linux, catalog, retry).toMutableList()
         val latest = jobs.filter { it.isArchive && it.component == software.component }.maxByOrNull { it.updatedAtMillis }
         when (server.status) {
-            RequirementStatus.NOT_INSTALLED -> serverArtifact(software, catalog)?.let { actions += LinuxSetupAction.Install(it) }
+            RequirementStatus.NOT_INSTALLED -> if (retry || latest?.phase != JobPhase.CANCELLED) {
+                serverArtifact(software, catalog)?.let { actions += LinuxSetupAction.Install(it) }
+            }
             RequirementStatus.FAILED -> if (retry) serverArtifact(software, catalog)?.let { actions += LinuxSetupAction.Install(it) }
             RequirementStatus.PAUSED -> if (retry) latest?.let { actions += LinuxSetupAction.Resume(it.id) }
             else -> Unit
@@ -178,7 +180,7 @@ object SoftwareSetup {
             RequirementStatus.PAUSED -> LinuxSetupStatus.PAUSED
             RequirementStatus.FAILED -> LinuxSetupStatus.FAILED
             RequirementStatus.NOT_AVAILABLE_ARM64 -> LinuxSetupStatus.UNAVAILABLE
-            RequirementStatus.NOT_INSTALLED -> LinuxSetupStatus.NOT_INSTALLED
+            RequirementStatus.NOT_INSTALLED -> if (serverLatest?.phase == JobPhase.CANCELLED) LinuxSetupStatus.FAILED else LinuxSetupStatus.NOT_INSTALLED
         }
         val serverItem = SoftwareSetupItem(
             title = server.displayName,
@@ -190,7 +192,7 @@ object SoftwareSetup {
             },
             phase = serverActive?.phaseLabel,
             problem = when (serverStatus) {
-                LinuxSetupStatus.FAILED -> serverLatest?.error ?: "Install failed"
+                LinuxSetupStatus.FAILED -> if (serverLatest?.phase == JobPhase.CANCELLED) "Install cancelled" else serverLatest?.error ?: "Install failed"
                 LinuxSetupStatus.PAUSED -> serverLatest?.pauseReason ?: "Install interrupted"
                 LinuxSetupStatus.UNAVAILABLE -> "Not available on this device"
                 else -> null
@@ -211,11 +213,11 @@ object SoftwareSetup {
         return if (busy) {
             "Still installing" to
                 "$what need $names, which ${if (pending.size == 1) "is" else "are"} still installing. " +
-                "Follow it in Profile → Installations, then press Start again."
+                "Follow it in Settings → Installations, then press Start again."
         } else {
             "Setup incomplete" to
                 "$what need $names installed first. Install ${if (pending.size == 1) "it" else "them"} in " +
-                "Profile → Installations, then press Start again."
+                "Settings → Installations, then press Start again."
         }
     }
 }

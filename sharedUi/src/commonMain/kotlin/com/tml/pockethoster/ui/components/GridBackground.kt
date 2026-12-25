@@ -41,6 +41,20 @@ fun GridBackground(
     val outlineColor = MaterialTheme.colorScheme.outline
 
     val styleCode = when (appearance.style) {
+        AppThemeStyle.PIXEL -> {
+            Canvas(modifier) {
+                val sky = if (dark) Color(0xFF1B1C3A) else Color(0xFFE5E6FF)
+                drawRect(Brush.verticalGradient(listOf(sky, bgColor), endY = size.height * .65f))
+                repeat(48) { i ->
+                    drawRect(
+                        outlineColor.copy(alpha = .28f),
+                        topLeft = Offset(size.width * ((i * 173) % 227) / 227, size.height * ((i * 131) % 199) / 199),
+                        size = androidx.compose.ui.geometry.Size(1.5.dp.toPx(), 1.5.dp.toPx()),
+                    )
+                }
+            }
+            return
+        }
         AppThemeStyle.DEFAULT -> 0
         AppThemeStyle.GLASS -> 1
         AppThemeStyle.LIQUID_GLASS -> 2

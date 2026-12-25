@@ -23,10 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.components.PixelIcon
 
 /**
  * Shared visual tokens so every screen uses consistent card radii, padding, section labels,
- * and status pills across all four appearance themes.
+ * and status pills across appearance themes.
  */
 val StatusAmber = Color(0xFFEAB308)
 val DangerRed = Color(0xFFE5484D)
@@ -66,12 +68,18 @@ fun UiSectionLabel(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        val pixel = LocalAppAppearance.current.style == AppThemeStyle.PIXEL
+        if (pixel) {
+            PixelIcon(R.drawable.pixel_star, Modifier.size(15.dp))
+            Spacer(Modifier.width(7.dp))
+        }
         Text(
             text = title.uppercase(),
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (pixel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (trailing != null) {
             Surface(

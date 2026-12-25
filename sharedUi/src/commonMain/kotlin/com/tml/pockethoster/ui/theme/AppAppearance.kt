@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 enum class AppThemeStyle(val storageKey: String, val label: String, val description: String) {
+    PIXEL("pixel", "Pixel Worlds", "Starry skies, pixel icons and illustrated world covers"),
     DEFAULT("default", "Pocket Grid", "Crisp dark/light console with subtle grid backdrop"),
     GLASS("glass", "Frosted Glass", "Translucent frosted panels with luminous glass rims"),
     LIQUID_GLASS("liquid_glass", "Liquid Glass", "Animated flowing glass orbs & specular superellipse cards"),
@@ -36,6 +37,7 @@ enum class GlassAccentPreset(
     val darkAccent: Color,
     val lightAccent: Color,
 ) {
+    MINT("mint", "Mint", Color(0xFF73F4AC), Color(0xFF086449)),
     LIME("lime", "Lime", Color(0xFFB4F04A), Color(0xFF5D9A08)),
     CYAN("cyan", "Ocean Cyan", Color(0xFF56CCF2), Color(0xFF0077B6)),
     VIOLET("violet", "Cosmic Violet", Color(0xFFC084FC), Color(0xFF7C3AED)),
@@ -55,6 +57,7 @@ data class AppAppearanceConfig(
     val accent: GlassAccentPreset = GlassAccentPreset.LIME,
     val glassTransparency: Int = 55, // 20..85
     val flowSpeed: Int = 100,        // 0..200
+    val animatedWorlds: Boolean = true,
 )
 
 val LocalAppAppearance = staticCompositionLocalOf { AppAppearanceConfig() }
