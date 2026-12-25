@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 11;
+    public const int Version = 12;
 
     private static readonly string[] DetourTypes =
     {
@@ -656,6 +656,8 @@ public static class TmlPatcher
                 if (owner == "System.Diagnostics.Process" && ProcessFallbacks.Contains(mr.Name)) helper = "Process_" + mr.Name;
                 else if (owner == "System.Console" && !mr.HasThis && mr.Name == "ReadKey") helper = "Console_ReadKey";
                 else if (owner == "System.Runtime.InteropServices.PosixSignalRegistration" && mr.Name == "Create") helper = "PosixSignalRegistration_Create";
+                else if (owner == "System.Net.Sockets.UdpClient" && mr.Name == "Send" && mr.Parameters.Count == 3
+                         && m.DeclaringType.FullName == "Terraria.Netplay" && m.Name == "BroadcastThread") helper = "UdpClient_Send";
                 if (helper == null) continue;
                 var args = mr.Parameters.Count + (mr.HasThis ? 1 : 0);
                 var target = api.HookSlots.Methods.SingleOrDefault(x => x.Name == helper && x.Parameters.Count == args);
@@ -700,7 +702,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops; {processCalls} process-info/ReadKey/signal call(s) given iOS fallbacks");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops; {processCalls} process-info/ReadKey/signal/LAN-broadcast call(s) given iOS fallbacks");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>

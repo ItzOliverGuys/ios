@@ -232,16 +232,22 @@ public static class HookSlots
 
     private static readonly DateTime StartedAt = DateTime.Now;
 
-    private static long Memory(Func<long> real)
-    {
-        try { return real(); }
-        catch (PlatformNotSupportedException) { return GC.GetGCMemoryInfo().TotalCommittedBytes; }
-    }
+    // On iOS these APIs always throw, and every throw shows up in tModLoader's log as a "Silently Caught
+    // Exception" (its first-chance logger sees it even though we catch it). So on iOS the real call is never
+    // made; elsewhere it is tried, and an API that throws once is not tried again.
+    private static readonly bool AppleMobile = OperatingSystem.IsIOS() || OperatingSystem.IsTvOS() || OperatingSystem.IsMacCatalyst();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Failed = new();
 
-    private static T Or<T>(Func<T> real, T fallback)
+    private static bool Skip(string api) => AppleMobile || Failed.ContainsKey(api);
+
+    private static long Memory(Func<long> real, [System.Runtime.CompilerServices.CallerMemberName] string api = "") =>
+        Or(real, -1, api) is var v && v >= 0 ? v : GC.GetGCMemoryInfo().TotalCommittedBytes;
+
+    private static T Or<T>(Func<T> real, T fallback, [System.Runtime.CompilerServices.CallerMemberName] string api = "")
     {
+        if (Skip(api)) return fallback;
         try { return real(); }
-        catch (PlatformNotSupportedException) { return fallback; }
+        catch (PlatformNotSupportedException) { Failed[api] = true; return fallback; }
     }
 
     public static long Process_get_WorkingSet64(System.Diagnostics.Process p) => Memory(() => p.WorkingSet64);
@@ -258,11 +264,32 @@ public static class HookSlots
         Or(() => p.PriorityClass, System.Diagnostics.ProcessPriorityClass.Normal);
     public static void Process_set_PriorityClass(System.Diagnostics.Process p, System.Diagnostics.ProcessPriorityClass value)
     {
-        try { p.PriorityClass = value; } catch (PlatformNotSupportedException) { } catch (System.ComponentModel.Win32Exception) { }
+        if (Skip(nameof(Process_set_PriorityClass))) return;
+        try { p.PriorityClass = value; }
+        catch (PlatformNotSupportedException) { Failed[nameof(Process_set_PriorityClass)] = true; }
+        catch (System.ComponentModel.Win32Exception) { }
     }
     public static void Process_Refresh(System.Diagnostics.Process p)
     {
-        try { p.Refresh(); } catch (PlatformNotSupportedException) { }
+        if (Skip(nameof(Process_Refresh))) return;
+        try { p.Refresh(); } catch (PlatformNotSupportedException) { Failed[nameof(Process_Refresh)] = true; }
+    }
+
+    /// <summary>
+    /// Netplay.BroadcastThread announces the server to the LAN server list by UDP broadcast every second.
+    /// iOS only lets apps holding Apple's multicast networking entitlement send broadcasts (others get
+    /// "No route to host"), and players join by IP or the Public IP address anyway, so on iOS it is not sent.
+    /// </summary>
+    public static int UdpClient_Send(System.Net.Sockets.UdpClient client, byte[] dgram, int bytes, System.Net.IPEndPoint endPoint)
+    {
+        if (Skip(nameof(UdpClient_Send))) return bytes;
+        try { return client.Send(dgram, bytes, endPoint); }
+        catch (System.Net.Sockets.SocketException e) when (e.SocketErrorCode is System.Net.Sockets.SocketError.HostUnreachable
+            or System.Net.Sockets.SocketError.NetworkUnreachable or System.Net.Sockets.SocketError.AccessDenied)
+        {
+            Failed[nameof(UdpClient_Send)] = true;
+            return bytes;
+        }
     }
 
     /// <summary>Listing other processes is not allowed on iOS; tModLoader only uses it to sum memory of its own.</summary>

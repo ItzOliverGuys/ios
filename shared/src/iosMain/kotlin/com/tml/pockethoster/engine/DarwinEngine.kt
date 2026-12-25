@@ -465,7 +465,8 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
     private fun nativeLine(line: String, scope: String) {
         // iOS's Metal performance HUD logs a frame-time line every second when it is on in Developer
         // settings; it says nothing about the server, so keep it out of the console and log file.
-        if (line.contains("metal-HUD:")) return
+        // The same HUD's own setup also prints "[libMTLHud] Metric ... already exist" lines.
+        if (line.contains("metal-HUD:") || line.contains("[libMTLHud]")) return
         appendLine(EngineConsoleLine(now(), line, ConsoleLog.isError(line), scope))
     }
 
