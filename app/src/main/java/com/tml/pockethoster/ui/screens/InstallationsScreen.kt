@@ -57,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -74,7 +73,8 @@ import com.tml.pockethoster.install.CompatibilityChecker
 import com.tml.pockethoster.install.ComponentCategory
 import com.tml.pockethoster.install.ComponentId
 import com.tml.pockethoster.install.DeviceInfo
-import com.tml.pockethoster.install.DotnetSource
+import com.tml.pockethoster.install.SoftwareSetup
+import com.tml.pockethoster.install.SoftwareSetupProgress
 import com.tml.pockethoster.install.EnqueueResult
 import com.tml.pockethoster.install.InstallLayout
 import com.tml.pockethoster.install.InstallNotificationModel
@@ -89,6 +89,8 @@ import com.tml.pockethoster.install.RemoveResult
 import com.tml.pockethoster.service.InstallNotifications
 import com.tml.pockethoster.service.InstallationsController
 import com.tml.pockethoster.ui.components.GridBackground
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.ToolBadge
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.theme.UiSectionLabel
 import com.tml.pockethoster.ui.theme.UiTokens
@@ -103,6 +105,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun InstallationsScreen(
     onBack: () -> Unit,
+    onSetUp: (ServerSoftware) -> Unit,
+    setupProblems: Map<ServerSoftware, String>,
     modifier: Modifier = Modifier,
     /** A job a notification was tapped for: its details open once the screen has loaded. */
     focusJobId: String? = null,
@@ -134,39 +138,24 @@ fun InstallationsScreen(
     }
 
     val sections = remember(catalog.entries, catalog.loading, snapshot, device) {
-        // Debian 13 is set up by the first-launch dialog, so Linux distributions are not listed here.
+        // No first-launch gate: Debian must be reachable here for repair and self-tests.
         device?.let { d ->
             InstallationsOverview.build(catalog.entries, snapshot.installed, snapshot.jobs, d)
-                .filter { it.category != ComponentCategory.LINUX_DISTRIBUTION }
         }
     }
 
-    // One card per server kind: everything that kind needs beyond Debian, queued with one tap.
-    val quickSetups = remember(sections) {
-        if (sections == null) return@remember null
-        val lines = sections.flatMap { it.lines }
-        fun needed(line: InstallationLine?) = line?.latest?.takeIf { line.installed.isEmpty() && line.job == null }
-        val dotnet8 = lines.firstOrNull { it.component == ComponentId.DOTNET_RUNTIME && it.key == "dotnet-${DotnetSource.CHANNEL}" }
-        val terraria = lines.firstOrNull { it.component == ComponentId.TERRARIA_SERVER }
-        val tml = lines.firstOrNull { it.component == ComponentId.TMODLOADER_SERVER }
-        listOf(
+    // Share the exact readiness model and queue with Create and Start. Archives alone are not enough.
+    val quickSetups = remember(snapshot, catalog.entries, setupProblems) {
+        if (!snapshot.loaded) return@remember null
+        ServerSoftware.entries.map { software ->
+            val linux = SoftwareSetup.linuxState(software, snapshot.installed, snapshot.jobs, snapshot.distroPackages,
+                snapshot.dependencyRecords, snapshot.packageInstall, catalog.entries)
+            val server = SoftwareSetup.serverState(software, snapshot.installed, snapshot.jobs)
             QuickSetup(
-                id = "terraria",
-                title = "Terraria server",
-                subtitle = "Terraria dedicated server",
-                icon = ServerSoftware.TERRARIA.icon(),
-                needed = listOfNotNull(needed(terraria)),
-                installing = terraria?.job != null,
-            ),
-            QuickSetup(
-                id = "tmodloader",
-                title = "tModLoader server",
-                subtitle = ".NET 8 + tModLoader",
-                icon = ServerSoftware.TMODLOADER.icon(),
-                needed = listOfNotNull(needed(dotnet8), needed(tml)),
-                installing = listOfNotNull(dotnet8, tml).any { it.job != null },
-            ),
-        )
+                SoftwareSetup.progress(software, linux, server, snapshot.jobs),
+                setupProblems[software] ?: SoftwareSetup.sourceProblem(software, linux, server, catalog.entries),
+            )
+        }
     }
 
     /** Asks for the notification permission once per app run (shared with the Create wizard). */
@@ -215,28 +204,6 @@ fun InstallationsScreen(
         }
     }
 
-    /** Queues every missing piece of a Quick setup card, in order, with one summary message. */
-    fun installAll(setup: QuickSetup) = startWithNotifications {
-        fun next(index: Int) {
-            val artifact = setup.needed.getOrNull(index) ?: return
-            InstallationsController.install(context, artifact) { result ->
-                when (result) {
-                    is EnqueueResult.Enqueued -> {
-                        if (index == 0) scope.launch {
-                            snackbar.showSnackbar("Setting up ${setup.title}: ${setup.needed.size} download(s) queued")
-                        }
-                        next(index + 1)
-                    }
-                    is EnqueueResult.AlreadyInstalled, is EnqueueResult.AlreadyRunning -> next(index + 1)
-                    is EnqueueResult.NotInstallable -> scope.launch {
-                        snackbar.showSnackbar("${artifact.component.displayName}: ${result.reason}")
-                    }
-                }
-            }
-        }
-        next(0)
-    }
-
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         GridBackground(modifier = Modifier.matchParentSize())
         Column(
@@ -255,20 +222,13 @@ fun InstallationsScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.installations_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.installations_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { InstallationsController.loadCatalog(force = true) }, enabled = !catalog.loading) {
+                ToolHeading(stringResource(R.string.installations_title), R.drawable.pixel_chest, Modifier.weight(1f),
+                    if (snapshot.loaded) "${snapshot.installed.size} installed  ·  ${snapshot.jobs.count { it.phase.active }} active" else "Checking packages…")
+                IconButton(onClick = {
+                    InstallationsController.refresh(context)
+                    InstallationsController.loadCatalog(force = true)
+                    notificationsAllowed = InstallNotifications.canPost(context)
+                }, enabled = !catalog.loading) {
                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.installations_refresh))
                 }
             }
@@ -280,9 +240,6 @@ fun InstallationsScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "device") {
-                    DeviceCard(device = device, installed = snapshot.installed, notificationsAllowed = notificationsAllowed)
-                }
                 if (quickSetups != null) {
                     item(key = "header-quick-setup") {
                         UiSectionLabel(
@@ -290,8 +247,8 @@ fun InstallationsScreen(
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    items(quickSetups, key = { "quick-${it.id}" }) { setup ->
-                        QuickSetupCard(setup = setup, onSetUp = { installAll(setup) })
+                    items(quickSetups, key = { "quick-${it.progress.software.name}" }) { setup ->
+                        QuickSetupCard(setup = setup, onSetUp = { startWithNotifications { onSetUp(setup.progress.software) } })
                     }
                 }
                 if (dependencyLines.isNotEmpty()) {
@@ -308,6 +265,9 @@ fun InstallationsScreen(
                             onDetails = { dependencyDetailsKey = line.key },
                         )
                     }
+                }
+                item(key = "device") {
+                    DeviceCard(device = device, installed = snapshot.installed, notificationsAllowed = notificationsAllowed)
                 }
                 sections?.forEach { section ->
                     item(key = "header-${section.category.name}") {
@@ -759,18 +719,15 @@ private fun removeMessage(result: RemoveResult, line: InstallationLine, installe
 
 /** One server kind and everything it still needs, queued together with one tap. */
 private data class QuickSetup(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    /** Missing installs, in install order. Empty when everything is installed or installing. */
-    val needed: List<RemoteArtifact>,
-    /** A job for one of its components is already running. */
-    val installing: Boolean,
+    val progress: SoftwareSetupProgress,
+    val sourceProblem: String?,
 )
 
 @Composable
 private fun QuickSetupCard(setup: QuickSetup, onSetUp: () -> Unit) {
+    val progress = setup.progress
+    val remaining = progress.items.filterNot { it.installed }
+    val issue = setup.sourceProblem ?: progress.broken?.problem
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(UiTokens.CardRadius),
@@ -779,32 +736,30 @@ private fun QuickSetupCard(setup: QuickSetup, onSetUp: () -> Unit) {
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = setup.icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                ToolBadge(if (progress.software == ServerSoftware.TERRARIA) R.drawable.pixel_isle else R.drawable.pixel_mods)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = setup.title,
+                        text = if (progress.software == ServerSoftware.TERRARIA) "Terraria server" else "tModLoader server",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = setup.subtitle,
+                        text = if (progress.allInstalled) "Installed" else remaining.joinToString(" · ") { it.title },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 when {
-                    setup.needed.isNotEmpty() -> Button(onClick = onSetUp) { Text("Set up") }
-                    setup.installing -> Text(
-                        text = "Installing…",
+                    progress.running != null -> Text(
+                        text = "${progress.percent}%",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    !progress.allInstalled -> Button(onClick = onSetUp, enabled = progress.broken == null || progress.retryable) {
+                        Text(if (issue == null) "Set up" else "Retry")
+                    }
                     else -> Icon(
                         imageVector = Icons.Outlined.CheckCircle,
                         contentDescription = null,
@@ -812,16 +767,16 @@ private fun QuickSetupCard(setup: QuickSetup, onSetUp: () -> Unit) {
                     )
                 }
             }
-            if (setup.needed.isNotEmpty()) {
-                val size = setup.needed.mapNotNull { it.sizeBytes }.sum().takeIf { it > 0L }
+            if (progress.running != null) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(progress = { progress.fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
+            }
+            if (!issue.isNullOrBlank() && !progress.allInstalled) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = buildString {
-                        append(setup.needed.joinToString(" · ") { it.component.displayName })
-                        if (size != null) append(" · ${Bytes.format(size)}")
-                    },
+                    text = issue,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
         }

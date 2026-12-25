@@ -5,18 +5,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.ToolBadge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Landscape
 import androidx.compose.material.icons.outlined.Lan
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -56,7 +54,6 @@ import com.tml.pockethoster.sync.ServerSyncLink
 import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.RamAllocationSetting
 import com.tml.pockethoster.ui.components.rememberInstallStarter
-import com.tml.pockethoster.ui.components.ServerInitialsTile
 import com.tml.pockethoster.ui.components.readPhoneRam
 import com.tml.pockethoster.ui.model.shortLabelRes
 import com.tml.pockethoster.ui.model.ServerSettingsLayout
@@ -85,8 +82,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
@@ -122,6 +117,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.components.CoverSetting
+import com.tml.pockethoster.ui.components.WorldCover
+import com.tml.pockethoster.ui.components.rememberCover
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerConfigValidator
@@ -346,13 +344,13 @@ private fun SettingsRow.titleRes(): Int = when (this) {
     SettingsRow.NETWORK -> R.string.ss_row_network
 }
 
-private fun SettingsRow.icon(): ImageVector = when (this) {
-    SettingsRow.GAMEPLAY -> Icons.Outlined.SportsEsports
-    SettingsRow.WORLD -> Icons.Outlined.Landscape
-    SettingsRow.MODS -> Icons.Outlined.Extension
-    SettingsRow.SOFTWARE -> Icons.Outlined.Dns
-    SettingsRow.PERFORMANCE -> Icons.Outlined.Bolt
-    SettingsRow.NETWORK -> Icons.Outlined.Lan
+private fun SettingsRow.sprite(): Int = when (this) {
+    SettingsRow.GAMEPLAY -> R.drawable.pixel_craft
+    SettingsRow.WORLD -> R.drawable.pixel_isle
+    SettingsRow.MODS -> R.drawable.pixel_mods
+    SettingsRow.SOFTWARE -> R.drawable.pixel_chest
+    SettingsRow.PERFORMANCE -> R.drawable.pixel_ram
+    SettingsRow.NETWORK -> R.drawable.pixel_players
 }
 
 private fun SettingsGroup.labelRes(): Int = when (this) {
@@ -498,7 +496,7 @@ private fun SettingsOverview(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        SettingsTopBar(title = stringResource(R.string.ss_title), onBack = onBack)
+        SettingsTopBar(title = "Server settings", onBack = onBack)
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -512,6 +510,8 @@ private fun SettingsOverview(
                 memoryIsLive = liveRamBytes > 0L,
                 onClick = { onOpen(SettingsPage.SERVER) },
             )
+            val context = LocalContext.current
+            CoverSetting(rememberCover(server.id)) { WorldCover.save(context, server.id, it) }
             ServerSettingsLayout.sections(server.software).forEach { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     UiSectionLabel(title = stringResource(section.group.labelRes()))
@@ -530,7 +530,7 @@ private fun SettingsOverview(
                                     )
                                 }
                                 SettingsNavRow(
-                                    icon = row.icon(),
+                                    icon = row.sprite(),
                                     title = stringResource(row.titleRes()),
                                     summary = rowSummary(row, server, phoneFree, modCounts),
                                     onClick = { onOpen(row.page()) },
@@ -550,8 +550,8 @@ private fun SettingsOverview(
                 ) {
                     val customCount = server.customConfig.size
                     SettingsNavRow(
-                        icon = Icons.Outlined.Description,
-                        title = "Server config (serverconfig.txt)",
+                        icon = R.drawable.pixel_book,
+                        title = "Server config",
                         summary = when (customCount) {
                             0 -> "Language, Journey powers, priority and more"
                             1 -> "1 custom parameter"
@@ -570,12 +570,12 @@ private fun SettingsOverview(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     SettingsNavRow(
-                        icon = Icons.Outlined.CloudSync,
+                        icon = R.drawable.pixel_cloud,
                         title = "Shared Hosting & Sync",
                         summary = syncLink?.let {
                             val interval = if (it.syncIntervalMinutes == 0) "backup on stop" else "auto-backup ${it.syncIntervalMinutes}m"
                             "Shared as '${it.groupName}' · v${it.localWorldRevision} · $interval"
-                        } ?: "Share this server with friends (Aternos-style)",
+                        } ?: "Share this server with friends",
                         onClick = { onOpen(SettingsPage.CLOUD_SYNC) },
                     )
                 }
@@ -638,7 +638,7 @@ private fun ServerHeaderCard(server: ServerConfig, memory: String, memoryIsLive:
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ServerInitialsTile(server.name, size = 48)
+                ToolBadge(R.drawable.pixel_servers)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -696,7 +696,7 @@ private fun HeaderStat(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun SettingsNavRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+private fun SettingsNavRow(icon: Int, title: String, summary: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -704,15 +704,7 @@ private fun SettingsNavRow(icon: ImageVector, title: String, summary: String, on
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            modifier = Modifier.size(38.dp),
-            shape = RoundedCornerShape(UiTokens.InnerRadius),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-        }
+        ToolBadge(icon)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -749,16 +741,17 @@ private fun SettingsSubPage(
     saveFailed: Boolean,
     onSave: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    dirty: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    BackHandler(enabled = !saving) { onBack() }
+    val leave = guardedServerExit(dirty, saving, onBack)
     Column(
         modifier = modifier
             .statusBarsPadding()
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        SettingsTopBar(title = title, onBack = onBack, backEnabled = !saving)
+        SettingsTopBar(title = title, onBack = leave, backEnabled = !saving)
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -788,7 +781,7 @@ private fun SettingsSubPage(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
-                    onClick = onBack,
+                    onClick = leave,
                     enabled = !saving,
                     shape = RoundedCornerShape(UiTokens.InnerRadius),
                     modifier = Modifier.weight(1f),
@@ -894,6 +887,7 @@ private fun NamePage(
         title = stringResource(R.string.ss_page_server),
         onBack = onBack,
         saving = saver.saving,
+        dirty = name != server.name,
         saveFailed = saver.failed,
         onSave = {
             if (nameIssue != null) {
@@ -938,6 +932,7 @@ private fun GameplayPage(
         title = stringResource(R.string.ss_row_gameplay),
         onBack = onBack,
         saving = saver.saving,
+        dirty = difficulty != server.world.difficulty,
         saveFailed = saver.failed,
         onSave = { saver.save { repository.updateServer(server.id, server.toDraft(difficulty = difficulty)) } },
         modifier = modifier,
@@ -1173,6 +1168,7 @@ private fun WorldPage(
         title = stringResource(R.string.ss_row_world),
         onBack = onBack,
         saving = saver.saving,
+        dirty = worldName != server.world.worldName || worldSize != server.world.worldSize || seed != server.world.seed,
         saveFailed = saver.failed,
         onSave = {
             if (worldNameIssue != null || seedIssue != null) {
@@ -1339,6 +1335,10 @@ private fun PerformancePage(
         title = stringResource(R.string.ss_row_performance),
         onBack = onBack,
         saving = saver.saving,
+        dirty = (if (memoryAutomatic) null else memoryChosenMb) != server.memoryLimitMb ||
+            autoRestartOnCrash != server.automation.autoRestartOnCrash || autoSaveMinutes != server.automation.autoSaveIntervalMinutes ||
+            autoSnapshotOnStart != server.automation.autoSnapshotOnStart || restartAfterWorldGen != server.automation.restartAfterFirstWorldGen ||
+            antiCheat != server.automation.antiCheat,
         saveFailed = saver.failed,
         onSave = {
             saver.save {
@@ -1456,7 +1456,7 @@ private fun ServerConfigPage(
     modifier: Modifier = Modifier,
 ) {
     val saver = rememberPageSaver(onSaved)
-    BackHandler(enabled = !saver.saving) { onBack() }
+    BackHandler { if (!saver.saving) onBack() }
     Column(
         modifier = modifier
             .statusBarsPadding()
@@ -1538,7 +1538,7 @@ private fun NetworkPage(
     var portText by rememberSaveable(server.id) { mutableStateOf(server.world.port.toString()) }
     var password by rememberSaveable(server.id) { mutableStateOf(server.password) }
     var motd by rememberSaveable(server.id) { mutableStateOf(server.motd) }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var passwordVisible by remember(server.id) { mutableStateOf(false) }
 
     var publicIpEnabled by rememberSaveable(server.id) { mutableStateOf(server.publicIp.enabled) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
@@ -1584,6 +1584,8 @@ private fun NetworkPage(
         title = stringResource(R.string.ss_row_network),
         onBack = onBack,
         saving = saver.saving,
+        dirty = maxPlayersText != server.world.maxPlayers.toString() || portText != server.world.port.toString() ||
+            password != server.password || motd != server.motd || publicIpEnabled != server.publicIp.enabled,
         saveFailed = saver.failed,
         onSave = {
             if (maxPlayers == null ||
@@ -2103,14 +2105,6 @@ private fun SettingsTopBar(
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        ToolHeading(title, R.drawable.pixel_settings, Modifier.weight(1f))
     }
 }

@@ -132,7 +132,7 @@ data class LinuxSetupState(val steps: List<LinuxSetupStep>, val catalogError: St
             if (members.isEmpty()) null else LinuxSetup.group(id, members, installRequested, this)
         }
 
-    /** The dialog closes only when every step is detected installed. */
+    /** Only gates starting the chosen server, never navigation. */
     val allInstalled: Boolean get() = steps.all { it.installed }
     val anyInProgress: Boolean get() = steps.any { it.status == LinuxSetupStatus.IN_PROGRESS }
     val anyFailed: Boolean get() = steps.any { it.status == LinuxSetupStatus.FAILED || it.status == LinuxSetupStatus.PAUSED }
@@ -158,10 +158,6 @@ object LinuxSetup {
     val DISTRO: ComponentId = ComponentId.DEBIAN_13
     val DEPENDENCY_SET: DependencySetId = DependencySetId.DOTNET8
     val MONO_SET: DependencySetId = DependencySetId.MONO
-
-    /** Whether the dialog shows: while anything is missing, and never while a server runs. */
-    fun shouldShowDialog(loaded: Boolean, allInstalled: Boolean, serverActive: Boolean): Boolean =
-        loaded && !allInstalled && !serverActive
 
     fun distroArtifact(catalog: List<CatalogEntry>?): RemoteArtifact? =
         catalog?.firstOrNull { it.component == DISTRO }?.artifacts
@@ -314,7 +310,7 @@ object LinuxSetup {
             RequirementStatus.PAUSED -> LinuxSetupStatus.PAUSED
             RequirementStatus.FAILED -> LinuxSetupStatus.FAILED
             RequirementStatus.NOT_AVAILABLE_ARM64 -> LinuxSetupStatus.UNAVAILABLE
-            RequirementStatus.NOT_INSTALLED -> LinuxSetupStatus.NOT_INSTALLED
+            RequirementStatus.NOT_INSTALLED -> if (latest?.phase == JobPhase.CANCELLED) LinuxSetupStatus.FAILED else LinuxSetupStatus.NOT_INSTALLED
         }
         val progress = active?.let { it.downloadFraction.takeIf { _ -> it.phase == JobPhase.DOWNLOADING } ?: it.phaseProgress }
         val text = when (status) {
@@ -323,7 +319,7 @@ object LinuxSetup {
             else -> requirement.status.label
         }
         val problem = when (status) {
-            LinuxSetupStatus.FAILED -> latest?.error ?: "Install failed"
+            LinuxSetupStatus.FAILED -> if (latest?.phase == JobPhase.CANCELLED) "Install cancelled" else latest?.error ?: "Install failed"
             LinuxSetupStatus.PAUSED -> latest?.pauseReason ?: "Install interrupted"
             else -> null
         }
@@ -349,15 +345,16 @@ object LinuxSetup {
         val status = when (line.status) {
             DependencyStatus.IN_PROGRESS -> LinuxSetupStatus.IN_PROGRESS
             DependencyStatus.PAUSED -> LinuxSetupStatus.PAUSED
-            DependencyStatus.FAILED -> if (line.missing.isEmpty()) LinuxSetupStatus.INSTALLED else LinuxSetupStatus.FAILED
-            DependencyStatus.INSTALLED, DependencyStatus.VERIFY_FAILED -> LinuxSetupStatus.INSTALLED
+            DependencyStatus.FAILED, DependencyStatus.VERIFY_FAILED -> LinuxSetupStatus.FAILED
+            DependencyStatus.INSTALLED -> LinuxSetupStatus.INSTALLED
             DependencyStatus.UNAVAILABLE -> LinuxSetupStatus.UNAVAILABLE
-            DependencyStatus.PARTIAL, DependencyStatus.NOT_INSTALLED -> LinuxSetupStatus.NOT_INSTALLED
+            DependencyStatus.PARTIAL, DependencyStatus.NOT_INSTALLED ->
+                if (line.job?.phase == JobPhase.CANCELLED) LinuxSetupStatus.FAILED else LinuxSetupStatus.NOT_INSTALLED
         }
         val job = line.job
         val progress = job?.takeIf { it.phase.active }?.let { it.downloadFraction.takeIf { _ -> it.phase == JobPhase.DOWNLOADING } ?: it.phaseProgress }
         val problem = when (status) {
-            LinuxSetupStatus.FAILED -> job?.error ?: "Install failed"
+            LinuxSetupStatus.FAILED -> if (job?.phase == JobPhase.CANCELLED) "Install cancelled" else job?.error ?: line.notes.lastOrNull() ?: "Verification failed"
             LinuxSetupStatus.PAUSED -> job?.pauseReason ?: "Install interrupted"
             LinuxSetupStatus.UNAVAILABLE -> (packageInstall as? ProotAvailability.Unavailable)?.reason
             else -> null
@@ -434,12 +431,12 @@ object LinuxSetup {
                     if (missingMono.isNotEmpty()) add("Mono runtime for Terraria")
                 }.joinToString(" and ")
                 return "Terraria setup incomplete" to
-                    "This server needs $parts installed first. Install them in Profile → Installations, then press Start again."
+                    "This server needs $parts installed first. Install them in Settings → Installations, then press Start again."
             }
         }
         if (server.software == ServerSoftware.TMODLOADER && !hasDotnet8(installed)) {
             return ".NET 8 isn't installed" to
-                "tModLoader servers run on the .NET 8 runtime. Install it in Profile → Installations, then press Start again."
+                "tModLoader servers run on the .NET 8 runtime. Install it in Settings → Installations, then press Start again."
         }
         // Public IP without frpc does not block Start: the server runs locally and shows its LAN address.
         return null

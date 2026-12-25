@@ -4,36 +4,18 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.LocalTabVisible
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,9 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,12 +42,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.tml.pockethoster.R
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import com.tml.pockethoster.ui.components.WorldCover
+import com.tml.pockethoster.ui.components.worldMotion
 import com.tml.pockethoster.data.LegacyStorageMigration
 import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.PrivateServerStorage
@@ -90,7 +71,8 @@ import com.tml.pockethoster.install.CreateLanding
 import com.tml.pockethoster.install.LinuxSetup
 import com.tml.pockethoster.install.LinuxSetupAction
 import com.tml.pockethoster.install.LinuxSetupState
-import com.tml.pockethoster.install.LinuxSetupStepId
+import com.tml.pockethoster.install.EnqueueResult
+import com.tml.pockethoster.install.JobPhase
 import com.tml.pockethoster.install.SoftwareSetup
 import com.tml.pockethoster.install.LinuxStartGate
 import com.tml.pockethoster.service.InstallationsController
@@ -115,6 +97,13 @@ import com.tml.pockethoster.ui.screens.ConsoleScreen
 import com.tml.pockethoster.ui.screens.CreateServerScreen
 import com.tml.pockethoster.ui.screens.FilesScreen
 import com.tml.pockethoster.ui.screens.HomeScreen
+import com.tml.pockethoster.data.ServerFiles
+import com.tml.pockethoster.sync.ServerSyncLink
+import com.tml.pockethoster.sync.SyncApiClient
+import com.tml.pockethoster.sync.SyncGroup
+import com.tml.pockethoster.sync.SyncStore
+import com.tml.pockethoster.ui.screens.CloudSyncScreen
+import com.tml.pockethoster.ui.screens.TextEditorScreen
 import com.tml.pockethoster.ui.screens.InstallationsScreen
 import com.tml.pockethoster.ui.screens.ModsScreen
 import com.tml.pockethoster.ui.screens.ServerDetailsScreen
@@ -162,6 +151,13 @@ fun MainScreen(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var filesServerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showInstallations by rememberSaveable { mutableStateOf(false) }
+    var showCloudSync by rememberSaveable { mutableStateOf(false) }
+    var openSettingsOnSync by rememberSaveable { mutableStateOf(false) }
+    var syncRefreshTick by remember { mutableIntStateOf(0) }
+    var syncLinks by remember { mutableStateOf<Map<String, ServerSyncLink>>(emptyMap()) }
+    var remoteGroupsById by remember { mutableStateOf<Map<String, SyncGroup>>(emptyMap()) }
+    var currentSyncUserId by remember { mutableStateOf<String?>(null) }
+    var directEditorTarget by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
 
     // Per-server Console overlay (opened from Home card Start/Console or Server Details)
     var openConsoleServerId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -173,6 +169,10 @@ fun MainScreen(
     // each needs is installed in the background, and a step that becomes installable later (the
     // Debian packages once Debian 13 lands) is queued too. Nothing installs at launch.
     var autoInstallNames by rememberSaveable { mutableStateOf("") }
+    var setupProblems by remember { mutableStateOf<Map<ServerSoftware, String>>(emptyMap()) }
+    val pendingSetupActions = remember { mutableSetOf<LinuxSetupAction>() }
+    val requestedRetries = remember { mutableSetOf<ServerSoftware>() }
+    var setupRequestTick by remember { mutableIntStateOf(0) }
     // Shown when Start is pressed for a server whose software, Mono/.NET 8 runtime, or frpc is missing.
     var missingSetupPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
     // The "Server created" message on Home after Create; cleared when dismissed or that server starts.
@@ -251,8 +251,18 @@ fun MainScreen(
     }
     fun setupFor(software: ServerSoftware): LinuxSetupState =
         if (software == ServerSoftware.TMODLOADER) tmlSetup else terrariaSetup
-    // Debian 13 itself, for the server cards' "Linux components needed" line.
-    val linuxBaseInstalled = tmlSetup.step(LinuxSetupStepId.DISTRO).installed
+    // Never hold the main thread or startup on a remote group lookup.
+    LaunchedEffect(syncRefreshTick, selectedTab, showCloudSync, runStatus.state) {
+        val store = SyncStore(context.filesDir)
+        val (links, session) = withContext(Dispatchers.IO) { store.loadAllLinks() to store.loadSession() }
+        syncLinks = links.associateBy { it.serverId }
+        if (session?.user?.id != currentSyncUserId || links.isEmpty()) remoteGroupsById = emptyMap()
+        currentSyncUserId = session?.user?.id
+        if (links.isNotEmpty() && session != null && !showCloudSync && selectedTab == MainTab.Home) {
+            val groups = withContext(Dispatchers.IO) { runCatching { SyncApiClient(store).listGroups() }.getOrNull() }
+            if (groups != null) remoteGroupsById = groups.associateBy { it.id }
+        }
+    }
     val autoInstallSoftware: Set<ServerSoftware> = remember(autoInstallNames) {
         autoInstallNames.split(',').mapNotNull { name -> ServerSoftware.entries.firstOrNull { it.name == name } }.toSet()
     }
@@ -263,21 +273,36 @@ fun MainScreen(
      * waiting and installed steps are skipped, so this never starts a duplicate.
      */
     fun runSoftwareSetup(software: ServerSoftware, retry: Boolean) {
-        if (catalog.entries == null) {
-            InstallationsController.loadCatalog(force = retry)
-        } else if (retry && catalog.entries.orEmpty().any { it.error != null }) {
-            InstallationsController.loadCatalog(force = true)
-        }
         val linux = setupFor(software)
         val server = SoftwareSetup.serverState(software, installs.installed, installs.jobs)
         SoftwareSetup.actions(software, linux, server, installs.jobs, catalog.entries, retry).forEach { action ->
+            if (action is LinuxSetupAction.Resume) {
+                InstallationsController.resume(context, action.jobId)
+                return@forEach
+            }
+            if (!pendingSetupActions.add(action)) return@forEach
+            val onResult: (EnqueueResult) -> Unit = { result ->
+                scope.launch {
+                    pendingSetupActions.remove(action)
+                    val problem = when {
+                        result is EnqueueResult.NotInstallable -> result.reason
+                        result is EnqueueResult.AlreadyRunning && result.job.phase == JobPhase.PAUSED ->
+                            "Resume or cancel ${result.job.displayName} in Installations first."
+                        else -> null
+                    }
+                    if (problem != null) {
+                        setupProblems = setupProblems + (software to problem)
+                        Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
             when (action) {
-                is LinuxSetupAction.Install -> InstallationsController.install(context, action.artifact) { }
+                is LinuxSetupAction.Install -> InstallationsController.install(context, action.artifact, onResult)
                 LinuxSetupAction.InstallDependencies ->
-                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.DEPENDENCY_SET) { }
+                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.DEPENDENCY_SET, onResult)
                 LinuxSetupAction.InstallMono ->
-                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.MONO_SET) { }
-                is LinuxSetupAction.Resume -> InstallationsController.resume(context, action.jobId)
+                    InstallationsController.installDependencies(context, LinuxSetup.DISTRO, LinuxSetup.MONO_SET, onResult)
+                is LinuxSetupAction.Resume -> Unit
             }
         }
     }
@@ -287,7 +312,16 @@ fun MainScreen(
         if (software !in autoInstallSoftware) {
             autoInstallNames = (autoInstallSoftware + software).joinToString(",") { it.name }
         }
-        if (installs.loaded) runSoftwareSetup(software, retry)
+        setupProblems = setupProblems - software
+        if (retry) {
+            requestedRetries += software
+            val server = SoftwareSetup.serverState(software, installs.installed, installs.jobs)
+            if (SoftwareSetup.sourceProblem(software, setupFor(software), server, catalog.entries) != null) {
+                InstallationsController.loadCatalog(force = true)
+            }
+        }
+        InstallationsController.loadCatalog()
+        setupRequestTick++
     }
 
     // Start launches right away with the mods already enabled for that server; mods are
@@ -331,6 +365,11 @@ fun MainScreen(
     }
 
     fun requestStartServer(server: ServerConfig) {
+        if (!installs.loaded) {
+            InstallationsController.refresh(context)
+            Toast.makeText(context, "Checking installed components. Try Start again in a moment.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (createdNotice?.serverId == server.id) createdNotice = null
         (copyJobs[server.id] as? ServerCopyStatus.Copying)?.let {
             Toast.makeText(context, context.getString(R.string.server_copy_wait, it.percent), Toast.LENGTH_SHORT).show()
@@ -433,12 +472,19 @@ fun MainScreen(
     // the wizard closes. Failed or interrupted steps wait for the wizard's Retry instead of looping.
     // A software whose setup is complete is dropped, so a later manual removal in Installations is
     // never reinstalled behind the user's back.
-    LaunchedEffect(autoInstallSoftware, installs, catalog.entries) {
+    LaunchedEffect(autoInstallSoftware, installs, catalog, setupRequestTick) {
         if (!installs.loaded) return@LaunchedEffect
         val done = autoInstallSoftware.filter { software ->
             setupFor(software).allInstalled && SoftwareSetup.serverState(software, installs.installed, installs.jobs).ready
         }.toSet()
-        (autoInstallSoftware - done).forEach { software -> runSoftwareSetup(software, retry = false) }
+        (autoInstallSoftware - done).forEach { software ->
+            if (software in setupProblems) return@forEach
+            // Only consume a retry after a requested catalog refresh has completed. A failed
+            // retry must not be resubmitted on the next progress or screen update.
+            if (software in requestedRetries && catalog.loading) return@forEach
+            runSoftwareSetup(software, retry = requestedRetries.remove(software))
+        }
+        requestedRetries.removeAll(done)
         if (done.isNotEmpty()) autoInstallNames = (autoInstallSoftware - done).joinToString(",") { it.name }
     }
 
@@ -494,6 +540,7 @@ fun MainScreen(
     BackHandler(
         enabled = !showCreate &&
             !showInstallations &&
+            !showCloudSync && directEditorTarget == null &&
             openConsoleServerId == null &&
             selectedServerId == null &&
             selectedSettingsServerId == null &&
@@ -705,9 +752,52 @@ fun MainScreen(
                     BackHandler { showInstallations = false }
                     InstallationsScreen(
                         onBack = { showInstallations = false },
+                        onSetUp = { requestSoftwareSetup(it, retry = true) },
+                        setupProblems = setupProblems,
                         modifier = Modifier.fillMaxSize(),
                         focusJobId = openInstallationsJobId,
                     )
+                }
+
+                showCloudSync -> {
+                    val closeShared = { showCloudSync = false; syncRefreshTick++; Unit }
+                    CloudSyncScreen(
+                        servers = serverList,
+                        repository = repository,
+                        onServersChanged = {
+                            scope.launch {
+                                val reloaded = withContext(Dispatchers.IO) { runCatching { repository.loadServers() }.getOrNull() }
+                                if (reloaded != null) servers = reloaded
+                                syncRefreshTick++
+                                modsRefreshTick++
+                            }
+                        },
+                        onSyncStateChanged = { syncRefreshTick++; modsRefreshTick++ },
+                        onOpenServerSync = { server ->
+                            closeShared()
+                            openSettingsOnSync = true
+                            selectedSettingsServerId = server.id
+                        },
+                        onStartServer = { server -> closeShared(); requestStartServer(server) },
+                        onBack = closeShared,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                directEditorTarget != null -> {
+                    val target = requireNotNull(directEditorTarget)
+                    val id = target.first()
+                    val path = target.drop(1)
+                    val server = serverList.firstOrNull { it.id == id }
+                    if (server != null) Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                        TextEditorScreen(
+                            files = remember(storage, id) { ServerFiles(storage, id) },
+                            path = path,
+                            serverName = server.name,
+                            serverRunning = runStatus.activeServerId == id && anyServerActive,
+                            onClose = { directEditorTarget = null },
+                            onSaved = { modsRefreshTick++ },
+                        )
+                    } else if (serversLoaded || loadFailed) LaunchedEffect(id) { directEditorTarget = null }
                 }
 
                 // Overlay 2: Isolated Per-Server Console
@@ -725,6 +815,11 @@ fun MainScreen(
                         onLocalMessage = { runtimeController.appendLocalLine(it) },
                         onClearConsole = { runtimeController.clearLocalConsole() },
                         onBack = { openConsoleServerId = null },
+                        onOpenSettings = { server ->
+                            openConsoleServerId = null
+                            openSettingsOnSync = false
+                            selectedSettingsServerId = server.id
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -769,6 +864,7 @@ fun MainScreen(
                             },
                             onOpenInstallations = { showInstallations = true },
                             autoInstallRequested = autoInstallSoftware,
+                            setupProblems = setupProblems,
                             onAutoInstall = { software, retry -> requestSoftwareSetup(software, retry) },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -776,7 +872,7 @@ fun MainScreen(
                 }
 
                 // Overlay 4: ServerSettingsScreen
-                settingsServerId != null -> {
+                settingsServerId != null -> stateHolder.SaveableStateProvider("server-settings:$settingsServerId") {
                     ServerSettingsScreen(
                         serverId = settingsServerId,
                         repository = repository,
@@ -785,9 +881,22 @@ fun MainScreen(
                                 if (server.id == updated.id) updated else server
                             }
                         },
-                        onBack = { selectedSettingsServerId = null },
+                        onBack = {
+                            stateHolder.removeState("server-settings:$settingsServerId")
+                            selectedSettingsServerId = null
+                            openSettingsOnSync = false
+                            syncRefreshTick++
+                        },
+                        onOpenCloudSync = { showCloudSync = true },
+                        initialOpenCloudSync = openSettingsOnSync,
+                        isServerRunningLocally = anyServerActive && runStatus.activeServerId == settingsServerId,
+                        syncRefreshTick = syncRefreshTick,
+                        onSyncStateChanged = { syncRefreshTick++; modsRefreshTick++ },
                         modifier = Modifier.fillMaxSize(),
-                        onOpenMods = { server -> openModsFor(server) },
+                        onOpenMods = { server ->
+                            stateHolder.removeState("server-settings:$settingsServerId")
+                            openModsFor(server)
+                        },
                         onOpenInstallations = { showInstallations = true },
                     )
                 }
@@ -816,12 +925,20 @@ fun MainScreen(
                             }
                         },
                         onServerDeleted = { deletedId ->
+                            SyncStore(context.filesDir).removeLinkForServer(deletedId)
+                            WorldCover.save(context, deletedId, null)
+                            syncRefreshTick++
                             servers = servers?.filterNot { it.id == deletedId }
                             selectedServerId = null
                             selectedTab = MainTab.Home
                             modsRefreshTick++
                         },
                         onBack = { selectedServerId = null },
+                        onOpenSettings = {
+                            selectedServerId = null
+                            openSettingsOnSync = false
+                            selectedSettingsServerId = selectedServer.id
+                        },
                         modifier = Modifier.fillMaxSize(),
                         onOpenInstallations = { showInstallations = true },
                     )
@@ -833,8 +950,9 @@ fun MainScreen(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = Color.Transparent,
                         bottomBar = {
-                            FloatingBottomNav(
+                            WorldNavigation(
                                 selectedTab = selectedTab,
+                                onCreate = { showCreate = true },
                                 onSelect = { tab ->
                                     if (tab != selectedTab) {
                                         focusManager.clearFocus()
@@ -846,7 +964,6 @@ fun MainScreen(
                                         selectedTab = tab
                                     }
                                 },
-                                onCreate = { showCreate = true },
                             )
                         },
                     ) { innerPadding ->
@@ -867,11 +984,19 @@ fun MainScreen(
                                     val active = tab == selectedTab
                                     key(tab) {
                                         stateHolder.SaveableStateProvider(tab.name) {
+                                            val entering = animateFloatAsState(
+                                                targetValue = if (active) 1f else 0f,
+                                                animationSpec = tween(if (active && worldMotion()) 220 else 0),
+                                                label = "Tab entrance",
+                                            )
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .zIndex(if (active) 1f else 0f)
-                                                    .graphicsLayer { alpha = if (active) 1f else 0f }
+                                                    .graphicsLayer {
+                                                        alpha = entering.value
+                                                        translationY = (1f - entering.value) * 14.dp.toPx()
+                                                    }
                                                     .then(
                                                         if (active) {
                                                             Modifier.pointerInput(Unit) {
@@ -886,9 +1011,13 @@ fun MainScreen(
                                                         },
                                                     ),
                                             ) {
+                                                CompositionLocalProvider(LocalTabVisible provides active) {
                                                 when (tab) {
                                                     MainTab.Home -> HomeScreen(
                                                         servers = servers,
+                                                        isTabActive = active,
+                                                        enabledModCounts = enabledModCounts,
+                                                        justCreatedId = createdNotice?.serverId,
                                                         loadFailed = loadFailed,
                                                         onOpenServer = { selectedServerId = it.id },
                                                         onDeleteServer = { deleteServerId = it.id },
@@ -897,9 +1026,16 @@ fun MainScreen(
                                                             filesServerId = server.id
                                                             selectedTab = MainTab.Files
                                                         },
-                                                        onOpenServerSettings = { selectedSettingsServerId = it.id },
+                                                        onOpenServerSettings = { openSettingsOnSync = false; selectedSettingsServerId = it.id },
+                                                        onOpenCloudSync = { showCloudSync = true },
+                                                        onOpenServerSync = { openSettingsOnSync = true; selectedSettingsServerId = it.id },
+                                                        syncLinks = syncLinks,
+                                                        remoteGroupsById = remoteGroupsById,
+                                                        currentSyncUserId = currentSyncUserId,
+                                                        onCreateServer = { showCreate = true },
+                                                        onSendCommand = { runtimeController.sendCommand(it) },
                                                         runStatus = runStatus,
-                                                        linuxReady = linuxBaseInstalled,
+                                                        linuxReady = { setupFor(it.software).allInstalled },
                                                         hasTmlInstalled = installedTmlVersions.isNotEmpty(),
                                                         copyStates = computedCopyStates,
                                                         onStartServer = ::requestStartServer,
@@ -909,7 +1045,7 @@ fun MainScreen(
                                                         notice = createdNotice?.text,
                                                         onDismissNotice = { createdNotice = null },
                                                     )
-                                                    MainTab.Mods -> ModsScreen(
+                                                    MainTab.Mods -> key(activeModServer?.id) { ModsScreen(
                                                         servers = moddableServers,
                                                         selectedServer = activeModServer,
                                                         linuxReady = tmlSetup.allInstalled,
@@ -922,8 +1058,9 @@ fun MainScreen(
                                                             selectedTab = MainTab.Files
                                                         },
                                                         onModsChanged = { modsRefreshTick++ },
+                                                        onOpenModConfig = { server, path -> directEditorTarget = arrayListOf(server.id).apply { addAll(path) } },
                                                         onBack = null,
-                                                    )
+                                                    ) }
                                                     MainTab.Files -> FilesScreen(
                                                         storage = storage,
                                                         migration = migration,
@@ -940,8 +1077,11 @@ fun MainScreen(
                                                     MainTab.Settings -> SettingsScreen(
                                                         appearance = appearance,
                                                         onAppearanceChange = onAppearanceChange,
+                                                        onOpenCloudSync = { showCloudSync = true },
+                                                        syncRefreshTick = syncRefreshTick,
                                                         onOpenInstallations = { showInstallations = true },
                                                     )
+                                                }
                                                 }
                                             }
                                         }
@@ -958,6 +1098,9 @@ fun MainScreen(
                     server = target,
                     repository = repository,
                     onDeleted = { deletedId ->
+                        SyncStore(context.filesDir).removeLinkForServer(deletedId)
+                        WorldCover.save(context, deletedId, null)
+                        syncRefreshTick++
                         servers = servers?.filterNot { it.id == deletedId }
                         deleteServerId = null
                         modsRefreshTick++

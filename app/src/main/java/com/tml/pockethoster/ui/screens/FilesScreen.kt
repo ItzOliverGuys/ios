@@ -7,6 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.LocalTabVisible
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.CoverArt
+import com.tml.pockethoster.ui.components.rememberCover
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -91,6 +95,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,7 +129,6 @@ import com.tml.pockethoster.data.describeFailures
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.provider.ServerDocumentsProvider
 import com.tml.pockethoster.ui.components.EmptyState
-import com.tml.pockethoster.ui.components.ScreenHeader
 import com.tml.pockethoster.ui.theme.UiTokens
 import com.tml.pockethoster.ui.model.icon
 import com.tml.pockethoster.ui.model.labelRes
@@ -182,10 +186,16 @@ fun FilesScreen(
     /** The server that is currently starting, running or stopping, if any; its logs open read-only. */
     runningServerId: String? = null,
 ) {
+    // Preserve an open editor when a Home/Mods shortcut jumps to another server. Explicitly
+    // leaving a server drops its navigation state rather than reopening it in an old folder.
+    val browsers = rememberSaveableStateHolder()
     // A server that no longer exists (deleted elsewhere) cannot stay open.
     LaunchedEffect(openServerId, servers) {
         val loaded = servers ?: return@LaunchedEffect
-        if (openServerId != null && loaded.none { it.id == openServerId }) onOpenServer(null)
+        if (openServerId != null && loaded.none { it.id == openServerId }) {
+            browsers.removeState(openServerId)
+            onOpenServer(null)
+        }
     }
 
     val openServer = openServerId?.let { id -> servers?.firstOrNull { it.id == id } }
@@ -195,11 +205,11 @@ fun FilesScreen(
         contentAlignment = Alignment.TopCenter,
     ) {
         when {
-            openServer != null -> key(openServer.id) {
+            openServer != null -> browsers.SaveableStateProvider(openServer.id) {
                 ServerFilesBrowser(
                     storage = storage,
                     server = openServer,
-                    onExit = { onOpenServer(null) },
+                    onExit = { browsers.removeState(openServer.id); onOpenServer(null) },
                     onOpenWorkshop = if (openServer.software.supportsMods) {
                         { onOpenWorkshop(openServer) }
                     } else {
@@ -316,7 +326,7 @@ private fun FilesRoot(
         }
     }
 
-    BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    BackHandler(enabled = LocalTabVisible.current && query.isNotEmpty()) { query = "" }
 
     val visible = servers.orEmpty().filter {
         query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)
@@ -329,21 +339,13 @@ private fun FilesRoot(
             .padding(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.files_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.files_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ToolHeading(stringResource(R.string.files_title), R.drawable.pixel_files, Modifier.weight(1f),
+                when {
+                    servers == null -> stringResource(R.string.files_subtitle)
+                    query.isNotBlank() -> "${visible.size} of ${servers.size} folders"
+                    servers.size == 1 -> "1 server folder"
+                    else -> "${servers.size} server folders"
+                })
             IconButton(
                 onClick = {
                     migrationError = null
@@ -569,7 +571,9 @@ private fun ServerFolderCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconTile(icon = server.software.icon(), highlighted = true, size = 44)
+            Surface(shape = RoundedCornerShape(10.dp)) {
+                CoverArt(rememberCover(server.id), Modifier.size(width = 68.dp, height = 46.dp), play = false)
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -666,6 +670,7 @@ private fun ServerFilesBrowser(
     }
 
     fun goUp() {
+        if (busyMessage != null || sheetBusy) return
         val parent = ServerFiles.parentOf(path)
         if (parent == null) onExit() else navigateTo(parent)
     }
@@ -917,9 +922,13 @@ private fun ServerFilesBrowser(
 
     // Back: leave selection first, then search, then go up; at the server root, back to the server list.
     val editing = editorPath != null
-    BackHandler(enabled = !editing && !inSelection && query.isEmpty()) { goUp() }
-    BackHandler(enabled = !editing && query.isNotEmpty() && !inSelection) { query = "" }
-    BackHandler(enabled = !editing && inSelection) { clearSelection() }
+    BackHandler(enabled = LocalTabVisible.current && !editing) {
+        if (busyMessage == null && !sheetBusy) when {
+            inSelection -> clearSelection()
+            query.isNotEmpty() -> query = ""
+            else -> goUp()
+        }
+    }
 
     val sortedEntries = remember(entries, sortMode) { ServerFiles.sort(entries, sortMode) }
     val selectedPaths = selection.map { path + it }
@@ -999,18 +1008,14 @@ private fun ServerFilesBrowser(
                 )
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { goUp() }) {
+                    IconButton(onClick = { goUp() }, enabled = !busy) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.files_up),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    ScreenHeader(
-                        title = stringResource(R.string.files_title),
-                        subtitle = server.name,
-                        modifier = Modifier.weight(1f),
-                    )
+                    ToolHeading(stringResource(R.string.files_title), R.drawable.pixel_files, Modifier.weight(1f), server.name)
                     if (onOpenWorkshop != null) {
                         IconButton(onClick = onOpenWorkshop, enabled = !busy) {
                             Icon(

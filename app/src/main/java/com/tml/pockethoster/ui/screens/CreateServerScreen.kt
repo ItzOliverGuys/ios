@@ -10,6 +10,8 @@ import com.tml.pockethoster.install.JobProgress
 import com.tml.pockethoster.install.InstallNotificationModel
 import com.tml.pockethoster.ui.components.DownloadProgressRow
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.WorldBanner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +74,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.components.CoverSetting
+import com.tml.pockethoster.ui.components.WorldCover
 import com.tml.pockethoster.compat.CompatibilityData
 import com.tml.pockethoster.compat.CompatibilityRepository
 import com.tml.pockethoster.compat.DeviceProfile
@@ -126,10 +130,11 @@ fun CreateServerScreen(
     repository: ServerRepository,
     onServerCreated: (ServerConfig) -> Unit,
     onDone: () -> Unit,
-    /** Opens Profile → Installations so a missing install can be added. */
+    /** Opens Settings → Installations so a missing install can be added. */
     onOpenInstallations: () -> Unit,
     /** The software whose requirements were already asked to install in the background. */
     autoInstallRequested: Set<ServerSoftware> = emptySet(),
+    setupProblems: Map<ServerSoftware, String> = emptyMap(),
     /**
      * Installs what a software needs in the background (Debian 13, its runtime, the Debian
      * packages and its server files); `true` for Retry. Never starts a duplicate.
@@ -140,6 +145,7 @@ fun CreateServerScreen(
     val initialGeneratedName = rememberSaveable { TerrariaNameGenerator.generate() }
     var step by rememberSaveable { mutableStateOf(0) }
     var name by rememberSaveable { mutableStateOf(initialGeneratedName) }
+    var cover by rememberSaveable { mutableStateOf(WorldCover.GROVE) }
     var software by rememberSaveable { mutableStateOf(ServerSoftware.TERRARIA) }
     // New servers always use Debian 13: the launch dialog installs it with .NET 8 and its dependencies.
     val linux = CreateServerRequirements.NEW_SERVER_LINUX
@@ -247,7 +253,7 @@ fun CreateServerScreen(
         SoftwareSetup.progress(software = software, linux = setupLinux, server = gate.software, jobs = installs.jobs)
     }
     // The download sources were checked but have nothing to install for a missing item.
-    val setupSourceProblem = remember(setupLinux, gate, catalog.entries, software) {
+    val setupSourceProblem = setupProblems[software] ?: remember(setupLinux, gate, catalog.entries, software) {
         SoftwareSetup.sourceProblem(software, setupLinux, gate.software, catalog.entries)
     }
     val setupRequested = software in autoInstallRequested || software.name in startedHere.split(',')
@@ -360,7 +366,7 @@ fun CreateServerScreen(
     }
 
     BackHandler {
-        if (step > 0) goBack() else onDone()
+        if (!isSaving) { if (step > 0) goBack() else onDone() }
     }
 
     Box(
@@ -378,16 +384,18 @@ fun CreateServerScreen(
         ) {
             WizardTopBar(
                 step = step,
+                enabled = !isSaving,
                 onBack = {
                     if (step == 0) onDone() else goBack()
                 },
             )
             WizardProgress(step = step)
 
+            val pageScroll = key(step) { rememberScrollState() }
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(pageScroll)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -427,6 +435,7 @@ fun CreateServerScreen(
                             publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                             showErrors = showErrors,
                         )
+                        CoverSetting(cover) { cover = it }
                         if (installs.loaded && (setupRequested || !setupProgress.allInstalled)) {
                             SoftwareSetupCard(
                                 progress = setupProgress,
@@ -529,6 +538,7 @@ fun CreateServerScreen(
                         showErrors = showErrors,
                     )
                     else -> ReviewStep(
+                        cover = cover,
                         name = name.trim(),
                         software = software,
                         version = version,
@@ -543,8 +553,10 @@ fun CreateServerScreen(
                         port = PortInput.parse(portText) ?: 0,
                         publicIpEndpoint = if (publicIpEnabled) currentPublicIpConfig().publicEndpoint() else null,
                         onEditStep = {
-                            step = it
-                            showErrors = false
+                            if (!isSaving) {
+                                step = it
+                                showErrors = false
+                            }
                         },
                     )
                 }
@@ -646,6 +658,7 @@ fun CreateServerScreen(
                                 }
                                 isSaving = false
                                 result.onSuccess { server ->
+                                    WorldCover.save(context, server.id, cover)
                                     createdServer = server
                                     onServerCreated(server)
                                 }.onFailure {
@@ -687,6 +700,7 @@ fun CreateServerScreen(
 @Composable
 private fun WizardTopBar(
     step: Int,
+    enabled: Boolean,
     onBack: () -> Unit,
 ) {
     Row(
@@ -695,25 +709,23 @@ private fun WizardTopBar(
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
+        IconButton(onClick = onBack, enabled = enabled) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = stringResource(R.string.back),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.create_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.step_of, step + 1, STEP_COUNT),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+        ToolHeading(stringResource(R.string.create_title), when (step) {
+            0 -> R.drawable.pixel_craft
+            1 -> R.drawable.pixel_chest
+            2 -> R.drawable.pixel_ram
+            3 -> R.drawable.pixel_isle
+            else -> R.drawable.pixel_book
+        }, Modifier.weight(1f))
+        Surface(shape = RoundedCornerShape(9.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            Text(stringResource(R.string.step_of, step + 1, STEP_COUNT), Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -730,8 +742,8 @@ private fun WizardProgress(step: Int) {
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .height(4.dp),
-                shape = RoundedCornerShape(50),
+                    .height(if (index == step) 8.dp else 5.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = if (index <= step) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -1068,7 +1080,7 @@ private fun SoftwareSetupCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
-                                    broken == null -> "Couldn't get the downloads for $softwareName"
+                                    broken == null -> "Couldn't start setup for $softwareName"
                                     broken.status == LinuxSetupStatus.PAUSED -> "${broken.title}: install interrupted"
                                     broken.status == LinuxSetupStatus.UNAVAILABLE -> "${broken.title}: not available"
                                     else -> "${broken.title}: install failed"
@@ -1077,7 +1089,7 @@ private fun SoftwareSetupCard(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                            (broken?.problem ?: sourceProblem)?.takeIf { it.isNotBlank() }?.let {
+                            (sourceProblem ?: broken?.problem)?.takeIf { it.isNotBlank() }?.let {
                                 Text(
                                     text = it,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1476,6 +1488,7 @@ private fun WorldStep(
 
 @Composable
 private fun ReviewStep(
+    cover: WorldCover,
     name: String,
     software: ServerSoftware,
     version: String?,
@@ -1491,10 +1504,7 @@ private fun ReviewStep(
     publicIpEndpoint: String?,
     onEditStep: (Int) -> Unit,
 ) {
-    StepHeading(
-        title = stringResource(R.string.step_review_title),
-        description = stringResource(R.string.step_review_description),
-    )
+    WorldBanner(stringResource(R.string.step_review_title), name, cover)
     ReviewSection(
         title = stringResource(R.string.step_basics_title),
         onEdit = { onEditStep(0) },
@@ -1714,7 +1724,8 @@ private fun CreationSuccessScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.runtime_unavailable_profile_note),
+                        text = if (server.software.hostable) "Start from Home when setup finishes. Check progress in Installations."
+                            else stringResource(R.string.runtime_unavailable_profile_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

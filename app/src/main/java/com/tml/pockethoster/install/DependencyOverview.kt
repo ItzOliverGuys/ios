@@ -141,7 +141,7 @@ object DependencyOverview {
             statusText = statusText,
             canInstall = idle && available && missing.isNotEmpty() && job?.phase != JobPhase.FAILED,
 
-            canRetry = idle && available && job?.phase == JobPhase.FAILED,
+            canRetry = idle && available && status in setOf(DependencyStatus.FAILED, DependencyStatus.VERIFY_FAILED),
             canCancel = active && job!!.phase in setOf(JobPhase.QUEUED, JobPhase.PREPARING, JobPhase.UPDATING_INDEXES, JobPhase.DOWNLOADING),
             canResume = job?.phase == JobPhase.PAUSED && available,
             notes = notes,
