@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 9;
+    public const int Version = 10;
 
     private static readonly string[] DetourTypes =
     {
@@ -641,6 +641,30 @@ public static class TmlPatcher
         // first-chance exception logger). Those calls become no-ops; reading and writing lines still work.
         var consoleCalls = StubCalls(module, mr => mr.DeclaringType.FullName == "System.Console" && ConsoleNoOps.Contains(mr.Name));
 
+        // Process info (memory, CPU time) and Console.ReadKey throw PlatformNotSupportedException on iOS;
+        // tModLoader reads memory at the end of every load. Those calls go to HookSlots fallbacks.
+        var processCalls = 0;
+        foreach (var type in module.GetTypes())
+        foreach (var m in type.Methods)
+        {
+            if (!m.HasBody) continue;
+            foreach (var ins in m.Body.Instructions)
+            {
+                if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) || ins.Operand is not MethodReference mr) continue;
+                var owner = mr.DeclaringType.FullName;
+                string? helper = null;
+                if (owner == "System.Diagnostics.Process" && ProcessFallbacks.Contains(mr.Name)) helper = "Process_" + mr.Name;
+                else if (owner == "System.Console" && !mr.HasThis && mr.Name == "ReadKey") helper = "Console_ReadKey";
+                if (helper == null) continue;
+                var args = mr.Parameters.Count + (mr.HasThis ? 1 : 0);
+                var target = api.HookSlots.Methods.SingleOrDefault(x => x.Name == helper && x.Parameters.Count == args);
+                if (target == null) continue;
+                ins.OpCode = OpCodes.Call;
+                ins.Operand = module.ImportReference(target);
+                processCalls++;
+            }
+        }
+
         // Any other `new Hook(...)` / `new ILHook(...)` tModLoader makes for itself becomes null with a log line.
         var skipped = 0;
         foreach (var type in module.GetTypes())
@@ -675,7 +699,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops; {processCalls} process-info/ReadKey call(s) given iOS fallbacks");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>
@@ -711,6 +735,13 @@ public static class TmlPatcher
         }
         log.WriteLine($"[tml-ios] MonoMod.RuntimeDetour: hook endpoints routed, {ctors} detour constructors now throw PlatformNotSupportedException");
     }
+
+    private static readonly HashSet<string> ProcessFallbacks = new()
+    {
+        "get_WorkingSet64", "get_PrivateMemorySize64", "get_PeakWorkingSet64", "get_VirtualMemorySize64", "get_PagedMemorySize64",
+        "get_TotalProcessorTime", "get_UserProcessorTime", "get_PrivilegedProcessorTime", "get_StartTime", "get_ProcessName",
+        "get_PriorityClass", "set_PriorityClass", "Refresh", "GetProcesses", "GetProcessesByName",
+    };
 
     private static readonly HashSet<string> ConsoleNoOps = new()
     {

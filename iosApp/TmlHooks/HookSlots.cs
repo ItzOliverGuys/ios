@@ -225,6 +225,56 @@ public static class HookSlots
     /// <summary>See <see cref="IsOSPlatform"/>: true on macOS and on iOS.</summary>
     public static bool IsMacOS() => OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst();
 
+    // ---- System.Diagnostics.Process / System.Console on iOS ----------------------------------------
+    // iOS cannot read process info (no /proc, no libproc for apps): memory, CPU time and start time throw
+    // PlatformNotSupportedException. tModLoader reads them for its load-time memory report and the server
+    // status line, so they fall back to the GC's view of memory and zero CPU time instead.
+
+    private static readonly DateTime StartedAt = DateTime.Now;
+
+    private static long Memory(Func<long> real)
+    {
+        try { return real(); }
+        catch (PlatformNotSupportedException) { return GC.GetGCMemoryInfo().TotalCommittedBytes; }
+    }
+
+    private static T Or<T>(Func<T> real, T fallback)
+    {
+        try { return real(); }
+        catch (PlatformNotSupportedException) { return fallback; }
+    }
+
+    public static long Process_get_WorkingSet64(System.Diagnostics.Process p) => Memory(() => p.WorkingSet64);
+    public static long Process_get_PrivateMemorySize64(System.Diagnostics.Process p) => Memory(() => p.PrivateMemorySize64);
+    public static long Process_get_PeakWorkingSet64(System.Diagnostics.Process p) => Memory(() => p.PeakWorkingSet64);
+    public static long Process_get_VirtualMemorySize64(System.Diagnostics.Process p) => Memory(() => p.VirtualMemorySize64);
+    public static long Process_get_PagedMemorySize64(System.Diagnostics.Process p) => Memory(() => p.PagedMemorySize64);
+    public static TimeSpan Process_get_TotalProcessorTime(System.Diagnostics.Process p) => Or(() => p.TotalProcessorTime, TimeSpan.Zero);
+    public static TimeSpan Process_get_UserProcessorTime(System.Diagnostics.Process p) => Or(() => p.UserProcessorTime, TimeSpan.Zero);
+    public static TimeSpan Process_get_PrivilegedProcessorTime(System.Diagnostics.Process p) => Or(() => p.PrivilegedProcessorTime, TimeSpan.Zero);
+    public static DateTime Process_get_StartTime(System.Diagnostics.Process p) => Or(() => p.StartTime, StartedAt);
+    public static string Process_get_ProcessName(System.Diagnostics.Process p) => Or(() => p.ProcessName, "tModLoader");
+    public static System.Diagnostics.ProcessPriorityClass Process_get_PriorityClass(System.Diagnostics.Process p) =>
+        Or(() => p.PriorityClass, System.Diagnostics.ProcessPriorityClass.Normal);
+    public static void Process_set_PriorityClass(System.Diagnostics.Process p, System.Diagnostics.ProcessPriorityClass value)
+    {
+        try { p.PriorityClass = value; } catch (PlatformNotSupportedException) { } catch (System.ComponentModel.Win32Exception) { }
+    }
+    public static void Process_Refresh(System.Diagnostics.Process p)
+    {
+        try { p.Refresh(); } catch (PlatformNotSupportedException) { }
+    }
+
+    /// <summary>Listing other processes is not allowed on iOS; tModLoader only uses it to sum memory of its own.</summary>
+    public static System.Diagnostics.Process[] Process_GetProcesses() =>
+        Or(() => System.Diagnostics.Process.GetProcesses(), new[] { System.Diagnostics.Process.GetCurrentProcess() });
+    public static System.Diagnostics.Process[] Process_GetProcessesByName(string name) =>
+        Or(() => System.Diagnostics.Process.GetProcessesByName(name), Array.Empty<System.Diagnostics.Process>());
+
+    /// <summary>"Press any key to exit": iOS has no keyboard console, so it returns Enter at once.</summary>
+    public static ConsoleKeyInfo Console_ReadKey() => Or(() => Console.IsInputRedirected ? new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false) : Console.ReadKey(), new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));
+    public static ConsoleKeyInfo Console_ReadKey(bool intercept) => Console_ReadKey();
+
     public static string Describe(MethodBase m) => $"{m.DeclaringType?.FullName}.{m.Name}";
 
     private static HookSlot? SlotFor(MethodBase method)
