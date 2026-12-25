@@ -35,12 +35,14 @@ fun main() {
         installers = installers,
         onBeforeStart = {
             DesktopImageCache.clear()
+            DesktopGifCache.clear()
             workshop.shutdown()
             System.gc()
         },
     )
     val platform = DesktopAppPlatform(paths)
     val appearanceStore = DesktopAppearanceStore(paths.appearanceFile)
+    val worldCoverStore = DesktopWorldCoverStore(paths.worldCoversFile)
 
     Runtime.getRuntime().addShutdownHook(
         Thread(
@@ -131,6 +133,7 @@ fun main() {
             val hostEngine = remember { engine }
             val hostPlatform = remember { platform }
             val hostWorkshop = remember { workshop }
+            val hostCovers = remember { worldCoverStore }
             val initialAppearance = remember { appearanceStore.load() }
 
             PocketHosterApp(
@@ -138,6 +141,14 @@ fun main() {
                 platform = hostPlatform,
                 initialAppearance = initialAppearance,
                 onAppearanceSaved = { appearanceStore.save(it) },
+                worldCoverStore = hostCovers,
+                worldCoverRenderer = { coverKey, play, mod ->
+                    DesktopGifCoverArt(
+                        coverKey = coverKey,
+                        play = play && windowVisible,
+                        modifier = mod,
+                    )
+                },
                 modsTabContent = { servers, openEditor, openFiles ->
                     DesktopModsTab(
                         paths = paths,

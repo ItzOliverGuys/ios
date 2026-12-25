@@ -55,9 +55,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.engine.AppErrors
@@ -79,11 +83,14 @@ import com.tml.pockethoster.ui.navigation.FloatingBottomNav
 import com.tml.pockethoster.ui.navigation.MainTab
 import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
+import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.LocalAppAppearance
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -108,6 +115,8 @@ fun PocketHosterApp(
     modifier: Modifier = Modifier,
     initialAppearance: AppAppearanceConfig = AppAppearanceConfig(),
     onAppearanceSaved: ((AppAppearanceConfig) -> Unit)? = null,
+    worldCoverStore: WorldCoverStore? = null,
+    worldCoverRenderer: (@Composable (coverKey: String, play: Boolean, modifier: Modifier) -> Unit)? = null,
     modsTabContent: (@Composable (
         servers: List<ServerConfig>,
         openEditor: (serverId: String, relativePath: List<String>) -> Unit,
@@ -183,6 +192,8 @@ fun PocketHosterApp(
             CompositionLocalProvider(
                 LocalHasRootBackdrop provides true,
                 LocalIsWideLayout provides isWide,
+                LocalWorldCoverStore provides worldCoverStore,
+                LocalWorldCoverRenderer provides worldCoverRenderer,
                 LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             ) {
                 val consoleServer = state.consoleServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
@@ -271,6 +282,7 @@ fun PocketHosterApp(
                             server = server,
                             onConfirm = {
                                 state.deleteServerId = null
+                                worldCoverStore?.setCoverKey(id, null)
                                 state.deleteServer(id)
                             },
                             onDismiss = { state.deleteServerId = null },
@@ -298,6 +310,8 @@ private fun DesktopSidebar(
     hasCloudSync: Boolean,
 ) {
     val focusManager = LocalFocusManager.current
+    val appearance = LocalAppAppearance.current
+    val pixel = appearance.style == AppThemeStyle.PIXEL
     val inPrimaryTab = state.editorFile == null && !state.showInstallations && state.consoleServerId == null && !state.showCreate
     val activeServer = runStatus.activeServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
     val isHosting = activeServer != null && runStatus.state in ACTIVE_RUN_STATES
@@ -313,8 +327,8 @@ private fun DesktopSidebar(
     }
 
     Surface(
-        modifier = Modifier.width(236.dp).fillMaxHeight(),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+        modifier = Modifier.width(244.dp).fillMaxHeight(),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (pixel) 0.94f else 0.88f),
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 16.dp),
@@ -325,20 +339,40 @@ private fun DesktopSidebar(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
-                Image(
-                    painter = painterResource(Res.drawable.ic_brand_logo),
-                    contentDescription = null,
-                    modifier = Modifier.size(36.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(Res.string.app_name),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (pixel) {
+                    FloatingPixelIsland(sizeDp = 38, animate = appearance.animatedWorlds)
+                } else {
+                    Image(
+                        painter = painterResource(Res.drawable.ic_brand_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
                     )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    if (pixel) {
+                        val appName = stringResource(Res.string.app_name)
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("tML ") }
+                                append(appName.removePrefix("tML "))
+                            },
+                            fontFamily = pixelTitleFontFamily(),
+                            fontSize = 22.sp,
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(Res.string.app_name),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         text = "${state.platform.displayName} Edition",
                         style = MaterialTheme.typography.labelSmall,
@@ -356,21 +390,30 @@ private fun DesktopSidebar(
                     state.showCloudSync = false
                     state.showCreate = true
                 },
-                modifier = Modifier.fillMaxWidth().height(40.dp),
-                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+                shape = RoundedCornerShape(13.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New Server", fontWeight = FontWeight.SemiBold)
+                Text("New Server", fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(4.dp))
 
             MainTab.entries.forEach { tab ->
                 val selected = inPrimaryTab && !state.showCloudSync && state.selectedTab == tab
+                val pixelIconRes = if (pixel) {
+                    when (tab) {
+                        MainTab.Home -> Res.drawable.pixel_servers
+                        MainTab.Mods -> Res.drawable.pixel_mods
+                        MainTab.Files -> Res.drawable.pixel_files
+                        MainTab.Settings -> Res.drawable.pixel_settings
+                    }
+                } else null
                 SidebarNavItem(
                     icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                    pixelIcon = pixelIconRes,
                     label = when (tab) {
                         MainTab.Home -> "Servers"
                         MainTab.Mods -> "Mods & Workshop"
@@ -386,6 +429,7 @@ private fun DesktopSidebar(
             if (hasCloudSync) {
                 SidebarNavItem(
                     icon = Icons.Outlined.CloudSync,
+                    pixelIcon = if (pixel) Res.drawable.pixel_cloud else null,
                     label = "Cloud Sync",
                     selected = inPrimaryTab && state.showCloudSync,
                     onClick = {
@@ -432,7 +476,11 @@ private fun DesktopSidebar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(Icons.Outlined.Terminal, contentDescription = "Open Console", modifier = Modifier.size(16.dp), tint = accent)
+                            if (pixel) {
+                                PixelIcon(Res.drawable.pixel_terminal, Modifier.size(16.dp))
+                            } else {
+                                Icon(Icons.Outlined.Terminal, contentDescription = "Open Console", modifier = Modifier.size(16.dp), tint = accent)
+                            }
                         }
                         val sub = buildList {
                             if (runStatus.rssBytes > 0L) add(formatRamShort(runStatus.rssBytes))
@@ -454,6 +502,7 @@ private fun DesktopSidebar(
 
             SidebarNavItem(
                 icon = Icons.Outlined.Inventory2,
+                pixelIcon = if (pixel) Res.drawable.pixel_chest else null,
                 label = stringResource(Res.string.installations_title),
                 selected = state.showInstallations,
                 onClick = {
@@ -473,6 +522,7 @@ private fun SidebarNavItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    pixelIcon: DrawableResource? = null,
     badge: String? = null,
     onClick: () -> Unit,
 ) {
@@ -480,19 +530,23 @@ private fun SidebarNavItem(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) else null,
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)) else null,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (pixelIcon != null) {
+                PixelIcon(pixelIcon, Modifier.size(21.dp))
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Text(
                 text = label,
@@ -580,7 +634,13 @@ private fun MainTabContent(
         return
     }
     when (state.selectedTab) {
-        MainTab.Home -> HomeTab(state = state, runStatus = runStatus)
+        MainTab.Home -> HomeTab(
+            state = state,
+            runStatus = runStatus,
+            onOpenCloudSync = if (cloudSyncTabContent != null) {
+                { state.showCloudSync = true }
+            } else null,
+        )
         MainTab.Mods -> {
             if (modsTabContent != null) {
                 modsTabContent(

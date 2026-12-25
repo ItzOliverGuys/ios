@@ -72,6 +72,7 @@ class DesktopPaths(
     val workshopDownloadsDir: File get() = File(runDir, "workshop-downloads")
     val syncRootDir: File get() = rootDir
     val appearanceFile: File get() = File(rootDir, "appearance.properties")
+    val worldCoversFile: File get() = File(rootDir, "world-covers.properties")
 
     fun serverDir(serverId: String): File = File(serversDir, serverId)
     fun saveDataDir(serverId: String): File = File(serverDir(serverId), ServerStorageLayout.SAVE_DATA_DIR_NAME)

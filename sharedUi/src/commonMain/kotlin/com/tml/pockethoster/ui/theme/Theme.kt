@@ -16,6 +16,20 @@ private fun buildColorScheme(config: AppAppearanceConfig, dark: Boolean): ColorS
     val transparencyRatio = (config.glassTransparency.coerceIn(20, 85) / 100f)
 
     return when (config.style) {
+        AppThemeStyle.PIXEL -> {
+            val base = buildColorScheme(config.copy(style = AppThemeStyle.DEFAULT), dark)
+            base.copy(
+                background = if (dark) Color(0xFF0E1222) else Color(0xFFF1F4FF),
+                surface = if (dark) Color(0xFF14192C) else Color(0xFFF9FAFF),
+                surfaceContainer = if (dark) Color(0xFF12182E) else Color(0xFFE8EEFC),
+                surfaceContainerHigh = if (dark) Color(0xFF1B213A) else Color.White,
+                surfaceVariant = if (dark) Color(0xFF292F4B) else Color(0xFFDFE6FA),
+                onSurface = if (dark) Color(0xFFF6F7FF) else Color(0xFF181D33),
+                onSurfaceVariant = if (dark) Color(0xFFB3BDDB) else Color(0xFF505B77),
+                outlineVariant = if (dark) Color(0xFF353D5D) else Color(0xFFC6D1EC),
+            )
+        }
+
         AppThemeStyle.DEFAULT -> {
             if (dark) {
                 darkColorScheme(

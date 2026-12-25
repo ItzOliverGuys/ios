@@ -122,8 +122,19 @@ internal fun ProfileTab(
         ) {
             item { ScreenHeader(title = stringResource(Res.string.settings_title), subtitle = stringResource(Res.string.settings_subtitle)) }
             item {
+                WorldBannerCard(
+                    title = appearance.style.label,
+                    detail = "${appearance.mode.label}  ·  ${appearance.accent.label}",
+                    cover = WorldCoverId.BLOSSOM,
+                )
+            }
+            item {
+                val pixel = appearance.style == AppThemeStyle.PIXEL
                 ListRow(
-                    leading = { Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary) },
+                    leading = {
+                        if (pixel) PixelIcon(Res.drawable.pixel_chest, Modifier.size(24.dp))
+                        else Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary)
+                    },
                     title = stringResource(Res.string.installations_title),
                     subtitle = stringResource(Res.string.platform_installations_description),
                     onClick = { state.showInstallations = true },
@@ -131,8 +142,12 @@ internal fun ProfileTab(
             }
             if (onOpenCloudSync != null) {
                 item {
+                    val pixel = appearance.style == AppThemeStyle.PIXEL
                     ListRow(
-                        leading = { Icon(Icons.Outlined.CloudSync, null, tint = MaterialTheme.colorScheme.primary) },
+                        leading = {
+                            if (pixel) PixelIcon(Res.drawable.pixel_cloud, Modifier.size(24.dp))
+                            else Icon(Icons.Outlined.CloudSync, null, tint = MaterialTheme.colorScheme.primary)
+                        },
                         title = "Cloud Sync & Groups",
                         subtitle = "Share worlds and mods across your PC and Android devices",
                         onClick = onOpenCloudSync,
@@ -142,10 +157,24 @@ internal fun ProfileTab(
             item {
                 SettingsCard(Icons.Outlined.Palette, stringResource(Res.string.platform_appearance)) {
                     Text(stringResource(Res.string.platform_theme_style), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppThemeStyle.entries.forEach { style ->
                             FilterChip(selected = appearance.style == style, onClick = { onAppearanceChange(appearance.copy(style = style)) }, label = { Text(style.label) })
                         }
+                    }
+                    Text(appearance.style.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Animated worlds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("Play cover GIFs and dashboard transitions (turn off to save CPU/RAM)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = appearance.animatedWorlds,
+                            onCheckedChange = { onAppearanceChange(appearance.copy(animatedWorlds = it)) },
+                        )
                     }
                     Text(stringResource(Res.string.platform_theme_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -12,6 +12,7 @@ import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.app.TerrariaWorldNameGenerator
 import com.tml.pockethoster.ui.app.TextFileResult
+import com.tml.pockethoster.ui.app.WorldCoverId
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.GlassAccentPreset
@@ -132,19 +133,42 @@ class DesktopPortTest {
     }
 
     @Test
-    fun appearanceDefaultsToLimeLiquidGlassAndPersists() {
-        val file = File(tempFolder.newFolder("prefs"), "appearance.properties")
-        val store = DesktopAppearanceStore(file)
+    fun appearanceDefaultsToPixelWorldsMintAndPersistsWorldCovers() {
+        val prefsDir = tempFolder.newFolder("prefs")
+        val store = DesktopAppearanceStore(File(prefsDir, "appearance.properties"))
         val initial = store.load()
-        assertEquals(AppThemeStyle.LIQUID_GLASS, initial.style)
-        assertEquals(GlassAccentPreset.LIME, initial.accent)
+        assertEquals(AppThemeStyle.PIXEL, initial.style)
+        assertEquals(AppThemeMode.DARK, initial.mode)
+        assertEquals(GlassAccentPreset.MINT, initial.accent)
+        assertTrue(initial.animatedWorlds)
 
-        val updated = initial.copy(style = AppThemeStyle.TML_CLASSIC, mode = AppThemeMode.LIGHT, accent = GlassAccentPreset.CYAN)
+        val updated = initial.copy(
+            style = AppThemeStyle.TML_CLASSIC,
+            mode = AppThemeMode.LIGHT,
+            accent = GlassAccentPreset.CYAN,
+            animatedWorlds = false,
+        )
         store.save(updated)
         val reloaded = store.load()
         assertEquals(AppThemeStyle.TML_CLASSIC, reloaded.style)
         assertEquals(AppThemeMode.LIGHT, reloaded.mode)
         assertEquals(GlassAccentPreset.CYAN, reloaded.accent)
+        assertFalse(reloaded.animatedWorlds)
+
+        // Per-server world cover persistence + bundled GIF verification
+        val coverFile = File(prefsDir, "world-covers.properties")
+        val covers = DesktopWorldCoverStore(coverFile)
+        assertEquals(WorldCoverId.GROVE.key, covers.getCoverKey("srv-1"))
+        covers.setCoverKey("srv-1", WorldCoverId.ECLIPSE.key)
+        assertEquals(WorldCoverId.ECLIPSE.key, DesktopWorldCoverStore(coverFile).getCoverKey("srv-1"))
+        covers.setCoverKey("srv-1", null)
+        assertEquals(WorldCoverId.GROVE.key, DesktopWorldCoverStore(coverFile).getCoverKey("srv-1"))
+
+        WorldCoverId.entries.forEach { cover ->
+            val bytes = DesktopGifCache.loadGifBytes(cover.key)
+            assertNotNull("Missing bundled GIF for ${cover.key}", bytes)
+            assertTrue("Empty GIF for ${cover.key}", bytes!!.size > 1000)
+        }
     }
 
     @Test
