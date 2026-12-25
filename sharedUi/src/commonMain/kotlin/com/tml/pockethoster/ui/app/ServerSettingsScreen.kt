@@ -128,7 +128,8 @@ internal fun ServerSettingsScreen(server: ServerConfig, state: AppState, runStat
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                ServerSettingsPages(server, state, runState, onClose, Modifier.widthIn(max = 680.dp).fillMaxSize())
+                val wide = LocalIsWideLayout.current
+        ServerSettingsPages(server, state, runState, onClose, Modifier.widthIn(max = if (wide) 920.dp else 680.dp).fillMaxSize())
             }
         }
     }

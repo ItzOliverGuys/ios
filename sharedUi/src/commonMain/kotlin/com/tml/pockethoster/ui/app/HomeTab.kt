@@ -91,17 +91,24 @@ private const val COMMUNITY_QQ_URL = "https://qm.qq.com/q/260HNI4rsU"
 
 @Composable
 internal fun HomeTab(state: AppState, runStatus: ServerRunStatus) {
+    val wide = LocalIsWideLayout.current
     val anyActive = runStatus.activeServerId != null && runStatus.state in ACTIVE_RUN_STATES
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+            modifier = Modifier.widthIn(max = if (wide) 1240.dp else 680.dp).fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item { BrandHeader() }
-            item { ConnectionStatusCard(state, runStatus) }
-            item { EngineCard(state) }
-            item { CommunityCard() }
+            if (!wide) {
+                item { BrandHeader() }
+            }
+            if (anyActive || !wide) {
+                item { ConnectionStatusCard(state, runStatus) }
+            }
+            if (!wide) {
+                item { EngineCard(state) }
+                item { CommunityCard() }
+            }
             state.createdNotice?.let { (_, name) ->
                 item(key = "created-notice") {
                     CreatedNoticeCard(stringResource(Res.string.create_landed_plain, name)) { state.createdNotice = null }
@@ -110,6 +117,29 @@ internal fun HomeTab(state: AppState, runStatus: ServerRunStatus) {
             item { ServersSectionHeader(count = state.servers.size) }
             if (state.servers.isEmpty()) {
                 item { NoServersHint(state.platform) }
+            } else if (wide) {
+                val rows = state.servers.chunked(2)
+                items(rows, key = { pair -> pair.joinToString("-") { it.id } }) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        pair.forEach { server ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                EngineServerCard(
+                                    server = server,
+                                    state = state,
+                                    runState = if (runStatus.activeServerId == server.id) runStatus.state else ServerRunState.STOPPED,
+                                    startEnabled = !anyActive,
+                                )
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             } else {
                 items(state.servers, key = { it.id }) { server ->
                     EngineServerCard(

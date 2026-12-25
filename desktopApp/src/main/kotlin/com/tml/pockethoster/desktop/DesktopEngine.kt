@@ -1,6 +1,10 @@
 package com.tml.pockethoster.desktop
 
+import com.tml.pockethoster.desktop.mods.DesktopModMemoryStore
+import com.tml.pockethoster.desktop.mods.DesktopModRepository
+import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.FrpcConfigText
+import com.tml.pockethoster.domain.PublicIpPorts
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.TerrariaConsoleText
@@ -32,10 +36,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Native PC hosting engine for Windows and Linux: launches Terraria, .NET 8 tModLoader (with GC
- * memory tuning), and `frpc` directly as OS processes with zero PRoot / virtualization overhead.
- */
 class DesktopEngine(
     private val paths: DesktopPaths,
     private val installers: DesktopInstallers = DesktopInstallers(paths),
@@ -55,6 +55,8 @@ class DesktopEngine(
     private val running = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
     private val forceStopped = AtomicBoolean(false)
+    private val playerTracker = DesktopTelemetry.PlayerTracker()
+    private val lowMemoryGuard = DesktopTelemetry.LowMemoryGuard()
 
     @Volatile private var gameProcess: Process? = null
     @Volatile private var gameStdin: BufferedWriter? = null
@@ -62,6 +64,7 @@ class DesktopEngine(
     @Volatile private var activeFrpConfigFile: File? = null
     @Volatile private var activeServerId: String? = null
     @Volatile private var latestLogWriter: BufferedWriter? = null
+    @Volatile private var monitorStop = AtomicBoolean(false)
 
     override fun availability(): EngineAvailability = EngineAvailability.Available
 
@@ -111,12 +114,19 @@ class DesktopEngine(
         }
         stopRequested.set(false)
         forceStopped.set(false)
+        playerTracker.reset()
+        lowMemoryGuard.reset()
         activeServerId = server.id
+        val startedAt = System.currentTimeMillis()
         _state.value = EngineState(
             runState = EngineRunState.STARTING,
             serverId = server.id,
             serverName = server.name,
             detail = "Starting (${paths.os.displayName} native)…",
+            startedAtMillis = startedAt,
+            memoryLimitMb = server.memoryLimitMb ?: 0,
+            publicAddress = server.publicIp.takeIf { it.enabled }?.publicEndpoint(),
+            tunnelState = if (server.publicIp.enabled) "CONNECTING" else "OFF",
         )
 
         Thread({ runServerLifecycle(server) }, "desktop-server-${server.id.take(8)}").apply {
@@ -141,7 +151,6 @@ class DesktopEngine(
             return EngineResult.Accepted("Stopping server process…")
         }
 
-        // Graceful shutdown watchdog: if the process hasn't exited after 30s, terminate it.
         val proc = gameProcess
         Thread({
             if (proc != null && !proc.waitFor(30, TimeUnit.SECONDS)) {
@@ -172,8 +181,8 @@ class DesktopEngine(
     override fun sendCommand(command: String): EngineResult {
         val clean = command.trim()
         if (clean.isEmpty()) return EngineResult.Failed("Empty command.")
-        if (!running.get() || _state.value.runState != EngineRunState.RUNNING) {
-            return EngineResult.Failed("The server is not running.")
+        if (!running.get() || gameStdin == null) {
+            return EngineResult.Failed("The server is not accepting commands right now.")
         }
         appendLine("> $clean", scope = activeServerId)
         return if (writeStdin(clean)) {
@@ -187,8 +196,8 @@ class DesktopEngine(
         }
     }
 
-    /** Called when the desktop window closes so no orphaned game or frpc process remains. */
     fun shutdown() {
+        monitorStop.set(true)
         if (!running.get()) {
             stopFrpTunnel()
             return
@@ -203,12 +212,22 @@ class DesktopEngine(
 
     private fun runServerLifecycle(server: ServerConfig) {
         val scope = server.id
+        var telemetryThread: Thread? = null
         try {
             paths.ensureBaseDirs()
             val worldsDir = paths.worldsDir(server.id).apply { mkdirs() }
             val modsDir = paths.modsDir(server.id).apply { if (server.software == ServerSoftware.TMODLOADER) mkdirs() }
             val logsDir = paths.logsDir(server.id).apply { mkdirs() }
             openLogFile(File(logsDir, "latest.log"))
+
+            if (server.software == ServerSoftware.TMODLOADER) {
+                runCatching {
+                    val modRepo = DesktopModRepository(modsDir, paths.sharedModsLibraryDir)
+                    modRepo.syncEnabledModsToServerDir()
+                    val enabled = modRepo.readEnabledIds()
+                    DesktopModMemoryStore(modsDir).recordLastRun(enabled)
+                }
+            }
 
             val worldFileName = TerrariaServerConfigText.worldFileName(server)
             val worldFile = File(worldsDir, "$worldFileName.wld")
@@ -258,7 +277,7 @@ class DesktopEngine(
             }
 
             if (server.publicIp.enabled) {
-                startFrpTunnelAsync(server, scope)
+                startFrpTunnelAsync(server, scope, portOverride = server.world.port, attempt = 0)
             }
 
             val pb = ProcessBuilder(launchSpec.command)
@@ -269,6 +288,7 @@ class DesktopEngine(
             val proc = pb.start()
             gameProcess = proc
             gameStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+            telemetryThread = startTelemetryThread(server, scope)
 
             var prevErr = false
             var markedReady = false
@@ -280,18 +300,28 @@ class DesktopEngine(
                     prevErr = err
                     appendLine(cleaned, isError = err, scope = scope)
 
-                    if (!markedReady && (TerrariaConsoleText.isReadyLine(cleaned) || cleaned.contains("Server started", ignoreCase = true))) {
+                    if (!markedReady && isServerReadyLine(cleaned)) {
                         markedReady = true
-                        val pub = server.publicIp.takeIf { it.enabled }?.publicEndpoint()
-                        val detail = if (pub != null) "Running · Public IP $pub" else "Running · Port ${server.world.port}"
-                        _state.value = _state.value.copy(runState = EngineRunState.RUNNING, detail = detail)
+                        val cur = _state.value
+                        val detail = if (cur.tunnelState == "CONNECTED" && cur.publicAddress != null) {
+                            "Running · Public IP ${cur.publicAddress}"
+                        } else {
+                            "Running · Port ${server.world.port}"
+                        }
+                        _state.value = cur.copy(runState = EngineRunState.RUNNING, detail = detail)
                         appendLine("[Pocket Hoster] Server ready on port ${server.world.port}.", scope = scope)
+                    }
+
+                    if (playerTracker.onLine(cleaned)) {
+                        val (count, names) = playerTracker.snapshot()
+                        _state.value = _state.value.copy(onlinePlayers = count, onlinePlayerNames = names)
                     }
                 }
             }
 
             val exitCode = proc.waitFor()
             val expectedStop = stopRequested.get() || forceStopped.get() || exitCode == 0
+            playerTracker.reset()
             _state.value = EngineState(
                 runState = if (expectedStop) EngineRunState.STOPPED else EngineRunState.ERROR,
                 serverId = server.id,
@@ -308,6 +338,8 @@ class DesktopEngine(
             val msg = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
             failStart(server, msg)
         } finally {
+            monitorStop.set(true)
+            telemetryThread?.interrupt()
             stopFrpTunnel()
             runCatching { gameStdin?.close() }
             gameStdin = null
@@ -317,9 +349,50 @@ class DesktopEngine(
         }
     }
 
-    private fun startFrpTunnelAsync(server: ServerConfig, scope: String) {
-        val port = server.world.port
-        val endpoint = server.publicIp.publicEndpoint() ?: return
+    private fun startTelemetryThread(server: ServerConfig, scope: String): Thread {
+        monitorStop = AtomicBoolean(false)
+        val stopFlag = monitorStop
+        val limitMb = server.memoryLimitMb ?: 0
+        return Thread({
+            while (!stopFlag.get() && running.get() && !forceStopped.get()) {
+                try {
+                    Thread.sleep(4_000L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (stopFlag.get() || !running.get()) break
+                val rss = DesktopTelemetry.readProcessTreeRssBytes(gameProcess, paths.os) +
+                    DesktopTelemetry.readProcessTreeRssBytes(frpProcess, paths.os)
+                if (rss > 0L) {
+                    _state.value = _state.value.copy(rssBytes = rss, memoryLimitMb = limitMb)
+                    if (_state.value.runState == EngineRunState.RUNNING &&
+                        lowMemoryGuard.evaluate(rss, limitMb, System.currentTimeMillis())
+                    ) {
+                        appendLine(
+                            "[Pocket Hoster] High RAM usage (${rss / (1024L * 1024L)} MB / $limitMb MB) — sending protective world save.",
+                            isError = true,
+                            scope = scope,
+                        )
+                        writeStdin("save")
+                    }
+                }
+            }
+        }, "desktop-telemetry-${server.id.take(8)}").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun isServerReadyLine(line: String): Boolean {
+        val trimmed = line.trim().trimStart('\uFEFF', ':', ' ')
+        return TerrariaConsoleText.isReadyLine(trimmed) ||
+            trimmed.equals("Server started", ignoreCase = true) ||
+            trimmed.contains("Server started", ignoreCase = true) ||
+            trimmed.contains("Type 'help' for a list of commands", ignoreCase = true)
+    }
+
+    private fun startFrpTunnelAsync(server: ServerConfig, scope: String, portOverride: Int, attempt: Int) {
+        val endpoint = "${FreeFrpRelay.HOST}:$portOverride"
         Thread({
             try {
                 if (!installers.isFrpcInstalled()) {
@@ -335,12 +408,18 @@ class DesktopEngine(
 
                 val runDir = paths.frpRunDir(server.id).apply { mkdirs() }
                 val cfgFile = File(runDir, "frpc.toml")
-                cfgFile.writeText(FrpcConfigText.build(server, port = port), Charsets.UTF_8)
+                cfgFile.writeText(FrpcConfigText.build(server, port = portOverride), Charsets.UTF_8)
                 if (paths.os != DesktopOs.WINDOWS) {
                     cfgFile.setReadable(false, false); cfgFile.setReadable(true, true)
                     cfgFile.setWritable(false, false); cfgFile.setWritable(true, true)
                 }
                 activeFrpConfigFile = cfgFile
+
+                _state.value = _state.value.copy(
+                    publicAddress = endpoint,
+                    tunnelState = "CONNECTING",
+                    tunnelDetail = "Connecting to $endpoint…",
+                )
 
                 val spec = DesktopLaunchBuilder.buildFrpcLaunch(frpcBin, cfgFile)
                 appendLine("[Pocket Hoster] Public IP tunnel (frpc): connecting to $endpoint…", scope = scope)
@@ -360,21 +439,42 @@ class DesktopEngine(
                         when {
                             event == FrpLogEvent.LoggedIn -> loggedIn = true
                             event == FrpLogEvent.ProxyStarted -> {
+                                val cur = _state.value
+                                _state.value = cur.copy(
+                                    publicAddress = endpoint,
+                                    tunnelState = "CONNECTED",
+                                    tunnelDetail = "Public IP active: $endpoint",
+                                    detail = if (cur.runState == EngineRunState.RUNNING) "Running · Public IP $endpoint" else cur.detail,
+                                )
                                 appendLine("[Pocket Hoster] Public IP active! Friends can join via: $endpoint", scope = scope)
                             }
                             event.isSessionLost(loggedIn) -> {
+                                _state.value = _state.value.copy(tunnelState = "ERROR", tunnelDetail = FRP_RELAY_DROPPED_DETAIL)
                                 appendLine("[Pocket Hoster] $FRP_RELAY_DROPPED_DETAIL", isError = true, scope = scope)
                                 killProcessTree(proc)
-                                return@forEach
+                                return@useLines
                             }
                             event is FrpLogEvent.Error -> {
+                                if (event.portInUse && attempt < MAX_FRP_REROLLS && running.get() && !stopRequested.get()) {
+                                    val nextPort = PublicIpPorts.pickNonRoundPort(FreeFrpRelay.PORT_RANGE)
+                                    appendLine(
+                                        "[Pocket Hoster] Relay port $portOverride is already in use — retrying on ${FreeFrpRelay.HOST}:$nextPort…",
+                                        scope = scope,
+                                    )
+                                    killProcessTree(proc)
+                                    startFrpTunnelAsync(server, scope, portOverride = nextPort, attempt = attempt + 1)
+                                    return@useLines
+                                }
+                                _state.value = _state.value.copy(tunnelState = "ERROR", tunnelDetail = event.detail)
                                 appendLine("[Pocket Hoster] Tunnel error: ${event.detail}", isError = true, scope = scope)
                             }
                         }
                     }
                 }
             } catch (err: Throwable) {
-                appendLine("[Pocket Hoster] Public IP tunnel unavailable (LAN still works): ${err.message}", isError = true, scope = scope)
+                val msg = err.message ?: err.javaClass.simpleName
+                _state.value = _state.value.copy(tunnelState = "ERROR", tunnelDetail = msg)
+                appendLine("[Pocket Hoster] Public IP tunnel unavailable (LAN still works): $msg", isError = true, scope = scope)
             }
         }, "desktop-frpc-${server.id.take(8)}").apply {
             isDaemon = true
@@ -405,7 +505,7 @@ class DesktopEngine(
         return runCatching {
             synchronized(writer) {
                 writer.write(line)
-                writer.newLine()
+                writer.write(if (paths.os == DesktopOs.WINDOWS) "\r\n" else "\n")
                 writer.flush()
             }
             true
@@ -455,6 +555,7 @@ class DesktopEngine(
     }
 
     companion object {
-        private const val MAX_CONSOLE_LINES = 800
+        private const val MAX_CONSOLE_LINES = 1000
+        private const val MAX_FRP_REROLLS = 3
     }
 }

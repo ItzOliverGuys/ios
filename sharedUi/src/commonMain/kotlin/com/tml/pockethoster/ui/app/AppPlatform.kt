@@ -112,6 +112,13 @@ interface AppPlatform {
 
     /** Offers the item at [path] to other apps (share sheet / Save to Files). [onDone] gets an error or null. */
     fun exportItem(serverId: String, path: List<String>, onDone: (String?) -> Unit) = onDone("Not available on $displayName yet.")
+
+    /** True on PC where folders can be opened directly in Windows Explorer / Linux File Manager. */
+    val openInSystemExplorerSupported: Boolean get() = false
+
+    /** Opens [serverId]'s folder (or subfolder [path]) in the OS file manager. Returns error or null. */
+    fun openInSystemExplorer(serverId: String, path: List<String> = emptyList()): String? =
+        "Not available on $displayName."
 }
 
 /** One entry of a server's folder, by name only. */

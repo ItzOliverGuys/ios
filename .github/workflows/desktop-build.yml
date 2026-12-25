@@ -7,6 +7,7 @@ on:
       - 'desktopApp/**'
       - 'shared/**'
       - 'sharedUi/**'
+      - 'workshop-bridge/**'
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - '.github/workflows/desktop-build.yml'
@@ -15,6 +16,7 @@ on:
       - 'desktopApp/**'
       - 'shared/**'
       - 'sharedUi/**'
+      - 'workshop-bridge/**'
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - '.github/workflows/desktop-build.yml'
@@ -25,12 +27,12 @@ jobs:
     name: Run Desktop & Shared JVM Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Run shared desktopTest and desktopApp test
         run: |
           chmod +x gradlew
@@ -41,12 +43,18 @@ jobs:
     needs: desktop-tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Publish Steam Workshop bridge (.NET 8)
+        run: dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
 
       - name: Ensure WiX Toolset 3.x is available for jpackage .exe
         shell: pwsh
@@ -75,14 +83,14 @@ jobs:
           Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "tML-Pocket-Hoster-windows-x64-portable.zip" -Force
 
       - name: Upload Windows .exe Installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tML-Pocket-Hoster-windows-x64-installer
           path: desktopApp/build/compose/binaries/main/exe/*.exe
           if-no-files-found: error
 
       - name: Upload Windows Portable ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tML-Pocket-Hoster-windows-x64-portable
           path: tML-Pocket-Hoster-windows-x64-portable.zip
@@ -93,12 +101,18 @@ jobs:
     needs: desktop-tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Publish Steam Workshop bridge (.NET 8)
+        run: dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
 
       - name: Package Linux .deb & portable bundle
         run: |
@@ -111,14 +125,14 @@ jobs:
           tar -czf tML-Pocket-Hoster-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
 
       - name: Upload Linux .deb Package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tML-Pocket-Hoster-linux-x64-deb
           path: desktopApp/build/compose/binaries/main/deb/*.deb
           if-no-files-found: error
 
       - name: Upload Linux Portable tar.gz
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tML-Pocket-Hoster-linux-x64-portable
           path: tML-Pocket-Hoster-linux-x64-portable.tar.gz

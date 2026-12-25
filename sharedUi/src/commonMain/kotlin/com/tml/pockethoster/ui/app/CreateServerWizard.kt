@@ -33,7 +33,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Memory
@@ -93,15 +96,17 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
     var versionPicked by remember { mutableStateOf(false) }
     // Install keys (Terraria versions, TML_KEY) this wizard started, so their status stays shown.
     var startedKeys by remember { mutableStateOf(setOf<String>()) }
-    var name by remember { mutableStateOf("") }
+    val initialName = remember { TerrariaWorldNameGenerator.generate() }
+    var name by remember { mutableStateOf(initialName) }
+    var worldNameLinked by remember { mutableStateOf(true) }
     var version by remember { mutableStateOf(TerrariaServerPackageSpec.KNOWN_VERSIONS.first()) }
-    var software by remember { mutableStateOf(ServerSoftware.TERRARIA) }
-    var memoryMb by remember { mutableStateOf(DEFAULT_MEMORY_MB.toFloat()) }
+    var software by remember { mutableStateOf(if (platform.tModLoaderSupported && !platform.singleSessionTml) ServerSoftware.TMODLOADER else ServerSoftware.TERRARIA) }
+    var memoryMb by remember { mutableStateOf(if (platform.maxMemoryMb >= 4096) 2048f else DEFAULT_MEMORY_MB.toFloat()) }
     val isTml = software == ServerSoftware.TMODLOADER
     var publicIp by remember { mutableStateOf(false) }
     var relayTest by remember { mutableStateOf<String?>(null) }
     var relayTesting by remember { mutableStateOf(false) }
-    var worldName by remember { mutableStateOf("Pocket World") }
+    var worldName by remember { mutableStateOf(initialName) }
     var seed by remember { mutableStateOf("") }
     var worldSize by remember { mutableStateOf(WorldSize.SMALL) }
     var difficulty by remember { mutableStateOf(WorldDifficulty.NORMAL) }
@@ -149,7 +154,8 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
     val currentKey: String? = if (isTml) TML_KEY.takeIf { platform.tModLoaderSupported } else version.takeIf { versionPicked }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+        val wide = LocalIsWideLayout.current
+        Column(modifier = Modifier.widthIn(max = if (wide) 920.dp else 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { goBack() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
@@ -215,9 +221,30 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                         }
                         OutlinedTextField(
                             value = name,
-                            onValueChange = { name = it },
+                            onValueChange = { next ->
+                                name = next
+                                if (worldNameLinked) {
+                                    worldName = TerrariaWorldNameGenerator.sanitizeForWorldName(next)
+                                }
+                            },
                             label = { Text(stringResource(Res.string.field_server_name)) },
-                            supportingText = { Text(stringResource(Res.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH)) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val rolled = TerrariaWorldNameGenerator.generate(exclude = name)
+                                        name = rolled
+                                        if (worldNameLinked) worldName = rolled
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Casino, contentDescription = "Roll random Terraria name", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                            supportingText = {
+                                Text(
+                                    if (worldNameLinked) "Synced with world name · Click dice to roll a Terraria name"
+                                    else stringResource(Res.string.name_length_hint, ServerConfigValidator.MAX_NAME_LENGTH),
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -289,7 +316,48 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                     }
                     3 -> {
                         StepHeading(Res.string.step_world_title, stringResource(Res.string.step_world_description))
-                        OutlinedTextField(worldName, { worldName = it }, label = { Text(stringResource(Res.string.field_world_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            value = worldName,
+                            onValueChange = { next ->
+                                worldName = next
+                                if (worldNameLinked) name = next
+                            },
+                            label = { Text(stringResource(Res.string.field_world_name)) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val rolled = TerrariaWorldNameGenerator.generate(exclude = worldName)
+                                        worldName = rolled
+                                        if (worldNameLinked) name = rolled
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Casino, contentDescription = "Roll random world name", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                            supportingText = {
+                                Text(if (worldNameLinked) "Linked to server name (edits update both)" else "Independent from server name")
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FilterChip(
+                            selected = worldNameLinked,
+                            onClick = {
+                                worldNameLinked = !worldNameLinked
+                                if (worldNameLinked) {
+                                    val synced = TerrariaWorldNameGenerator.sanitizeForWorldName(name)
+                                    if (synced.isNotBlank()) worldName = synced else if (worldName.isNotBlank()) name = worldName
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (worldNameLinked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = { Text(if (worldNameLinked) "Synced with server name" else "Link to server name") },
+                        )
                         OutlinedTextField(seed, { seed = it }, label = { Text(stringResource(Res.string.field_seed)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         SectionLabel(stringResource(Res.string.world_size_label))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

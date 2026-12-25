@@ -1,14 +1,23 @@
 package com.tml.pockethoster.desktop
 
+import com.tml.pockethoster.desktop.mods.DesktopWorkshopBridge
+import com.tml.pockethoster.desktop.mods.ModConfigLocator
+import com.tml.pockethoster.domain.TerrariaTextCleaner
 import com.tml.pockethoster.domain.PublicIpConfig
 import com.tml.pockethoster.domain.ServerConfig
+import com.tml.pockethoster.domain.ServerConfigValidator
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
+import com.tml.pockethoster.ui.app.TerrariaWorldNameGenerator
 import com.tml.pockethoster.ui.app.TextFileResult
+import com.tml.pockethoster.ui.theme.AppThemeMode
+import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.GlassAccentPreset
 import java.io.File
 import java.util.UUID
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -72,6 +81,67 @@ class DesktopPortTest {
     }
 
     @Test
+    fun telemetryTracksPlayersAndLowMemoryGuardHonorsCooldown() {
+        val tracker = DesktopTelemetry.PlayerTracker()
+        assertTrue(tracker.onLine("Tiki has joined."))
+        assertTrue(tracker.onLine("Shizu has joined."))
+        assertEquals(2 to listOf("Tiki", "Shizu"), tracker.snapshot())
+        assertTrue(tracker.onLine("Tiki has left."))
+        assertEquals(1 to listOf("Shizu"), tracker.snapshot())
+
+        val guard = DesktopTelemetry.LowMemoryGuard(highRssRatio = 0.85, requiredConsecutive = 2, cooldownMs = 180_000L)
+        val mib = 1024L * 1024L
+        assertFalse(guard.evaluate(1800L * mib, 2048, 10_000L))
+        assertTrue(guard.evaluate(1850L * mib, 2048, 14_000L))
+        assertFalse(guard.evaluate(1900L * mib, 2048, 50_000L))
+        assertFalse(guard.evaluate(1900L * mib, 2048, 54_000L))
+        assertTrue(guard.evaluate(1900L * mib, 2048, 200_000L))
+    }
+
+    @Test
+    fun appearanceDefaultsToLimeLiquidGlassAndPersists() {
+        val file = File(tempFolder.newFolder("prefs"), "appearance.properties")
+        val store = DesktopAppearanceStore(file)
+        val initial = store.load()
+        assertEquals(AppThemeStyle.LIQUID_GLASS, initial.style)
+        assertEquals(GlassAccentPreset.LIME, initial.accent)
+
+        val updated = initial.copy(style = AppThemeStyle.TML_CLASSIC, mode = AppThemeMode.LIGHT, accent = GlassAccentPreset.CYAN)
+        store.save(updated)
+        val reloaded = store.load()
+        assertEquals(AppThemeStyle.TML_CLASSIC, reloaded.style)
+        assertEquals(AppThemeMode.LIGHT, reloaded.mode)
+        assertEquals(GlassAccentPreset.CYAN, reloaded.accent)
+    }
+
+    @Test
+    fun workshopCollectionParsingModConfigLocatorAndNameGeneratorWork() {
+        assertEquals(
+            "3423915382",
+            DesktopWorkshopBridge.extractCollectionId("https://steamcommunity.com/sharedfiles/filedetails/?id=3423915382"),
+        )
+        assertEquals("2824688072", DesktopWorkshopBridge.extractCollectionId("2824688072"))
+
+        val cfgDir = tempFolder.newFolder("ModConfigs")
+        File(cfgDir, "CalamityMod_CalamityConfig.json").writeText("{}")
+        File(cfgDir, "MagicStorage_Config.json").writeText("{}")
+        val found = ModConfigLocator.findConfigsForMod(cfgDir, "CalamityMod")
+        assertEquals(listOf("CalamityConfig.json"), found.map { it.displayName })
+
+        val rng = Random(42)
+        repeat(50) {
+            val name = TerrariaWorldNameGenerator.generate(random = rng)
+            assertNull(ServerConfigValidator.validateName(name))
+            assertNull(ServerConfigValidator.validateWorldName(name))
+        }
+
+        val cleaned = TerrariaTextCleaner.stripTags("[url=https://x]Link[/url] [img]https://a/b.png[/img] [*] Item")
+        assertFalse(cleaned.contains("[/url]"))
+        assertFalse(cleaned.contains("b.png"))
+        assertTrue(cleaned.contains("• Item"))
+    }
+
+    @Test
     fun platformPersistsProfilesConfinesFilesAndManagesSnapshots() {
         val root = tempFolder.newFolder("desktop-root")
         val paths = DesktopPaths(root, DesktopOs.LINUX, DesktopArch.X64)
@@ -85,14 +155,12 @@ class DesktopPortTest {
         assertEquals(server.name, loaded.first().name)
         assertEquals(4096, loaded.first().memoryLimitMb)
 
-        // File creation, reading, and path-traversal confinement
         assertNull(platform.createFolder(server.id, emptyList(), "SaveData"))
         assertNull(platform.writeTextFile(server.id, listOf("SaveData", "note.txt"), "hello pc"))
         val read = platform.readTextFile(server.id, listOf("SaveData", "note.txt"))
         assertTrue(read is TextFileResult.Text && read.text == "hello pc")
         assertNull(platform.resolveConfined(server.id, listOf("..", "profiles")))
 
-        // World snapshots create -> modify -> restore -> delete
         val worldsDir = paths.worldsDir(server.id).apply { mkdirs() }
         val wld = File(worldsDir, "TestWorld.wld")
         wld.writeText("original-world-bytes")

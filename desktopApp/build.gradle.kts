@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -13,6 +16,47 @@ kotlin {
     }
 }
 
+val generatedWorkshopResDir = layout.buildDirectory.dir("generated/workshop/resources")
+val workshopPublishDir = rootProject.layout.projectDirectory.dir("workshop-bridge/publish").asFile
+
+val bundleWorkshopBridge by tasks.registering {
+    group = "build"
+    description = "Packages workshop-bridge/publish into a classpath resource ZIP for Desktop Steam Workshop."
+    outputs.dir(generatedWorkshopResDir)
+    doLast {
+        val outDir = generatedWorkshopResDir.get().asFile
+        outDir.mkdirs()
+        val outZip = File(outDir, "workshop-bridge.zip")
+        if (!workshopPublishDir.isDirectory || !File(workshopPublishDir, "PocketHoster.Workshop.dll").isFile) {
+            logger.lifecycle("workshop-bridge/publish not found; skipping Desktop Workshop bridge bundling")
+            outZip.delete()
+            return@doLast
+        }
+        val files = workshopPublishDir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".dll") || it.name.endsWith(".json")) }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        ZipOutputStream(outZip.outputStream()).use { zos ->
+            for (f in files) {
+                zos.putNextEntry(ZipEntry(f.name))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+        }
+        logger.lifecycle("Bundled ${files.size} Workshop bridge files into ${outZip.name}")
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(generatedWorkshopResDir)
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn(bundleWorkshopBridge)
+}
+
 dependencies {
     implementation(project(":shared"))
     implementation(project(":sharedUi"))
@@ -20,7 +64,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     // Extracts Linux .tar.gz archives (frpc and Microsoft .NET 8 runtime) with Unix permissions.
     implementation("org.apache.commons:commons-compress:1.28.0")
-    // Parses GitHub and Microsoft .NET 8 release metadata JSON.
+    // Parses GitHub, Steam Workshop, Cloud Sync, and Microsoft .NET 8 release metadata JSON.
     implementation("org.json:json:20250517")
 
     testImplementation("junit:junit:4.13.2")
@@ -34,7 +78,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             packageName = "tML Pocket Hoster"
             packageVersion = "1.0.0"
-            description = "Host Terraria and tModLoader dedicated servers natively on PC with GC tuning and built-in frp Public IP."
+            description = "Host Terraria and tModLoader dedicated servers natively on PC with GC tuning, Steam Workshop, Cloud Sync, and frp Public IP."
             vendor = "tML Pocket Hoster"
             includeAllModules = true
 

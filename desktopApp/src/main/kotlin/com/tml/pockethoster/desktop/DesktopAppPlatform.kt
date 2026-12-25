@@ -22,6 +22,7 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import java.awt.Desktop
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 
@@ -44,6 +45,30 @@ class DesktopAppPlatform(private val paths: DesktopPaths) : AppPlatform {
     override val publicIpSupported: Boolean = true
     override val worldSnapshotsSupported: Boolean = true
     override val importExportSupported: Boolean = true
+    override val openInSystemExplorerSupported: Boolean = true
+
+    override fun openInSystemExplorer(serverId: String, path: List<String>): String? {
+        val target = resolveConfined(serverId, path) ?: return "Invalid folder path."
+        target.mkdirs()
+        return openDirectoryInOs(target)
+    }
+
+    fun openDirectoryInOs(dir: File): String? = runCatching {
+        dir.mkdirs()
+        when (paths.os) {
+            DesktopOs.LINUX -> {
+                ProcessBuilder("xdg-open", dir.absolutePath).start()
+            }
+            else -> {
+                if (Desktop.isDesktopSupported()) {
+                    Desktop.getDesktop().open(dir)
+                } else {
+                    throw IllegalStateException("Desktop file browser is not available.")
+                }
+            }
+        }
+        null
+    }.getOrElse { it.message ?: "Could not open folder." }
 
     override fun testRelay(onDone: (Boolean, String) -> Unit) {
         Thread({

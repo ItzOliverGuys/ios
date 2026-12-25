@@ -42,6 +42,14 @@ data class EngineState(
     /** Short human-readable status ("Starting…", "Server process ended"), when there is one. */
     val detail: String? = null,
     val lastExitCode: Int? = null,
+    val startedAtMillis: Long = 0L,
+    val publicAddress: String? = null,
+    val tunnelState: String = "OFF",
+    val tunnelDetail: String? = null,
+    val rssBytes: Long = 0L,
+    val memoryLimitMb: Int = 0,
+    val onlinePlayers: Int = 0,
+    val onlinePlayerNames: List<String> = emptyList(),
 )
 
 data class EngineConsoleLine(

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
@@ -90,7 +92,9 @@ private sealed class NamePrompt {
 @Composable
 internal fun FilesTab(state: AppState) {
     val server = state.filesServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+    val wide = LocalIsWideLayout.current
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(modifier = Modifier.widthIn(max = if (wide) 1200.dp else 680.dp).fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         if (server == null) {
             ScreenHeader(title = stringResource(Res.string.nav_files), subtitle = stringResource(Res.string.platform_files_root))
             Spacer(Modifier.height(12.dp))
@@ -118,6 +122,7 @@ internal fun FilesTab(state: AppState) {
         } else {
             ServerFolder(state, server)
         }
+    }
     }
 }
 
@@ -171,6 +176,11 @@ private fun ServerFolder(state: AppState, server: ServerConfig) {
             if (platform.importExportSupported) {
                 FileActionChip(Icons.Outlined.FileUpload, stringResource(Res.string.files_add_import_files)) {
                     platform.importInto(server.id, path) { refresh(it) }
+                }
+            }
+            if (platform.openInSystemExplorerSupported) {
+                FileActionChip(Icons.Outlined.FolderOpen, "Open Folder") {
+                    state.filesMessage = platform.openInSystemExplorer(server.id, path)
                 }
             }
         }

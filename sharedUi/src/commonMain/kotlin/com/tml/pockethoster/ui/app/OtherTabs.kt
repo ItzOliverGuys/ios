@@ -36,7 +36,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material3.Slider
+import androidx.compose.ui.draw.clip
+import com.tml.pockethoster.ui.theme.GlassAccentPreset
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
@@ -101,45 +107,89 @@ internal fun ModsTab(platform: AppPlatform) {
 
 /** Profile & Settings: appearance and Installations, like the Android tab. */
 @Composable
-internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppearanceChange: (AppAppearanceConfig) -> Unit) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item { ScreenHeader(title = stringResource(Res.string.settings_title), subtitle = stringResource(Res.string.settings_subtitle)) }
-        item {
-            SettingsCard(Icons.Outlined.Palette, stringResource(Res.string.platform_appearance)) {
-                Text(stringResource(Res.string.platform_theme_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppThemeMode.entries.forEach { mode ->
-                        FilterChip(selected = appearance.mode == mode, onClick = { onAppearanceChange(appearance.copy(mode = mode)) }, label = { Text(mode.label) })
-                    }
+internal fun ProfileTab(
+    state: AppState,
+    appearance: AppAppearanceConfig,
+    onAppearanceChange: (AppAppearanceConfig) -> Unit,
+    onOpenCloudSync: (() -> Unit)? = null,
+) {
+    val wide = LocalIsWideLayout.current
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = if (wide) 960.dp else 680.dp).fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item { ScreenHeader(title = stringResource(Res.string.settings_title), subtitle = stringResource(Res.string.settings_subtitle)) }
+            item {
+                ListRow(
+                    leading = { Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary) },
+                    title = stringResource(Res.string.installations_title),
+                    subtitle = stringResource(Res.string.platform_installations_description),
+                    onClick = { state.showInstallations = true },
+                )
+            }
+            if (onOpenCloudSync != null) {
+                item {
+                    ListRow(
+                        leading = { Icon(Icons.Outlined.CloudSync, null, tint = MaterialTheme.colorScheme.primary) },
+                        title = "Cloud Sync & Groups",
+                        subtitle = "Share worlds and mods across your PC and Android devices",
+                        onClick = onOpenCloudSync,
+                    )
                 }
-                Text(stringResource(Res.string.platform_theme_style), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppThemeStyle.entries.forEach { style ->
-                        FilterChip(selected = appearance.style == style, onClick = { onAppearanceChange(appearance.copy(style = style)) }, label = { Text(style.label) })
+            }
+            item {
+                SettingsCard(Icons.Outlined.Palette, stringResource(Res.string.platform_appearance)) {
+                    Text(stringResource(Res.string.platform_theme_style), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppThemeStyle.entries.forEach { style ->
+                            FilterChip(selected = appearance.style == style, onClick = { onAppearanceChange(appearance.copy(style = style)) }, label = { Text(style.label) })
+                        }
+                    }
+                    Text(stringResource(Res.string.platform_theme_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppThemeMode.entries.forEach { mode ->
+                            FilterChip(selected = appearance.mode == mode, onClick = { onAppearanceChange(appearance.copy(mode = mode)) }, label = { Text(mode.label) })
+                        }
+                    }
+                    Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GlassAccentPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = appearance.accent == preset,
+                                onClick = { onAppearanceChange(appearance.copy(accent = preset)) },
+                                leadingIcon = {
+                                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(preset.darkAccent))
+                                },
+                                label = { Text(preset.label) },
+                            )
+                        }
+                    }
+                    if (appearance.style.isGlassLike) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Glass Transparency", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${appearance.glassTransparency}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = appearance.glassTransparency.toFloat(),
+                            onValueChange = { onAppearanceChange(appearance.copy(glassTransparency = it.toInt().coerceIn(20, 85))) },
+                            valueRange = 20f..85f,
+                        )
                     }
                 }
             }
-        }
-        item {
-            ListRow(
-                leading = { Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary) },
-                title = stringResource(Res.string.installations_title),
-                subtitle = stringResource(Res.string.platform_installations_description),
-                onClick = { state.showInstallations = true },
-            )
-        }
-        item {
-            ListRow(
-                leading = { Icon(Icons.Outlined.Storefront, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                title = "Steam Workshop",
-                subtitle = stringResource(Res.string.platform_not_available, state.platform.displayName),
-                onClick = null,
-                enabled = false,
-            )
+            if (!state.platform.tModLoaderSupported) {
+                item {
+                    ListRow(
+                        leading = { Icon(Icons.Outlined.Storefront, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        title = "Steam Workshop",
+                        subtitle = stringResource(Res.string.platform_not_available, state.platform.displayName),
+                        onClick = null,
+                        enabled = false,
+                    )
+                }
+            }
         }
     }
 }
@@ -147,7 +197,9 @@ internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppe
 /** Installations: the Terraria server versions on this device, and tModLoader (not on every platform). */
 @Composable
 internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 10.dp)) {
+    val wide = LocalIsWideLayout.current
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(modifier = Modifier.widthIn(max = if (wide) 960.dp else 680.dp).fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface) }
             Column(modifier = Modifier.weight(1f)) {
@@ -207,6 +259,7 @@ internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
                 }
             }
         }
+    }
     }
 }
 
