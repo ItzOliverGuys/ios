@@ -271,6 +271,14 @@ public static class HookSlots
     public static System.Diagnostics.Process[] Process_GetProcessesByName(string name) =>
         Or(() => System.Diagnostics.Process.GetProcessesByName(name), Array.Empty<System.Diagnostics.Process>());
 
+    /// <summary>
+    /// Ctrl+C / SIGTERM traps (Main.AddSignalTraps, after "Listening on port"): iOS apps cannot register POSIX
+    /// signal handlers through .NET, and the app stops the server itself, so the trap is simply not set.
+    /// </summary>
+    public static System.Runtime.InteropServices.PosixSignalRegistration? PosixSignalRegistration_Create(
+        System.Runtime.InteropServices.PosixSignal signal, Action<System.Runtime.InteropServices.PosixSignalContext> handler) =>
+        Or<System.Runtime.InteropServices.PosixSignalRegistration?>(() => System.Runtime.InteropServices.PosixSignalRegistration.Create(signal, handler), null);
+
     /// <summary>"Press any key to exit": iOS has no keyboard console, so it returns Enter at once.</summary>
     public static ConsoleKeyInfo Console_ReadKey() => Or(() => Console.IsInputRedirected ? new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false) : Console.ReadKey(), new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));
     public static ConsoleKeyInfo Console_ReadKey(bool intercept) => Console_ReadKey();

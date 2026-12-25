@@ -30,7 +30,7 @@ namespace PocketHost.Bootstrap;
 public static class TmlPatcher
 {
     /// <summary>Bump when the rewrite changes so cached copies are rebuilt.</summary>
-    public const int Version = 10;
+    public const int Version = 11;
 
     private static readonly string[] DetourTypes =
     {
@@ -655,6 +655,7 @@ public static class TmlPatcher
                 string? helper = null;
                 if (owner == "System.Diagnostics.Process" && ProcessFallbacks.Contains(mr.Name)) helper = "Process_" + mr.Name;
                 else if (owner == "System.Console" && !mr.HasThis && mr.Name == "ReadKey") helper = "Console_ReadKey";
+                else if (owner == "System.Runtime.InteropServices.PosixSignalRegistration" && mr.Name == "Create") helper = "PosixSignalRegistration_Create";
                 if (helper == null) continue;
                 var args = mr.Parameters.Count + (mr.HasThis ? 1 : 0);
                 var target = api.HookSlots.Methods.SingleOrDefault(x => x.Name == helper && x.Parameters.Count == args);
@@ -699,7 +700,7 @@ public static class TmlPatcher
                 skipped++;
             }
         }
-        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops; {processCalls} process-info/ReadKey call(s) given iOS fallbacks");
+        log.WriteLine($"[tml-ios] tModLoader: MonoModHooks routed to hook slots; {skipped} internal detour(s) skipped; {exits} Environment.Exit call(s) end only the server run; {osChecks} OS check(s) report macOS on iOS; {sdlCalls} SDL2 call(s) stubbed (no SDL on a dedicated server); {consoleCalls} console title/color call(s) made no-ops; {processCalls} process-info/ReadKey/signal call(s) given iOS fallbacks");
     }
 
     /// <summary>MonoMod.RuntimeDetour: HookEndpointManager goes to HookSlots; detour constructors throw PlatformNotSupportedException.</summary>
@@ -751,7 +752,7 @@ public static class TmlPatcher
         "get_CursorLeft", "set_CursorLeft", "get_CursorTop", "set_CursorTop", "get_CursorSize", "set_CursorSize",
         "get_WindowWidth", "set_WindowWidth", "get_WindowHeight", "set_WindowHeight", "get_BufferWidth",
         "set_BufferWidth", "get_BufferHeight", "set_BufferHeight", "SetWindowSize", "SetBufferSize",
-        "get_KeyAvailable", "set_TreatControlCAsInput", "get_TreatControlCAsInput",
+        "get_KeyAvailable", "set_TreatControlCAsInput", "get_TreatControlCAsInput", "add_CancelKeyPress", "remove_CancelKeyPress",
     };
 
     /// <summary>Replaces each static call matching <paramref name="match"/> with pops of its arguments and the return type's default.</summary>
