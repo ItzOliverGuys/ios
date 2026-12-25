@@ -284,7 +284,7 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                         if (!platform.memoryAllocationSupported) {
                             NoteCard(Icons.Outlined.Memory, stringResource(Res.string.platform_memory_note, platform.displayName))
                         } else {
-                            MemorySlider(value = memoryMb, onChange = { memoryMb = it })
+                            MemorySlider(value = memoryMb, onChange = { memoryMb = it }, maxMemoryMb = platform.maxMemoryMb, singleSession = platform.singleSessionTml)
                         }
                     }
                     3 -> {
@@ -374,7 +374,7 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                                     name = d.name.trim(),
                                     software = software,
                                     version = if (isTml) TML_KEY else version,
-                                    memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb) else null,
+                                    memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb, platform.maxMemoryMb) else null,
                                     publicIp = d.publicIp,
                                     world = WorldSettings(d.worldName.trim(), d.worldSize, d.difficulty, d.seed.trim(), d.maxPlayers, d.port),
                                     createdAt = Clock.System.now().toEpochMilliseconds(),
@@ -538,8 +538,10 @@ internal const val MAX_MEMORY_MB = 3072
 internal const val DEFAULT_MEMORY_MB = 1536
 
 /** The slider's value rounded to 128 MB steps. */
-internal fun snapMemory(value: Float): Int =
-    ((value / 128f).roundToInt() * 128).coerceIn(MIN_MEMORY_MB, MAX_MEMORY_MB)
+internal fun snapMemory(value: Float, maxMb: Int = MAX_MEMORY_MB): Int {
+    val step = if (maxMb > 4096) 256f else 128f
+    return ((value / step).roundToInt() * step.toInt()).coerceIn(MIN_MEMORY_MB, maxMb)
+}
 
 internal fun memoryLabel(mb: Int): String =
     if (mb % 1024 == 0) "${mb / 1024} GB" else "${(mb * 10 / 1024) / 10.0} GB ($mb MB)"
@@ -549,25 +551,37 @@ internal fun memoryLabel(mb: Int): String =
  * first server started after opening the app sets it for that session.
  */
 @Composable
-internal fun MemorySlider(value: Float, onChange: (Float) -> Unit, onChangeFinished: (() -> Unit)? = null) {
+internal fun MemorySlider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    onChangeFinished: (() -> Unit)? = null,
+    maxMemoryMb: Int = MAX_MEMORY_MB,
+    singleSession: Boolean = true,
+) {
+    val step = if (maxMemoryMb > 4096) 256 else 128
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            "RAM: ${memoryLabel(snapMemory(value))}",
+            "RAM: ${memoryLabel(snapMemory(value, maxMemoryMb))}",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Slider(
-            value = value,
+            value = value.coerceIn(MIN_MEMORY_MB.toFloat(), maxMemoryMb.toFloat()),
             onValueChange = onChange,
             onValueChangeFinished = onChangeFinished,
-            valueRange = MIN_MEMORY_MB.toFloat()..MAX_MEMORY_MB.toFloat(),
-            steps = (MAX_MEMORY_MB - MIN_MEMORY_MB) / 128 - 1,
+            valueRange = MIN_MEMORY_MB.toFloat()..maxMemoryMb.toFloat(),
+            steps = ((maxMemoryMb - MIN_MEMORY_MB) / step - 1).coerceAtLeast(0),
         )
         Text(
-            "The server's .NET heap may grow to this size. The runtime starts once per app session, so the first server you " +
-                "start after opening the app sets it; to change it, close the app fully and reopen it. Too high and iOS may close " +
-                "the app; tModLoader with mods needs about 1.5 GB or more.",
+            if (singleSession) {
+                "The server's .NET heap may grow to this size. The runtime starts once per app session, so the first server you " +
+                    "start after opening the app sets it; to change it, close the app fully and reopen it. Too high and iOS may close " +
+                    "the app; tModLoader with mods needs about 1.5 GB or more."
+            } else {
+                "Sets DOTNET_GCHeapHardLimit for tModLoader's .NET 8 runtime on the next server start. " +
+                    "Vanilla and light packs run well at 1.5–2 GB; heavy modpacks (Calamity, Fargo's Souls) benefit from 4–8 GB."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

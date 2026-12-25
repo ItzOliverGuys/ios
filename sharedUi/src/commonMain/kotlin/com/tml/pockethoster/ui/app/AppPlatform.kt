@@ -25,6 +25,12 @@ interface AppPlatform {
     /** Choosing a server's RAM allocation. */
     val memoryAllocationSupported: Boolean
 
+    /** Maximum RAM allocation slider value in MB (3 GB on iOS; up to 16 GB on PC). */
+    val maxMemoryMb: Int get() = 3072
+
+    /** True when tModLoader runs in-process without JIT and can only start once per app session (iOS). */
+    val singleSessionTml: Boolean get() = !forceStopSupported
+
     /** File operations in Files beyond listing the server's own folder. */
     val fileOperationsSupported: Boolean
 

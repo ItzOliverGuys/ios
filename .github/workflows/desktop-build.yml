@@ -1,0 +1,125 @@
+name: tML Pocket Hoster PC Build (Windows & Linux)
+
+on:
+  push:
+    branches: [ main, feat/* ]
+    paths:
+      - 'desktopApp/**'
+      - 'shared/**'
+      - 'sharedUi/**'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - '.github/workflows/desktop-build.yml'
+  pull_request:
+    paths:
+      - 'desktopApp/**'
+      - 'shared/**'
+      - 'sharedUi/**'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - '.github/workflows/desktop-build.yml'
+  workflow_dispatch:
+
+jobs:
+  desktop-tests:
+    name: Run Desktop & Shared JVM Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run shared desktopTest and desktopApp test
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:desktopTest :desktopApp:test --no-daemon
+
+  build-windows:
+    name: Build Windows x64 (.exe installer + portable zip)
+    needs: desktop-tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure WiX Toolset 3.x is available for jpackage .exe
+        shell: pwsh
+        run: |
+          if (!(Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wixPaths = @(
+              "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+              "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+            )
+            $found = $wixPaths | Where-Object { Test-Path (Join-Path $_ "candle.exe") } | Select-Object -First 1
+            if ($found) {
+              echo $found | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } else {
+              choco install wixtoolset --version=3.14.1 -y --no-progress
+              echo "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Package Windows .exe installer & portable bundle
+        run: .\gradlew.bat :desktopApp:packageExe :desktopApp:createDistributable --no-daemon
+
+      - name: Archive Windows portable folder (.zip)
+        shell: pwsh
+        run: |
+          $appDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
+          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "tML-Pocket-Hoster-windows-x64-portable.zip" -Force
+
+      - name: Upload Windows .exe Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: tML-Pocket-Hoster-windows-x64-installer
+          path: desktopApp/build/compose/binaries/main/exe/*.exe
+          if-no-files-found: error
+
+      - name: Upload Windows Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: tML-Pocket-Hoster-windows-x64-portable
+          path: tML-Pocket-Hoster-windows-x64-portable.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux x64 (.deb + portable tar.gz)
+    needs: desktop-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Package Linux .deb & portable bundle
+        run: |
+          chmod +x gradlew
+          ./gradlew :desktopApp:packageDeb :desktopApp:createDistributable --no-daemon
+
+      - name: Archive Linux portable folder (.tar.gz)
+        run: |
+          APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          tar -czf tML-Pocket-Hoster-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+
+      - name: Upload Linux .deb Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: tML-Pocket-Hoster-linux-x64-deb
+          path: desktopApp/build/compose/binaries/main/deb/*.deb
+          if-no-files-found: error
+
+      - name: Upload Linux Portable tar.gz
+        uses: actions/upload-artifact@v4
+        with:
+          name: tML-Pocket-Hoster-linux-x64-portable
+          path: tML-Pocket-Hoster-linux-x64-portable.tar.gz
+          if-no-files-found: error

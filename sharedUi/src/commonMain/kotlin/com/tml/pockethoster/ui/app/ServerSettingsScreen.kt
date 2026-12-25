@@ -695,9 +695,14 @@ private fun ModsPage(server: ServerConfig, state: AppState, onOpenFiles: () -> U
             color = MaterialTheme.colorScheme.primary,
         )
         Text(
-            "Mods are .tmod files in this server's Mods folder, and enabled.json lists the enabled ones. Add them with Files " +
-                "(Import) or the Files app. On iPhone tModLoader runs without JIT: mods that need IL edits or native detours " +
-                "are skipped, and the console lists them.",
+            if (state.platform.singleSessionTml) {
+                "Mods are .tmod files in this server's Mods folder, and enabled.json lists the enabled ones. Add them with Files " +
+                    "(Import) or the Files app. On iPhone tModLoader runs without JIT: mods that need IL edits or native detours " +
+                    "are skipped, and the console lists them."
+            } else {
+                "Mods are .tmod files in this server's SaveData/Mods folder, and enabled.json lists the enabled ones. " +
+                    "Drop .tmod files into SaveData/Mods (or import them in Files) — native .NET 8 JIT runs full IL-patching mods like Calamity and Fargo's Souls."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -730,10 +735,24 @@ private fun SoftwarePage(server: ServerConfig, state: AppState, onBack: () -> Un
         ReadOnlyRow(
             Icons.Outlined.Memory,
             "Runtime",
-            if (isTml) ".NET ${ServerSettingsLayout.dotnetMajor(server.dotnetRuntime)} on Mono, no JIT" else "Mono, inside the app",
-            "Runs inside the app on ${state.platform.displayName}; nothing else to install.",
+            when {
+                !state.platform.singleSessionTml && isTml -> "Native .NET ${ServerSettingsLayout.dotnetMajor(server.dotnetRuntime)} (JIT + GC tuned)"
+                !state.platform.singleSessionTml -> "Native ${state.platform.displayName} dedicated server"
+                isTml -> ".NET ${ServerSettingsLayout.dotnetMajor(server.dotnetRuntime)} on Mono, no JIT"
+                else -> "Mono, inside the app"
+            },
+            if (state.platform.singleSessionTml) {
+                "Runs inside the app on ${state.platform.displayName}; nothing else to install."
+            } else {
+                "Runs as a native OS child process on ${state.platform.displayName} with full JIT performance."
+            },
         )
-        ReadOnlyRow(Icons.Outlined.Terminal, "Started", if (isTml) "Once per app session" else "Any number of times", if (isTml) "To start tModLoader again, close the app fully and reopen it." else "")
+        ReadOnlyRow(
+            Icons.Outlined.Terminal,
+            "Started",
+            if (isTml && state.platform.singleSessionTml) "Once per app session" else "Any number of times",
+            if (isTml && state.platform.singleSessionTml) "To start tModLoader again, close the app fully and reopen it." else "",
+        )
         if (!installed) {
             OutlinedButton(onClick = { installKey(server)?.let { state.install(it) } }, enabled = installKey(server) !in state.installing, modifier = Modifier.fillMaxWidth()) {
                 Text(if (installKey(server) in state.installing) "Installing…" else "Install now")
@@ -770,7 +789,7 @@ private fun PerformancePage(server: ServerConfig, state: AppState, save: (Server
     SettingsSubPage("Performance", onBack, failed, onSave = {
         failed = !save(
             server.copy(
-                memoryLimitMb = if (state.platform.memoryAllocationSupported) snapMemory(memory) else server.memoryLimitMb,
+                memoryLimitMb = if (state.platform.memoryAllocationSupported) snapMemory(memory, state.platform.maxMemoryMb) else server.memoryLimitMb,
                 automation = server.automation.copy(
                     autoRestartOnCrash = autoRestart,
                     autoSaveIntervalMinutes = autoSave,
@@ -783,25 +802,26 @@ private fun PerformancePage(server: ServerConfig, state: AppState, save: (Server
     }, modifier) {
         if (state.platform.memoryAllocationSupported) {
             PageHeading("RAM allocation")
-            MemorySlider(value = memory, onChange = { memory = it })
+            MemorySlider(value = memory, onChange = { memory = it }, maxMemoryMb = state.platform.maxMemoryMb, singleSession = state.platform.singleSessionTml)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
         PageHeading("Reliability & Automation")
         ToggleRow(
             "Auto-restart on crash (Watchdog)",
-            if (isTml) "Restarts after unexpected crashes (max 3 per 10 min). On iPhone tModLoader starts once per app session, so " +
+            if (isTml && state.platform.singleSessionTml) "Restarts after unexpected crashes (max 3 per 10 min). On iPhone tModLoader starts once per app session, so " +
                 "a tModLoader crash needs the app reopened." else "Restarts after unexpected crashes (max 3 restarts per 10 min to prevent loops).",
             autoRestart,
         ) { autoRestart = it }
         if (state.platform.worldSnapshotsSupported) {
             ToggleRow("Pre-start world backup", "Backs up the world files before each start (keeps the newest $AUTO_SNAPSHOTS_KEPT).", autoSnapshot) { autoSnapshot = it }
         }
+        val worldGenBlocked = isTml && state.platform.singleSessionTml
         ToggleRow(
             "Clean restart after first WorldGen",
-            if (isTml) "Not available for tModLoader on iPhone: it can start only once per app session." else
+            if (worldGenBlocked) "Not available for tModLoader on iPhone: it can start only once per app session." else
                 "When a brand-new world is generated, saves and restarts once right after generation to release its peak RAM.",
-            worldGenRestart && !isTml,
-            enabled = !isTml,
+            worldGenRestart && !worldGenBlocked,
+            enabled = !worldGenBlocked,
         ) { worldGenRestart = it }
         ToggleRow(
             "Anti-cheat",

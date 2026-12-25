@@ -446,7 +446,7 @@ private fun EngineServerCard(server: ServerConfig, state: AppState, runState: Se
                 }
                 if (controls.showForceStop) {
                     // Same pill as Android, disabled where the platform cannot kill the server.
-                    ForceStopPill(onClick = {}, enabled = state.platform.forceStopSupported)
+                    ForceStopPill(onClick = { state.forceStop() }, enabled = state.platform.forceStopSupported)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))

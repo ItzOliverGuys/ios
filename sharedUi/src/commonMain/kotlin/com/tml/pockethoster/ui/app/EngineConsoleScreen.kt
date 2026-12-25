@@ -165,7 +165,7 @@ internal fun EngineConsoleScreen(
                     onStart = { state.start(server) },
                     onStop = { state.stop() },
                     onRestart = { state.restart(server) },
-                    onForceStop = {},
+                    onForceStop = { state.forceStop() },
                     forceStopAvailable = state.platform.forceStopSupported,
                     modifier = Modifier.fillMaxWidth(),
                 )

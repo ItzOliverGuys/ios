@@ -389,6 +389,11 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         lastMessage = engine.stop().text()
     }
 
+    fun forceStop() {
+        pendingRestartId = null
+        lastMessage = engine.forceStop().text()
+    }
+
     fun restart(server: ServerConfig) {
         val result = engine.stop()
         lastMessage = result.text()

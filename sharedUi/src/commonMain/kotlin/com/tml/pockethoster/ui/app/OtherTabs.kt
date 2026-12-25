@@ -249,9 +249,14 @@ private fun TmlInstallRow(state: AppState) {
                 }
             }
             Text(
-                "Downloads the official tModLoader.zip release from GitHub. To use your own copy instead, put tModLoader.zip in " +
-                    "On My iPhone › Pocket Hoster with the Files app, then tap Install. Runs without JIT: mods that need IL edits or " +
-                    "native detours are skipped (the console lists them). One tModLoader start per app session.",
+                if (state.platform.singleSessionTml) {
+                    "Downloads the official tModLoader.zip release from GitHub. To use your own copy instead, put tModLoader.zip in " +
+                        "On My iPhone › Pocket Hoster with the Files app, then tap Install. Runs without JIT: mods that need IL edits or " +
+                        "native detours are skipped (the console lists them). One tModLoader start per app session."
+                } else {
+                    "Downloads the official tModLoader.zip release from GitHub and automatically sets up .NET 8 if needed. " +
+                        "Runs natively with full JIT support and GC memory tuning on ${state.platform.displayName}."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
