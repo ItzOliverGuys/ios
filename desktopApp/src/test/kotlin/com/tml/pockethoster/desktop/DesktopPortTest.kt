@@ -78,6 +78,9 @@ class DesktopPortTest {
         assertEquals("0", spec.envOverrides["DOTNET_TieredPGO"])
         assertEquals("100000000", spec.envOverrides["DOTNET_GCHeapHardLimit"])
         assertEquals("2", spec.envOverrides["MALLOC_ARENA_MAX"])
+        assertEquals(Charsets.UTF_16LE, DesktopLaunchBuilder.stdinCharset(DesktopOs.WINDOWS))
+        assertEquals(Charsets.UTF_8, DesktopLaunchBuilder.stdinCharset(DesktopOs.LINUX))
+        assertEquals(Charsets.UTF_8, DesktopLaunchBuilder.stdinCharset(DesktopOs.MACOS))
     }
 
     @Test

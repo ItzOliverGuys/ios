@@ -287,7 +287,7 @@ class DesktopEngine(
 
             val proc = pb.start()
             gameProcess = proc
-            gameStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+            gameStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, DesktopLaunchBuilder.stdinCharset(paths.os)))
             telemetryThread = startTelemetryThread(server, scope)
 
             var prevErr = false

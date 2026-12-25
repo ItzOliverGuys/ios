@@ -2,6 +2,7 @@ package com.tml.pockethoster.desktop
 
 import com.tml.pockethoster.domain.ServerConfig
 import java.io.File
+import java.nio.charset.Charset
 
 data class DesktopProcessSpec(
     val command: List<String>,
@@ -87,4 +88,12 @@ object DesktopLaunchBuilder {
             workingDir = configFile.parentFile ?: frpcBinary.parentFile ?: File("."),
             envOverrides = emptyMap(),
         )
+
+    /**
+     * Terraria and tModLoader set `Console.InputEncoding = Encoding.Unicode` (UTF-16LE) on Windows
+     * and `Encoding.UTF8` on Linux/macOS (`Terraria.Program.LaunchGame`). Writing UTF-8 to a Windows
+     * pipe prevents `Console.ReadLine()` from ever seeing UTF-16 newlines (`0x000D`/`0x000A`).
+     */
+    fun stdinCharset(os: DesktopOs): Charset =
+        if (os == DesktopOs.WINDOWS) Charsets.UTF_16LE else Charsets.UTF_8
 }
