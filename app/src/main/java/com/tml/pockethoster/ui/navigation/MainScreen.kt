@@ -442,6 +442,27 @@ fun MainScreen(
         if (done.isNotEmpty()) autoInstallNames = (autoInstallSoftware - done).joinToString(",") { it.name }
     }
 
+    // Public IP needs frpc. As soon as any server has Public IP on (Create's switch or Server
+    // settings → Network), frpc installs by itself, so nobody has to find it in Installations.
+    // One automatic attempt per app session; a failed install waits for the Install button in
+    // Server settings or Installations instead of looping.
+    var frpAutoTried by remember { mutableStateOf(false) }
+    LaunchedEffect(servers, installs, catalog.entries) {
+        if (!installs.loaded || frpAutoTried) return@LaunchedEffect
+        val wantsFrp = servers.orEmpty().any { it.publicIp.enabled }
+        if (!wantsFrp) return@LaunchedEffect
+        val hasFrp = installs.installed.any { it.component == ComponentId.FRP_CLIENT }
+        val frpJob = installs.jobs.any { it.isArchive && it.component == ComponentId.FRP_CLIENT && it.phase.active }
+        if (hasFrp || frpJob) return@LaunchedEffect
+        if (catalog.entries == null) {
+            InstallationsController.loadCatalog(force = false)
+            return@LaunchedEffect
+        }
+        val artifact = LinuxSetup.frpArtifact(catalog.entries) ?: return@LaunchedEffect
+        frpAutoTried = true
+        InstallationsController.install(context, artifact) { }
+    }
+
     // Also refresh installed tModLoader packages whenever returning from Oliver's InstallationsScreen,
     // and when an install finishes (the wizard's background tModLoader install).
     LaunchedEffect(runtimeRefreshTick, showInstallations, installs.installed) {
