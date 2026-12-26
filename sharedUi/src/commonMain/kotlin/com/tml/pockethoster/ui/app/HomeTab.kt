@@ -2,6 +2,8 @@
 
 package com.tml.pockethoster.ui.app
 
+import com.tml.pockethoster.ui.pixel.*
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -105,19 +107,10 @@ import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.engine.EngineAvailability
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
-import com.tml.pockethoster.ui.components.CoverArt
-import com.tml.pockethoster.ui.components.CoverPicker
 import com.tml.pockethoster.ui.components.ForceStopPill
-import com.tml.pockethoster.ui.components.LocalTabVisible
-import com.tml.pockethoster.ui.components.PixelIcon
 import com.tml.pockethoster.ui.components.RunControls
 import com.tml.pockethoster.ui.components.RunProgressLine
 import com.tml.pockethoster.ui.components.ServerInitialsTile
-import com.tml.pockethoster.ui.components.WorldCover
-import com.tml.pockethoster.ui.components.WorldCovers
-import com.tml.pockethoster.ui.components.pixelTitle
-import com.tml.pockethoster.ui.components.rememberCover
-import com.tml.pockethoster.ui.components.worldMotion
 import com.tml.pockethoster.ui.model.ServerCardMenu
 import com.tml.pockethoster.ui.model.ServerCardStatus
 import com.tml.pockethoster.ui.model.ServerMenuAction

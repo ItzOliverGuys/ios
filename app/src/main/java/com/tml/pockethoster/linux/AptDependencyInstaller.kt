@@ -211,10 +211,15 @@ class AptDependencyInstaller(
         onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, null))
         val marker = updateMarker(rootfs)
         if (marker.isFile && !marker.delete()) throw DependencyInstallException("Could not invalidate the package index timestamp")
+        // A stale "Release file ... is expired" usually comes from a caching proxy between the phone and the
+        // Debian mirror (plain HTTP), not from the clock. First ask caches for a fresh copy, then, if the
+        // mirror itself still serves an expired file, skip only the staleness check (signatures are still verified).
+        var staleRetry = emptyList<String>()
+        var staleAttempts = 0
         while (true) {
             if (abort.isCancelled()) throw DependencyInterruptedException("stopped before updating indexes")
             if (cancel.isCancelled()) throw DependencyCancelledException()
-            val r = runner.run(aptCommand + UPDATE_OPTIONS + "update", timeoutMillis = 15 * 60_000L, cancel = withAbort(cancel)) { _, line ->
+            val r = runner.run(aptCommand + UPDATE_OPTIONS + staleRetry + "update", timeoutMillis = 15 * 60_000L, cancel = withAbort(cancel)) { _, line ->
                 logLine(line)
                 if (line.startsWith("Get:") || line.startsWith("Hit:")) {
                     onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, AptDiagnostics.sanitize(line).take(120)))
@@ -222,6 +227,11 @@ class AptDependencyInstaller(
             }
             if (r.cancelled) stopped(r)
             if (!AptDiagnostics.updateFailed(r)) break
+            if (AptDiagnostics.releaseExpired(r) && staleAttempts < STALE_RETRIES.size) {
+                staleRetry = STALE_RETRIES[staleAttempts++]
+                log("Release file reported expired; retrying with ${staleRetry.joinToString(" ")}")
+                continue
+            }
             if (ipv4Only || !AptDiagnostics.ipv6RouteFailed(r)) throw AptDiagnostics.failure("apt-get update failed", r)
             log("IPv6 route unreachable; retrying once over IPv4")
             ipv4Only = true
@@ -378,6 +388,11 @@ class AptDependencyInstaller(
 
         val APT_GET = listOf("apt-get", "-o", "APT::Sandbox::User=root", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3")
         val UPDATE_OPTIONS = listOf("-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Languages=none")
+        /** Tried in order when apt reports an expired Release file: bypass HTTP caches, then skip only the Valid-Until check. */
+        val STALE_RETRIES = listOf(
+            listOf("-o", "Acquire::http::No-Cache=true"),
+            listOf("-o", "Acquire::http::No-Cache=true", "-o", "Acquire::Check-Valid-Until=false"),
+        )
         val DPKG_OPTIONS = listOf("-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold")
     }
 }

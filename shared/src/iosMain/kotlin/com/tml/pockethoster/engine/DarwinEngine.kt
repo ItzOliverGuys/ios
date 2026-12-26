@@ -127,6 +127,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
             else "Installing tModLoader: downloading the official release (github.com/tModLoader/tModLoader, tModLoader.zip)…",
             scope = all,
         )
+        IosBackgroundHosting.setupStarted("tml-install", "tModLoader")
         MonoHost.startThread("tml-install") {
             val started = NSDate()
             val result = try {
@@ -138,6 +139,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 appLine("Installing tModLoader failed: $message", isError = true, scope = all)
                 EngineResult.Failed(message)
             }
+            IosBackgroundHosting.setupEnded("tml-install")
             onResult(result)
         }
     }
@@ -157,6 +159,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
         }
         val version = request.version
         appLine("Installing Terraria $version: downloading the dedicated server files from terraria.org…", scope = EngineConsoleLine.ALL_SERVERS)
+        IosBackgroundHosting.setupStarted("terraria-install", "Terraria $version")
         MonoHost.startThread("terraria-install") {
             val started = NSDate()
             val result = try {
@@ -180,6 +183,7 @@ class DarwinEngine(private val paths: DarwinPaths = DarwinPaths.default()) : Eng
                 appLine("Installing Terraria $version failed: ${e.message ?: "download failed"}", isError = true, scope = EngineConsoleLine.ALL_SERVERS)
                 EngineResult.Failed(e.message ?: "Download failed")
             }
+            IosBackgroundHosting.setupEnded("terraria-install")
             onResult(result)
         }
     }

@@ -2,6 +2,8 @@
 
 package com.tml.pockethoster.ui.app
 
+import com.tml.pockethoster.ui.pixel.*
+
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +78,6 @@ import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.GlassAccentPreset
-import com.tml.pockethoster.ui.components.WorldBanner
-import com.tml.pockethoster.ui.components.WorldCover
 import org.jetbrains.compose.resources.stringResource
 
 private val DangerRed = Color(0xFFE5484D)

@@ -88,9 +88,39 @@ internal object IosBackgroundHosting {
         endTask(saveTask).also { saveTask = UIBackgroundTaskInvalid }
         if (active.isEmpty()) {
             setIdleTimerDisabled(false)
+            if (setups.isEmpty()) {
+                stopKeepAlive()
+                removeNotification()
+            } else {
+                postNotification()
+            }
+            endTask(graceTask).also { graceTask = UIBackgroundTaskInvalid }
+        } else {
+            postNotification()
+        }
+    }
+
+    // Main-queue state only: installs running now (id to what is being set up).
+    private val setups = LinkedHashMap<String, String>()
+
+    /**
+     * An install (Terraria download, tModLoader download and unpack) started: keep the app running in
+     * the background like a hosted server, so leaving the app or locking the screen does not pause setup.
+     */
+    fun setupStarted(id: String, what: String) = onMain {
+        installObservers()
+        setups[id] = what
+        startKeepAlive()
+        requestNotificationPermissionOnce()
+        postNotification()
+    }
+
+    /** An install finished or failed: release the keep-alive once nothing else needs it. */
+    fun setupEnded(id: String) = onMain {
+        setups.remove(id)
+        if (!isHosting) {
             stopKeepAlive()
             removeNotification()
-            endTask(graceTask).also { graceTask = UIBackgroundTaskInvalid }
         } else {
             postNotification()
         }
@@ -102,7 +132,7 @@ internal object IosBackgroundHosting {
         saveTask = beginTask("tph-world-save") { saveTask = UIBackgroundTaskInvalid }
     }
 
-    private val isHosting: Boolean get() = active.isNotEmpty()
+    private val isHosting: Boolean get() = active.isNotEmpty() || setups.isNotEmpty()
 
     // ── Silent audio ────────────────────────────────────────────────────────────
 
@@ -254,8 +284,13 @@ internal object IosBackgroundHosting {
         try {
             val names = active.values.toList()
             val content = UNMutableNotificationContent()
-            content.setTitle("Server running — ${names.joinToString(", ")}")
-            content.setBody("Pocket Hoster keeps hosting in the background and with the screen locked. Open the app to see the console or stop the server.")
+            if (names.isNotEmpty()) {
+                content.setTitle("Server running — ${names.joinToString(", ")}")
+                content.setBody("Pocket Hoster keeps hosting in the background and with the screen locked. Open the app to see the console or stop the server.")
+            } else {
+                content.setTitle("Setting up — ${setups.values.joinToString(", ")}")
+                content.setBody("Setup keeps going in the background and with the screen locked. You'll be able to start the server when it's done.")
+            }
             val request = UNNotificationRequest.requestWithIdentifier(NOTIFICATION_ID, content, null)
             UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request, withCompletionHandler = null)
         } catch (e: Throwable) {

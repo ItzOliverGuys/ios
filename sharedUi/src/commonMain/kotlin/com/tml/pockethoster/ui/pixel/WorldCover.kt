@@ -1,6 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
-package com.tml.pockethoster.ui.components
+package com.tml.pockethoster.ui.pixel
+
+import com.tml.pockethoster.ui.components.*
+import com.tml.pockethoster.ui.navigation.*
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween

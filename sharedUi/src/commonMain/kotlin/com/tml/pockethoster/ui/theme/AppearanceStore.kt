@@ -1,7 +1,8 @@
 package com.tml.pockethoster.ui.theme
 
-import com.tml.pockethoster.ui.components.platformPrefGet
-import com.tml.pockethoster.ui.components.platformPrefPut
+import com.tml.pockethoster.ui.pixel.platformPrefGet
+import com.tml.pockethoster.ui.pixel.platformPrefPut
+
 
 /**
  * The shared app's appearance, saved on the device (NSUserDefaults on iOS). With nothing saved yet,

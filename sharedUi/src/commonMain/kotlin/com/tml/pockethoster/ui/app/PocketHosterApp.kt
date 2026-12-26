@@ -1,5 +1,7 @@
 package com.tml.pockethoster.ui.app
 
+import com.tml.pockethoster.ui.pixel.*
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,10 +43,8 @@ import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.LocalHasRootBackdrop
-import com.tml.pockethoster.ui.components.WorldCovers
 import com.tml.pockethoster.ui.navigation.FloatingBottomNav
 import com.tml.pockethoster.ui.navigation.MainTab
-import com.tml.pockethoster.ui.navigation.WorldNavigation
 import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeStyle

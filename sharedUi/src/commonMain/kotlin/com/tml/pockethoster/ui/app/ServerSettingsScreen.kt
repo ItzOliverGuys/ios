@@ -2,6 +2,8 @@
 
 package com.tml.pockethoster.ui.app
 
+import com.tml.pockethoster.ui.pixel.*
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -103,12 +105,7 @@ import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.storage.ServerStorageLayout
-import com.tml.pockethoster.ui.components.CoverSetting
 import com.tml.pockethoster.ui.components.ServerConfigEditor
-import com.tml.pockethoster.ui.components.PixelSectionLabel
-import com.tml.pockethoster.ui.components.ToolHeading
-import com.tml.pockethoster.ui.components.WorldCovers
-import com.tml.pockethoster.ui.components.rememberCover
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.LocalAppAppearance
 import com.tml.pockethoster.ui.components.ServerInitialsTile

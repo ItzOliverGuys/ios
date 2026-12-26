@@ -1,4 +1,7 @@
-package com.tml.pockethoster.ui.components
+package com.tml.pockethoster.ui.pixel
+
+import com.tml.pockethoster.ui.components.*
+import com.tml.pockethoster.ui.navigation.*
 
 import android.animation.ValueAnimator
 import android.graphics.BitmapFactory

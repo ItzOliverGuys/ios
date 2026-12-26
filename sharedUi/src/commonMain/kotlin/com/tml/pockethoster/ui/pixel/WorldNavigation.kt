@@ -1,4 +1,7 @@
-package com.tml.pockethoster.ui.navigation
+package com.tml.pockethoster.ui.pixel
+
+import com.tml.pockethoster.ui.components.*
+import com.tml.pockethoster.ui.navigation.*
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,8 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tml.pockethoster.ui.components.PixelIcon
-import com.tml.pockethoster.ui.components.worldMotion
 import com.tml.pockethoster.ui.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
