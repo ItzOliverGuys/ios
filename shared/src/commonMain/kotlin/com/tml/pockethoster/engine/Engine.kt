@@ -13,6 +13,9 @@ enum class EngineKind {
      * devices), on an embedded Mono runtime in interpreter mode.
      */
     DARWIN,
+
+    /** Desktop (Windows / Linux): launches native Terraria, .NET 8 tModLoader, and frpc processes. */
+    DESKTOP,
 }
 
 /** Whether an engine can host servers on this device right now. */
@@ -39,6 +42,14 @@ data class EngineState(
     /** Short human-readable status ("Starting…", "Server process ended"), when there is one. */
     val detail: String? = null,
     val lastExitCode: Int? = null,
+    val startedAtMillis: Long = 0L,
+    val publicAddress: String? = null,
+    val tunnelState: String = "OFF",
+    val tunnelDetail: String? = null,
+    val rssBytes: Long = 0L,
+    val memoryLimitMb: Int = 0,
+    val onlinePlayers: Int = 0,
+    val onlinePlayerNames: List<String> = emptyList(),
 )
 
 data class EngineConsoleLine(
@@ -115,6 +126,9 @@ interface Engine {
     fun start(server: ServerConfig): EngineResult
 
     fun stop(): EngineResult
+
+    /** Immediately terminates the server process tree where the platform runs a child process. */
+    fun forceStop(): EngineResult = EngineResult.NotAvailable("Force stop is not supported by $displayName.")
 
     fun sendCommand(command: String): EngineResult
 }

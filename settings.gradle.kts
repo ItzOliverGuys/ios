@@ -27,3 +27,5 @@ include(":shared")
 include(":composeApp")
 // The app's Compose Multiplatform UI (theme, components, screens), used by :app and :composeApp.
 include(":sharedUi")
+// Desktop (Windows / Linux) Compose Multiplatform app.
+include(":desktopApp")

@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Extension
@@ -96,7 +98,10 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
     var name by remember { mutableStateOf("") }
     var version by remember { mutableStateOf(TerrariaServerPackageSpec.KNOWN_VERSIONS.first()) }
     var software by remember { mutableStateOf(ServerSoftware.TERRARIA) }
-    var memoryMb by remember { mutableStateOf(DEFAULT_MEMORY_MB.toFloat()) }
+    val wide = LocalIsWideLayout.current
+    val coverStore = LocalWorldCoverStore.current
+    var selectedCover by remember { mutableStateOf(WorldCoverId.GROVE) }
+    var memoryMb by remember { mutableStateOf(DEFAULT_MEMORY_MB.coerceAtMost(platform.maxMemoryMb).toFloat()) }
     val isTml = software == ServerSoftware.TMODLOADER
     var publicIp by remember { mutableStateOf(false) }
     var relayTest by remember { mutableStateOf<String?>(null) }
@@ -149,7 +154,7 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
     val currentKey: String? = if (isTml) TML_KEY.takeIf { platform.tModLoaderSupported } else version.takeIf { versionPicked }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+        Column(modifier = Modifier.widthIn(max = if (wide) 920.dp else 680.dp).fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { goBack() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
@@ -176,6 +181,31 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                 val issues = if (showErrors) stepIssues(step) else emptyList()
                 when (step) {
                     0 -> {
+                        WorldBannerCard(
+                            title = "Create Server",
+                            detail = "${platform.displayName} native · Choose biome cover & software",
+                            cover = selectedCover,
+                        )
+                        if (coverStore != null) {
+                            WorldCoverSettingRow(cover = selectedCover, onSelect = { selectedCover = it })
+                        }
+                        NoteCard(
+                            icon = Icons.Outlined.Info,
+                            text = "Recommended on PC: tModLoader 1.4.4 (.NET 8) for mods or latest Terraria 1.4.4.9 for vanilla. Use 1.5–2 GB RAM on 4 GB laptops.",
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val generated = TerrariaWorldNameGenerator.generate()
+                                    name = generated.serverName
+                                    worldName = generated.worldName
+                                },
+                            ) {
+                                Icon(Icons.Outlined.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Random Terraria Name")
+                            }
+                        }
                         StepHeading(Res.string.step_basics_title, stringResource(Res.string.step_basics_description))
                         // Public IP is the first thing on the first step so nobody misses it.
                         if (platform.publicIpSupported) {
@@ -284,7 +314,7 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                         if (!platform.memoryAllocationSupported) {
                             NoteCard(Icons.Outlined.Memory, stringResource(Res.string.platform_memory_note, platform.displayName))
                         } else {
-                            MemorySlider(value = memoryMb, onChange = { memoryMb = it })
+                            MemorySlider(value = memoryMb, onChange = { memoryMb = it }, maxMemoryMb = platform.maxMemoryMb, singleSessionTml = platform.singleSessionTml)
                         }
                     }
                     3 -> {
@@ -368,13 +398,15 @@ internal fun CreateServerWizard(state: AppState, platform: AppPlatform, onCancel
                                 step = if (ServerConfigValidator.validateName(name) != null) 0 else 3
                                 return@Button
                             }
+                            val newId = Uuid.random().toString()
+                            coverStore?.setCoverKey(newId, selectedCover.key)
                             onCreated(
                                 ServerConfig(
-                                    id = Uuid.random().toString(),
+                                    id = newId,
                                     name = d.name.trim(),
                                     software = software,
                                     version = if (isTml) TML_KEY else version,
-                                    memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb) else null,
+                                    memoryLimitMb = if (platform.memoryAllocationSupported) snapMemory(memoryMb, platform.maxMemoryMb) else null,
                                     publicIp = d.publicIp,
                                     world = WorldSettings(d.worldName.trim(), d.worldSize, d.difficulty, d.seed.trim(), d.maxPlayers, d.port),
                                     createdAt = Clock.System.now().toEpochMilliseconds(),
@@ -538,8 +570,11 @@ internal const val MAX_MEMORY_MB = 3072
 internal const val DEFAULT_MEMORY_MB = 1536
 
 /** The slider's value rounded to 128 MB steps. */
-internal fun snapMemory(value: Float): Int =
-    ((value / 128f).roundToInt() * 128).coerceIn(MIN_MEMORY_MB, MAX_MEMORY_MB)
+internal fun snapMemory(value: Float, maxMemoryMb: Int = MAX_MEMORY_MB): Int {
+    val ceiling = maxMemoryMb.coerceAtLeast(MIN_MEMORY_MB)
+    val step = if (ceiling > 4096) 256 else 128
+    return ((value / step.toFloat()).roundToInt() * step).coerceIn(MIN_MEMORY_MB, ceiling)
+}
 
 internal fun memoryLabel(mb: Int): String =
     if (mb % 1024 == 0) "${mb / 1024} GB" else "${(mb * 10 / 1024) / 10.0} GB ($mb MB)"
@@ -549,25 +584,36 @@ internal fun memoryLabel(mb: Int): String =
  * first server started after opening the app sets it for that session.
  */
 @Composable
-internal fun MemorySlider(value: Float, onChange: (Float) -> Unit, onChangeFinished: (() -> Unit)? = null) {
+internal fun MemorySlider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    onChangeFinished: (() -> Unit)? = null,
+    maxMemoryMb: Int = MAX_MEMORY_MB,
+    singleSessionTml: Boolean = true,
+) {
+    val ceiling = maxMemoryMb.coerceAtLeast(MIN_MEMORY_MB)
+    val step = if (ceiling > 4096) 256 else 128
+    val steps = (((ceiling - MIN_MEMORY_MB) / step) - 1).coerceAtLeast(0)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            "RAM: ${memoryLabel(snapMemory(value))}",
+            "RAM: ${memoryLabel(snapMemory(value, ceiling))} (max ${memoryLabel(ceiling)})",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Slider(
-            value = value,
+            value = value.coerceIn(MIN_MEMORY_MB.toFloat(), ceiling.toFloat()),
             onValueChange = onChange,
             onValueChangeFinished = onChangeFinished,
-            valueRange = MIN_MEMORY_MB.toFloat()..MAX_MEMORY_MB.toFloat(),
-            steps = (MAX_MEMORY_MB - MIN_MEMORY_MB) / 128 - 1,
+            valueRange = MIN_MEMORY_MB.toFloat()..ceiling.toFloat(),
+            steps = steps,
         )
         Text(
-            "The server's .NET heap may grow to this size. The runtime starts once per app session, so the first server you " +
-                "start after opening the app sets it; to change it, close the app fully and reopen it. Too high and iOS may close " +
-                "the app; tModLoader with mods needs about 1.5 GB or more.",
+            if (singleSessionTml) {
+                "The server's .NET heap may grow to this size. The runtime starts once per app session, so the first server you start after opening the app sets it; tModLoader with mods needs about 1.5 GB or more."
+            } else {
+                "Hard .NET 8 GC heap ceiling for this server, automatically capped to keep your OS responsive. Vanilla Terraria needs ~512 MB–1 GB; modded tModLoader needs ~1.5 GB+."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
