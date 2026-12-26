@@ -240,8 +240,12 @@ class AptDependencyInstaller(
             if (AptDiagnostics.staleIndex(r) && staleAttempts < 3) {
                 staleAttempts++
                 if (staleAttempts == 1) {
+                    // apt sends If-Modified-Since from the local file's mtime. Files unpacked with the rootfs carry
+                    // the unpack time, which is newer than the mirror's copy, so the mirror answers 304 and apt keeps
+                    // the old, expired index. Deleting the local lists forces a full fresh download.
+                    val cleared = clearAptLists()
                     staleRetry = NO_CACHE
-                    log("Debian mirror served a stale package index; retrying without HTTP caches")
+                    log("Package index was stale; cleared $cleared cached index files and retrying")
                 } else if (staleAttempts == 2 && DebianHttps.enable(rootfs, log)) {
                     staleRetry = NO_CACHE + listOf("-o", "Acquire::https::CAInfo=${DebianHttps.BUNDLE_GUEST_PATH}")
                     log("Still stale; retrying over HTTPS")
@@ -260,6 +264,15 @@ class AptDependencyInstaller(
         marker.parentFile?.mkdirs()
         marker.writeText(clock().toString())
         marker.setLastModified(clock())
+    }
+
+    /** Deletes apt's downloaded index files (keeps the lock and partial/ directory). Returns how many went. */
+    private fun clearAptLists(): Int {
+        val lists = File(rootfs, "var/lib/apt/lists")
+        var n = 0
+        lists.listFiles()?.forEach { f -> if (f.isFile && f.name != "lock" && f.delete()) n++ }
+        File(lists, "partial").listFiles()?.forEach { it.delete() }
+        return n
     }
 
     /** Package name to the reason it cannot be installed; empty when all are fine. */
