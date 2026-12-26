@@ -1,5 +1,6 @@
 package com.tml.pockethoster.desktop
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,6 +26,9 @@ import com.tml.pockethoster.engine.EngineRunState
 import com.tml.pockethoster.ui.app.PocketHosterApp
 import com.tml.pockethoster.ui.res.Res
 import com.tml.pockethoster.ui.res.ic_brand_logo
+import com.tml.pockethoster.ui.theme.AppThemeMode
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 
 fun main() {
@@ -138,12 +142,35 @@ fun main() {
             val hostWorkshop = remember { workshop }
             val hostCovers = remember { worldCoverStore }
             val initialAppearance = remember { appearanceStore.load() }
+            var currentAppearance by remember { mutableStateOf(initialAppearance) }
+            val systemDark = isSystemInDarkTheme()
+            val resolvedDark = when (currentAppearance.mode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+            }
+
+            LaunchedEffect(currentAppearance, resolvedDark, windowVisible) {
+                if (!windowVisible) return@LaunchedEffect
+                SwingUtilities.invokeLater {
+                    DesktopWindowChrome.apply(window, paths.os, currentAppearance, resolvedDark)
+                }
+                if (!window.isDisplayable) {
+                    delay(80L)
+                    SwingUtilities.invokeLater {
+                        DesktopWindowChrome.apply(window, paths.os, currentAppearance, resolvedDark)
+                    }
+                }
+            }
 
             PocketHosterApp(
                 engine = hostEngine,
                 platform = hostPlatform,
                 initialAppearance = initialAppearance,
-                onAppearanceSaved = { appearanceStore.save(it) },
+                onAppearanceSaved = { next ->
+                    currentAppearance = next
+                    appearanceStore.save(next)
+                },
                 worldCoverStore = hostCovers,
                 worldCoverRenderer = { coverKey, play, mod ->
                     DesktopGifCoverArt(

@@ -18,6 +18,7 @@ import com.tml.pockethoster.ui.app.SharedSyntaxHighlighter
 import com.tml.pockethoster.ui.app.SharedTextEditHistory
 import com.tml.pockethoster.ui.app.SyntaxLanguage
 import com.tml.pockethoster.ui.app.WorldCoverId
+import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.GlassAccentPreset
@@ -280,6 +281,21 @@ class DesktopPortTest {
         syncStore.saveLink(ServerSyncLink(serverId = server.id, groupId = "g1", groupName = "Friends", syncIntervalMinutes = 15))
         assertEquals(15, syncStore.getLinkForServer(server.id)?.syncIntervalMinutes)
         assertEquals("Friends", platform.loadHomeSyncBadges()[server.id]?.groupName)
+    }
+
+    @Test
+    fun windowChromeResolvesThemeColorsAndWin32ColorRef() {
+        val pixelDark = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = true)
+        assertTrue(pixelDark.dark)
+        assertEquals(0x12182E, pixelDark.captionRgb)
+        assertEquals(0x2E1812, DesktopWindowChrome.rgbToColorRef(pixelDark.captionRgb))
+
+        val pixelLight = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = false)
+        assertFalse(pixelLight.dark)
+        assertEquals(0xE8EEFC, pixelLight.captionRgb)
+
+        val tmlDark = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.TML_CLASSIC), dark = true)
+        assertEquals(0x1B2444, tmlDark.captionRgb)
     }
 
     private fun sampleServer(memoryLimitMb: Int?): ServerConfig = ServerConfig(
