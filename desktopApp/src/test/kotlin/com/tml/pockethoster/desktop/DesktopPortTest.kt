@@ -192,9 +192,9 @@ class DesktopPortTest {
 
         val rng = Random(42)
         repeat(50) {
-            val name = TerrariaWorldNameGenerator.generate(random = rng)
-            assertNull(ServerConfigValidator.validateName(name))
-            assertNull(ServerConfigValidator.validateWorldName(name))
+            val generated = TerrariaWorldNameGenerator.generate(random = rng)
+            assertNull(ServerConfigValidator.validateName(generated.serverName))
+            assertNull(ServerConfigValidator.validateWorldName(generated.worldName))
         }
 
         val cleaned = TerrariaTextCleaner.stripTags("[url=https://x]Link[/url] [img]https://a/b.png[/img] [*] Item")
