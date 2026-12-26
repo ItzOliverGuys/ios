@@ -92,7 +92,7 @@ internal fun FilesTab(state: AppState) {
     val server = state.filesServerId?.let { id -> state.servers.firstOrNull { it.id == id } }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         if (server == null) {
-            ScreenHeader(title = stringResource(Res.string.nav_files), subtitle = stringResource(Res.string.platform_files_root))
+            ScreenHeader(title = stringResource(Res.string.nav_files), subtitle = stringResource(Res.string.platform_files_root), pixelIcon = Res.drawable.pixel_files)
             Spacer(Modifier.height(12.dp))
             if (state.servers.isEmpty()) {
                 EmptyState(

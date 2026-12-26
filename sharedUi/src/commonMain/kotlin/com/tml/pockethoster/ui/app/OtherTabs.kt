@@ -75,6 +75,9 @@ import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.GlassAccentPreset
+import com.tml.pockethoster.ui.components.WorldBanner
+import com.tml.pockethoster.ui.components.WorldCover
 import org.jetbrains.compose.resources.stringResource
 
 private val DangerRed = Color(0xFFE5484D)
@@ -86,6 +89,7 @@ internal fun ModsTab(platform: AppPlatform) {
         ScreenHeader(
             title = stringResource(Res.string.nav_mods),
             subtitle = stringResource(Res.string.platform_not_available, platform.displayName),
+            pixelIcon = Res.drawable.pixel_mods,
         )
         Spacer(Modifier.height(16.dp))
         if (!platform.tModLoaderSupported) {
@@ -107,7 +111,16 @@ internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppe
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { ScreenHeader(title = stringResource(Res.string.settings_title), subtitle = stringResource(Res.string.settings_subtitle)) }
+        item {
+            ScreenHeader(
+                title = stringResource(Res.string.settings_title),
+                subtitle = stringResource(Res.string.settings_subtitle),
+                pixelIcon = Res.drawable.pixel_settings,
+            )
+        }
+        if (appearance.style == AppThemeStyle.PIXEL) {
+            item { WorldBanner(appearance.style.label, "${appearance.mode.label}  ·  ${appearance.accent.label}", WorldCover.BLOSSOM) }
+        }
         item {
             SettingsCard(Icons.Outlined.Palette, stringResource(Res.string.platform_appearance)) {
                 Text(stringResource(Res.string.platform_theme_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -121,6 +134,20 @@ internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppe
                     AppThemeStyle.entries.forEach { style ->
                         FilterChip(selected = appearance.style == style, onClick = { onAppearanceChange(appearance.copy(style = style)) }, label = { Text(style.label) })
                     }
+                }
+                Text("Accent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassAccentPreset.entries.forEach { accent ->
+                        FilterChip(selected = appearance.accent == accent, onClick = { onAppearanceChange(appearance.copy(accent = accent)) }, label = { Text(accent.label) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.pixel_motion), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text(stringResource(Res.string.pixel_motion_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = appearance.animatedWorlds, onCheckedChange = { onAppearanceChange(appearance.copy(animatedWorlds = it)) })
                 }
             }
         }
@@ -141,6 +168,7 @@ internal fun ProfileTab(state: AppState, appearance: AppAppearanceConfig, onAppe
                 enabled = false,
             )
         }
+        item { CommunityCard() }
     }
 }
 

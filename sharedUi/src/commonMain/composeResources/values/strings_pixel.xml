@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pixel Worlds look (world covers, dashboard card, world navigation), as in the Android app. -->
+<resources>
+    <string name="pixel_motion">Animated worlds</string>
+    <string name="pixel_motion_hint">Play cover GIFs and dashboard transitions</string>
+    <string name="world_cover">World cover</string>
+    <string name="cover_grove">Moonlit Grove</string>
+    <string name="cover_cinder">Ember Hollow</string>
+    <string name="cover_frost">Frostpeak</string>
+    <string name="cover_harbor">Starlight Harbor</string>
+    <string name="cover_dunes">Sunfire Dunes</string>
+    <string name="cover_shrine">Jade Shrine</string>
+    <string name="cover_spores">Glowcap Cavern</string>
+    <string name="cover_reef">Prism Reef</string>
+    <string name="cover_sky">Sky Gardens</string>
+    <string name="cover_mill">Breezy Meadow</string>
+    <string name="cover_eclipse">Eclipse Spires</string>
+    <string name="cover_blossom">Cherry Lagoon</string>
+    <string name="other_servers">Other servers</string>
+    <string name="sort_recent">Recent</string>
+    <string name="sort_title">Name</string>
+    <string name="sort_type">Type</string>
+    <string name="dashboard_shared">Shared</string>
+    <string name="dashboard_hosted_by">Hosted by @%1$s</string>
+    <string name="dashboard_players">Players</string>
+    <string name="dashboard_memory">RAM</string>
+    <string name="dashboard_uptime">Uptime</string>
+    <string name="dashboard_world">World</string>
+    <string name="dashboard_limits">RAM limit</string>
+    <string name="dashboard_auto">Auto</string>
+    <string name="dashboard_lan">LAN</string>
+    <string name="dashboard_public">Public IP</string>
+    <string name="dashboard_start">Start server</string>
+    <string name="dashboard_mods">%1$d mods</string>
+    <string name="dashboard_welcome">Your first server</string>
+    <string name="dashboard_welcome_hint">Create a Terraria or tModLoader server, then invite your friends to play.</string>
+    <string name="action_create_first_server">Create server</string>
+</resources>

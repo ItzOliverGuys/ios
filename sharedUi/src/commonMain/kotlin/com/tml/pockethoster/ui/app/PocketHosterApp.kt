@@ -41,10 +41,14 @@ import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
 import com.tml.pockethoster.ui.components.GridBackground
 import com.tml.pockethoster.ui.components.LocalHasRootBackdrop
+import com.tml.pockethoster.ui.components.WorldCovers
 import com.tml.pockethoster.ui.navigation.FloatingBottomNav
 import com.tml.pockethoster.ui.navigation.MainTab
+import com.tml.pockethoster.ui.navigation.WorldNavigation
 import com.tml.pockethoster.ui.res.*
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
+import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.AppearanceStore
 import com.tml.pockethoster.ui.theme.TMLPocketHosterTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,12 +63,37 @@ import org.jetbrains.compose.resources.stringResource
  */
 @Composable
 fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = Modifier) {
-    var appearance by remember { mutableStateOf(AppAppearanceConfig()) }
+    // Saved on the device; a fresh install starts in Pixel Worlds (dark, mint), as on Android.
+    var appearance by remember { mutableStateOf(AppearanceStore.load()) }
     TMLPocketHosterTheme(appearance = appearance) {
         val state = remember(engine, platform) { AppState(engine, platform) }
         val engineState by engine.state.collectAsState(engine.currentState)
         val engineLines by engine.console.collectAsState(emptyList())
-        val runStatus = engineState.toRunStatus()
+        val runStatus = engineState.toRunStatus().copy(
+            onlinePlayers = state.onlinePlayers.size,
+            onlinePlayerNames = state.onlinePlayers.toList(),
+        )
+
+        // Uptime and online players for Home's dashboard card (the engine reports neither).
+        LaunchedEffect(engineState.runState, engineState.serverId) {
+            when (engineState.runState) {
+                EngineRunState.RUNNING -> if (state.runningSince == null) state.runningSince = kotlin.time.TimeSource.Monotonic.markNow()
+                EngineRunState.STARTING -> {
+                    state.runningSince = null
+                    state.resetPlayers(engineLines)
+                }
+                EngineRunState.STOPPED, EngineRunState.ERROR -> {
+                    state.runningSince = null
+                    state.resetPlayers(engineLines)
+                }
+                EngineRunState.STOPPING -> Unit
+            }
+        }
+        LaunchedEffect(engineLines) {
+            if (engineState.runState == EngineRunState.RUNNING || engineState.runState == EngineRunState.STARTING) {
+                state.trackPlayers(engineLines, engineState.serverId)
+            }
+        }
 
         // Restart = stop, then start again once the engine reports the server stopped.
         LaunchedEffect(engineState.runState, state.pendingRestartId) {
@@ -165,7 +194,15 @@ fun PocketHosterApp(engine: Engine, platform: AppPlatform, modifier: Modifier = 
                             }
                         },
                     )
-                    else -> MainTabs(state = state, runStatus = runStatus, appearance = appearance, onAppearanceChange = { appearance = it })
+                    else -> MainTabs(
+                        state = state,
+                        runStatus = runStatus,
+                        appearance = appearance,
+                        onAppearanceChange = {
+                            appearance = it
+                            AppearanceStore.save(it)
+                        },
+                    )
                 }
                 state.deleteServerId?.let { id ->
                     state.servers.firstOrNull { it.id == id }?.let { server ->
@@ -204,16 +241,25 @@ private fun MainTabs(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         bottomBar = {
-            FloatingBottomNav(
-                selectedTab = state.selectedTab,
-                onSelect = { tab ->
-                    if (tab != state.selectedTab) {
-                        focusManager.clearFocus()
-                        state.selectedTab = tab
-                    }
-                },
-                onCreate = { state.showCreate = true },
-            )
+            val select = { tab: MainTab ->
+                if (tab != state.selectedTab) {
+                    focusManager.clearFocus()
+                    state.selectedTab = tab
+                }
+            }
+            if (appearance.style == AppThemeStyle.PIXEL) {
+                WorldNavigation(
+                    selectedTab = state.selectedTab,
+                    onCreate = { state.showCreate = true },
+                    onSelect = select,
+                )
+            } else {
+                FloatingBottomNav(
+                    selectedTab = state.selectedTab,
+                    onSelect = select,
+                    onCreate = { state.showCreate = true },
+                )
+            }
         },
     ) { innerPadding ->
         Box(
@@ -300,6 +346,7 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
             return
         }
         servers.removeAll { it.id == id }
+        WorldCovers.save(id, null)
         if (filesServerId == id) {
             filesServerId = null
             filesPath = emptyList()
@@ -351,6 +398,33 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         )
     }
 
+    /** When the running server reached RUNNING (Home's uptime); null while it isn't running. */
+    var runningSince by mutableStateOf<kotlin.time.TimeMark?>(null)
+
+    /** Players online on the running server, from its console's join and leave lines. */
+    val onlinePlayers = mutableStateListOf<String>()
+    /** The newest console line already read for [onlinePlayers]. */
+    private var lastPlayerLine: EngineConsoleLine? = null
+
+    /** Forgets the players (a new run starts or the server stopped); [lines] so far are not read again. */
+    fun resetPlayers(lines: List<EngineConsoleLine>) {
+        onlinePlayers.clear()
+        lastPlayerLine = lines.lastOrNull()
+    }
+
+    /** Reads the console lines after the last one read; joins and leaves of [serverId] update [onlinePlayers]. */
+    fun trackPlayers(lines: List<EngineConsoleLine>, serverId: String?) {
+        if (lines.isEmpty()) return
+        val last = lastPlayerLine
+        val from = if (last == null) 0 else lines.indexOfLast { it === last } + 1
+        for (i in from until lines.size) {
+            val line = lines[i]
+            if (line.scope != null && line.scope != serverId) continue
+            PlayerPresence.apply(line.text, onlinePlayers)
+        }
+        lastPlayerLine = lines.last()
+    }
+
     /** The server last started from the app (the watchdog restarts this one after a crash). */
     var lastStartedId by mutableStateOf<String?>(null)
     /** Set when a server started without a world: restart it once after World generation (option). */
@@ -399,6 +473,31 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         val result = engine.sendCommand(command)
         if (result !is EngineResult.Accepted) lastMessage = result.text()
         return result is EngineResult.Accepted
+    }
+}
+
+/** Player joins and leaves in Terraria and tModLoader console lines (as Android's PlayerPresenceTracker). */
+internal object PlayerPresence {
+    private val ansi = Regex("""\u001B\[[0-9;]*[A-Za-z]""")
+    private val leadingPrefix = Regex("""^(?:\[\d{2}:\d{2}:\d{2}(?:\.\d+)?]\s*|\[[^\]]+]\s*|:\s*)+""")
+    private val join = Regex("""^(.+?)\s+has joined\.?$""")
+    private val leave = Regex("""^(.+?)\s+has left\.?$""")
+
+    fun clean(raw: String): String = leadingPrefix.replace(ansi.replace(raw, "").trim().trimStart('\uFEFF'), "").trim()
+
+    fun apply(raw: String, players: MutableList<String>) {
+        val line = clean(raw)
+        if (line.isEmpty()) return
+        if (line.equals("No players connected.", ignoreCase = true)) {
+            players.clear()
+            return
+        }
+        join.matchEntire(line)?.let { m ->
+            val name = m.groupValues[1].trim()
+            if (name.isNotEmpty() && name.length <= 40 && name !in players) players.add(name)
+            return
+        }
+        leave.matchEntire(line)?.let { m -> players.remove(m.groupValues[1].trim()) }
     }
 }
 

@@ -103,7 +103,14 @@ import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.storage.ServerStorageLayout
+import com.tml.pockethoster.ui.components.CoverSetting
 import com.tml.pockethoster.ui.components.ServerConfigEditor
+import com.tml.pockethoster.ui.components.PixelSectionLabel
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.WorldCovers
+import com.tml.pockethoster.ui.components.rememberCover
+import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.LocalAppAppearance
 import com.tml.pockethoster.ui.components.ServerInitialsTile
 import com.tml.pockethoster.ui.model.ServerSettingsLayout
 import com.tml.pockethoster.ui.model.SettingsGroup
@@ -256,6 +263,7 @@ private fun SettingsOverview(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ServerHeaderCard(server, onClick = { onOpen(SettingsPage.SERVER) })
+            CoverSetting(rememberCover(server.id)) { WorldCovers.save(server.id, it) }
             ServerSettingsLayout.sections(server.software).forEach { section ->
                 SettingsSectionCard(section.group.title()) {
                     section.rows.forEachIndexed { index, row ->
@@ -359,14 +367,18 @@ private fun HeaderStat(label: String, value: String, modifier: Modifier) {
 @Composable
 private fun SettingsSectionCard(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.labelMedium,
-            letterSpacing = 1.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+        if (LocalAppAppearance.current.style == AppThemeStyle.PIXEL) {
+            PixelSectionLabel(title, Modifier.padding(start = 4.dp))
+        } else {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelMedium,
+                letterSpacing = 1.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -407,7 +419,11 @@ private fun SettingsTopBar(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (LocalAppAppearance.current.style == AppThemeStyle.PIXEL) {
+            ToolHeading(title, Res.drawable.pixel_settings, Modifier.weight(1f))
+        } else {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
