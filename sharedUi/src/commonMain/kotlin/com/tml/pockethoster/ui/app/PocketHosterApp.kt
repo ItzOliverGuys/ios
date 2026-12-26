@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tml.pockethoster.domain.DependencyReport
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.ServerSoftware
 import com.tml.pockethoster.engine.AppErrors
@@ -138,6 +139,10 @@ fun PocketHosterApp(
         val engineState by engine.state.collectAsState(engine.currentState)
         val engineLines by engine.console.collectAsState(emptyList())
         val runStatus = engineState.toRunStatus()
+
+        LaunchedEffect(state.servers.size, state.showCloudSync, engineState.runState) {
+            state.refreshSyncBadges()
+        }
 
         LaunchedEffect(engineState.runState, state.pendingRestartId) {
             val id = state.pendingRestartId ?: return@LaunchedEffect
@@ -276,6 +281,33 @@ fun PocketHosterApp(
                     }
                 }
 
+                state.missingDepsPrompt?.let { (srv, report) ->
+                    MissingDependenciesDialog(
+                        serverName = srv.name,
+                        report = report,
+                        onEnableDisabled = {
+                            val err = platform.enableMods(srv, report.enableable)
+                            state.missingDepsPrompt = null
+                            if (err != null) {
+                                state.storageError = err
+                            } else {
+                                state.filesRevision++
+                                state.start(srv, skipDependencyCheck = true)
+                            }
+                        },
+                        onOpenMods = {
+                            state.missingDepsPrompt = null
+                            state.consoleServerId = null
+                            state.showCloudSync = false
+                            state.selectedTab = MainTab.Mods
+                        },
+                        onStartAnyway = {
+                            state.missingDepsPrompt = null
+                            state.start(srv, skipDependencyCheck = true)
+                        },
+                        onDismiss = { state.missingDepsPrompt = null },
+                    )
+                }
                 state.deleteServerId?.let { id ->
                     state.servers.firstOrNull { it.id == id }?.let { server ->
                         DeleteServerConfirm(
@@ -588,17 +620,26 @@ private fun MainTabsMobile(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         bottomBar = {
-            FloatingBottomNav(
-                selectedTab = state.selectedTab,
-                onSelect = { tab ->
-                    if (tab != state.selectedTab || state.showCloudSync) {
-                        focusManager.clearFocus()
-                        state.showCloudSync = false
-                        state.selectedTab = tab
-                    }
-                },
-                onCreate = { state.showCreate = true },
-            )
+            val selectTab: (MainTab) -> Unit = { tab ->
+                if (tab != state.selectedTab || state.showCloudSync) {
+                    focusManager.clearFocus()
+                    state.showCloudSync = false
+                    state.selectedTab = tab
+                }
+            }
+            if (appearance.style == AppThemeStyle.PIXEL) {
+                WorldBottomNav(
+                    selectedTab = state.selectedTab,
+                    onCreate = { state.showCreate = true },
+                    onSelect = selectTab,
+                )
+            } else {
+                FloatingBottomNav(
+                    selectedTab = state.selectedTab,
+                    onSelect = selectTab,
+                    onCreate = { state.showCreate = true },
+                )
+            }
         },
     ) { innerPadding ->
         Box(
@@ -703,6 +744,15 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
     var createdNotice by mutableStateOf<Pair<String, String>?>(null)
     var pendingRestartId by mutableStateOf<String?>(null)
     var lastMessage by mutableStateOf<String?>(null)
+    var missingDepsPrompt by mutableStateOf<Pair<ServerConfig, DependencyReport>?>(null)
+    var syncBadges by mutableStateOf<Map<String, HomeSyncBadge>>(platform.loadHomeSyncBadges())
+
+    fun refreshSyncBadges() {
+        syncBadges = platform.loadHomeSyncBadges()
+        platform.refreshHomeSyncBadges { latest ->
+            onMain { syncBadges = latest }
+        }
+    }
 
     val installing = mutableStateMapOf<String, InstallProgress?>()
     val installErrors = mutableStateMapOf<String, String>()
@@ -788,8 +838,15 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
         install(version)
     }
 
-    fun start(server: ServerConfig) {
+    fun start(server: ServerConfig, skipDependencyCheck: Boolean = false) {
         if (createdNotice?.first == server.id) createdNotice = null
+        if (!skipDependencyCheck && server.software == ServerSoftware.TMODLOADER) {
+            val report = platform.checkModDependencies(server)
+            if (report.hasMissing) {
+                missingDepsPrompt = server to report
+                return
+            }
+        }
         val hasWorld = platform.worldFileExists(server)
         if (hasWorld && server.automation.autoSnapshotOnStart && platform.worldSnapshotsSupported) {
             platform.createWorldSnapshot(server, automatic = true)?.let { automationNote = "Pre-start backup failed: $it" }

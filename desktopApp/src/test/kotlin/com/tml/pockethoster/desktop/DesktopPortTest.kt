@@ -12,6 +12,11 @@ import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.app.TerrariaWorldNameGenerator
 import com.tml.pockethoster.ui.app.TextFileResult
+import com.tml.pockethoster.desktop.sync.ServerSyncLink
+import com.tml.pockethoster.desktop.sync.SyncStore
+import com.tml.pockethoster.ui.app.SharedSyntaxHighlighter
+import com.tml.pockethoster.ui.app.SharedTextEditHistory
+import com.tml.pockethoster.ui.app.SyntaxLanguage
 import com.tml.pockethoster.ui.app.WorldCoverId
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
@@ -238,6 +243,43 @@ class DesktopPortTest {
         assertNull(platform.deleteServer(server.id))
         assertTrue(platform.loadServers().isEmpty())
         assertNotNull(platform.lanEndpoint(7777))
+    }
+
+    @Test
+    fun zipCreateExtractSyntaxHighlightUndoRedoAndSyncIntervalsWork() {
+        val root = tempFolder.newFolder("parity")
+        val paths = DesktopPaths(root, DesktopOs.LINUX, DesktopArch.X64).apply { ensureBaseDirs() }
+        val platform = DesktopAppPlatform(paths)
+        val server = sampleServer(memoryLimitMb = 1536)
+        assertNull(platform.saveServer(server))
+
+        // ZIP creation & extraction inside confined server directory
+        assertNull(platform.createTextFile(server.id, emptyList(), "a.txt"))
+        assertNull(platform.writeTextFile(server.id, listOf("a.txt"), "hello-zip"))
+        assertNull(platform.createZipArchive(server.id, emptyList(), listOf("a.txt"), "bundle.zip"))
+        assertNull(platform.deleteItem(server.id, listOf("a.txt")))
+        assertNull(platform.extractZipArchive(server.id, listOf("bundle.zip")))
+        val extracted = platform.readTextFile(server.id, listOf("a.txt"))
+        assertTrue(extracted is TextFileResult.Text && extracted.text == "hello-zip")
+
+        // Syntax highlighting & Undo/Redo history
+        assertEquals(SyntaxLanguage.KeyValue, SharedSyntaxHighlighter.languageFor("serverconfig.txt"))
+        assertEquals(SyntaxLanguage.Json, SharedSyntaxHighlighter.languageFor("CalamityMod_Config.json"))
+        assertTrue(SharedSyntaxHighlighter.tokenize("port=7777\n# comment", SyntaxLanguage.KeyValue).isNotEmpty())
+        assertTrue(SharedSyntaxHighlighter.tokenize("{\"enabled\": true}", SyntaxLanguage.Json).isNotEmpty())
+
+        val hist = SharedTextEditHistory("v1")
+        hist.record("v2", 2_000L)
+        hist.record("v3", 4_000L)
+        assertEquals("v2", hist.undo())
+        assertEquals("v1", hist.undo())
+        assertEquals("v2", hist.redo())
+
+        // SyncStore interval persistence
+        val syncStore = SyncStore(paths.syncRootDir)
+        syncStore.saveLink(ServerSyncLink(serverId = server.id, groupId = "g1", groupName = "Friends", syncIntervalMinutes = 15))
+        assertEquals(15, syncStore.getLinkForServer(server.id)?.syncIntervalMinutes)
+        assertEquals("Friends", platform.loadHomeSyncBadges()[server.id]?.groupName)
     }
 
     private fun sampleServer(memoryLimitMb: Int?): ServerConfig = ServerConfig(

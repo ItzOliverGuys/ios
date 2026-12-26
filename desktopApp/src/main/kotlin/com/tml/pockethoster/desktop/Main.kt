@@ -20,6 +20,7 @@ import com.tml.pockethoster.desktop.mods.DesktopImageCache
 import com.tml.pockethoster.desktop.mods.DesktopModsTab
 import com.tml.pockethoster.desktop.mods.DesktopWorkshopBridge
 import com.tml.pockethoster.desktop.sync.DesktopCloudSyncTab
+import com.tml.pockethoster.desktop.sync.DesktopSyncCoordinator
 import com.tml.pockethoster.engine.EngineRunState
 import com.tml.pockethoster.ui.app.PocketHosterApp
 import com.tml.pockethoster.ui.res.Res
@@ -30,6 +31,7 @@ fun main() {
     val paths = DesktopPaths.default().apply { ensureBaseDirs() }
     val installers = DesktopInstallers(paths)
     val workshop = DesktopWorkshopBridge(paths, installers)
+    val syncCoordinator = DesktopSyncCoordinator(paths = paths, workshop = workshop)
     val engine = DesktopEngine(
         paths = paths,
         installers = installers,
@@ -39,8 +41,9 @@ fun main() {
             workshop.shutdown()
             System.gc()
         },
+        syncCoordinator = syncCoordinator,
     )
-    val platform = DesktopAppPlatform(paths)
+    val platform = DesktopAppPlatform(paths = paths, syncCoordinator = syncCoordinator)
     val appearanceStore = DesktopAppearanceStore(paths.appearanceFile)
     val worldCoverStore = DesktopWorldCoverStore(paths.worldCoversFile)
 
@@ -165,6 +168,7 @@ fun main() {
                         workshop = hostWorkshop,
                         servers = servers,
                         onServersChanged = reloadServers,
+                        coordinator = syncCoordinator,
                     )
                 },
             )

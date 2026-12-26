@@ -1,8 +1,10 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalTime::class)
 
 package com.tml.pockethoster.ui.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,51 +16,46 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.ClearAll
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,7 +75,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,27 +83,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tml.pockethoster.domain.ServerConfig
-import com.tml.pockethoster.engine.AppErrors
 import com.tml.pockethoster.service.ConsoleLine
 import com.tml.pockethoster.service.ServerRunState
 import com.tml.pockethoster.service.ServerRunStatus
-import com.tml.pockethoster.service.TunnelState
-import com.tml.pockethoster.ui.components.ServerRunButtons
+import com.tml.pockethoster.ui.components.RunControls
 import com.tml.pockethoster.ui.res.*
+import com.tml.pockethoster.ui.theme.AppThemeStyle
+import com.tml.pockethoster.ui.theme.LocalAppAppearance
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
-private val QuickCommands = listOf("playing", "save", "dawn", "dusk", "noon", "midnight", "version", "help", "exit")
-private const val APP_PREFIX = "[app]"
-private val ConsoleDangerRed = Color(0xFFE5484D)
-private val ConsoleAmber = Color(0xFFEAB308)
+private val ConsoleBg = Color(0xFF060A09)
+private val ConsoleBorder = Color(0xFF1F2B24)
+private val ConsoleError = Color(0xFFF87171)
+private val ConsoleCommand = Color(0xFFB4F04A)
+private val ConsoleHoster = Color(0xFF60A5FA)
+private val ConsoleText = Color(0xFFE2EAE0)
+private val ConsoleDim = Color(0xFF7A8C78)
+private val DangerRed = Color(0xFFE5484D)
 
-private fun sanitizeConsoleArg(value: String): String =
-    value.filterNot { it.isISOControl() }.trim()
+private val QUICK_COMMANDS = listOf("playing", "save", "dawn", "dusk", "noon", "midnight", "version", "help", "exit")
 
-@OptIn(ExperimentalTime::class)
 @Composable
 internal fun EngineConsoleScreen(
     server: ServerConfig,
@@ -115,672 +114,476 @@ internal fun EngineConsoleScreen(
     lines: List<ConsoleLine>,
     onBack: () -> Unit,
 ) {
-    val wide = LocalIsWideLayout.current
     val clipboard = LocalClipboardManager.current
+    val pixel = LocalAppAppearance.current.style == AppThemeStyle.PIXEL
     val isThisServerActive = runStatus.activeServerId == server.id
     val isThisServerBusy = isThisServerActive && runStatus.state in ACTIVE_RUN_STATES
-    val canAcceptInput = isThisServerActive && (runStatus.state == ServerRunState.RUNNING || runStatus.state == ServerRunState.STARTING)
     val anyOtherRunning = runStatus.activeServerId != null && !isThisServerActive && runStatus.state in ACTIVE_RUN_STATES
-    val installed = state.isInstalled(installKey(server))
+    val runState = if (isThisServerActive) runStatus.state else ServerRunState.STOPPED
+    val controls = RunControls.of(runState, isThisServer = true)
 
     var commandText by remember(server.id) { mutableStateOf("") }
-    val commandHistory = remember(server.id) { mutableStateListOf<String>() }
-    var historyCursor by remember(server.id) { mutableIntStateOf(-1) }
     var localLines by remember(server.id) { mutableStateOf<List<ConsoleLine>>(emptyList()) }
-    var showPlayersDialog by remember { mutableStateOf(false) }
-    var showTunnelErrorDialog by remember { mutableStateOf(false) }
+    var clearedCount by remember(server.id) { mutableIntStateOf(0) }
+    var showSearch by remember(server.id) { mutableStateOf(false) }
+    var filterQuery by remember(server.id) { mutableStateOf("") }
+    var errorsOnly by remember(server.id) { mutableStateOf(false) }
+    var showPlayersDialog by remember(server.id) { mutableStateOf(false) }
+    var copiedNotice by remember { mutableStateOf(false) }
 
-    val displayLines = lines + localLines
+    val commandHistory = remember(server.id) { mutableStateListOf<String>() }
+    var historyIndex by remember(server.id) { mutableIntStateOf(-1) }
+
+    val rawLines = remember(lines, localLines, clearedCount) {
+        val combined = lines + localLines
+        if (clearedCount in 1..combined.size) combined.drop(clearedCount) else combined
+    }
+    val displayLines = remember(rawLines, filterQuery, errorsOnly) {
+        val q = filterQuery.trim().lowercase()
+        rawLines.filter { entry ->
+            val errOk = !errorsOnly || entry.isError
+            val qOk = q.isEmpty() || entry.text.lowercase().contains(q)
+            errOk && qOk
+        }
+    }
+
     val listState = rememberLazyListState()
-
-    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    LaunchedEffect(imeOpen) {
-        AppErrors.guard("Console scroll") {
-            if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
+    LaunchedEffect(displayLines.size, displayLines.lastOrNull()?.text) {
+        if (displayLines.isNotEmpty() && !showSearch) {
+            runCatching { listState.scrollToItem(displayLines.lastIndex) }
         }
     }
-    LaunchedEffect(displayLines.size, displayLines.lastOrNull()) {
-        AppErrors.guard("Console scroll") {
-            if (displayLines.isNotEmpty() && !listState.isScrollInProgress) {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                if (displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8) {
-                    listState.scrollToItem(displayLines.lastIndex)
-                }
+    LaunchedEffect(copiedNotice) {
+        if (copiedNotice) {
+            delay(1_500L)
+            copiedNotice = false
+        }
+    }
+
+    var nowMs by remember(runStatus.startedAtMillis) { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
+    LaunchedEffect(isThisServerActive, runState) {
+        if (isThisServerActive && runState == ServerRunState.RUNNING) {
+            while (true) {
+                nowMs = Clock.System.now().toEpochMilliseconds()
+                delay(15_000L)
             }
         }
     }
 
-    fun appMessage(text: String) {
-        localLines = localLines + ConsoleLine("", "$APP_PREFIX $text")
+    fun appMessage(msg: String) {
+        localLines = (localLines + ConsoleLine("--:--:--", "[Pocket Hoster] $msg", isError = false)).takeLast(120)
     }
 
-    fun dispatchCommand(rawInput: String = commandText) {
-        val trimmed = rawInput.trim()
+    fun submitCommand(cmd: String = commandText) {
+        val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return
-        if (rawInput == commandText) commandText = ""
-        if (commandHistory.lastOrNull() != trimmed) {
-            commandHistory.add(trimmed)
-            if (commandHistory.size > 50) commandHistory.removeAt(0)
+        if (commandHistory.firstOrNull() != trimmed) {
+            commandHistory.add(0, trimmed)
+            if (commandHistory.size > 50) commandHistory.removeLast()
         }
-        historyCursor = -1
-        when {
-            trimmed.equals("restart", ignoreCase = true) && isThisServerActive && runStatus.state == ServerRunState.RUNNING -> {
-                state.restart(server)
+        historyIndex = -1
+        commandText = ""
+        if (isThisServerActive && runState == ServerRunState.RUNNING) {
+            if (!state.send(trimmed)) {
+                state.lastMessage?.let(::appMessage)
             }
-            canAcceptInput -> {
-                if (!state.send(trimmed)) state.lastMessage?.let(::appMessage)
-            }
-            trimmed.equals("start", ignoreCase = true) && !isThisServerBusy -> {
-                if (anyOtherRunning) appMessage("Another server is running. Stop it first.") else state.start(server)
-            }
-            else -> appMessage("The server is not running. Type start or press Start.")
+        } else {
+            appMessage("Start the server first before sending commands.")
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            modifier = Modifier
-                .then(if (wide) Modifier.fillMaxSize() else Modifier.widthIn(max = 680.dp).fillMaxSize())
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        server.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = runStatus.statusDetail?.takeIf { isThisServerActive } ?: stringResource(Res.string.console_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isThisServerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (state.platform.worldSnapshotsSupported) {
-                    IconButton(
-                        onClick = {
-                            if (canAcceptInput) state.send("save")
-                            val err = state.platform.createWorldSnapshot(server, automatic = false)
-                            appMessage(err ?: "World snapshot saved.")
-                        },
-                    ) {
-                        Icon(Icons.Outlined.Backup, contentDescription = "Take world snapshot", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                IconButton(onClick = { state.detailsServerId = server.id }) {
-                    Icon(Icons.Outlined.Settings, contentDescription = "Server Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (installed) {
-                ServerRunButtons(
-                    state = runStatus.state,
-                    isThisServer = isThisServerActive,
-                    startEnabled = !anyOtherRunning,
-                    onStart = { state.start(server) },
-                    onStop = { state.stop() },
-                    onRestart = { state.restart(server) },
-                    onForceStop = { state.forceStop() },
-                    forceStopAvailable = state.platform.forceStopSupported,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                InstallCard(state, installKey(server).orEmpty())
-            }
-
-            if (isThisServerActive && (runStatus.state == ServerRunState.RUNNING || runStatus.state == ServerRunState.STARTING)) {
-                var nowMs by remember(runStatus.startedAtMillis) {
-                    mutableLongStateOf(Clock.System.now().toEpochMilliseconds())
-                }
-                LaunchedEffect(runStatus.startedAtMillis, runStatus.state) {
-                    while (true) {
-                        nowMs = Clock.System.now().toEpochMilliseconds()
-                        delay(5_000L)
-                    }
-                }
-                val ramLabel = if (runStatus.rssBytes > 0L) {
-                    val used = formatRamShort(runStatus.rssBytes)
-                    val cap = if (runStatus.memoryLimitMb > 0) " / ${memoryLabel(runStatus.memoryLimitMb)}" else ""
-                    "$used$cap"
-                } else {
-                    "Measuring…"
-                }
-                val uptimeSecs = ((nowMs - runStatus.startedAtMillis) / 1000L).coerceAtLeast(0L)
-                val uptimeLabel = when {
-                    runStatus.startedAtMillis <= 0L -> "0s"
-                    uptimeSecs < 60 -> "${uptimeSecs}s"
-                    uptimeSecs < 3600 -> "${uptimeSecs / 60}m ${uptimeSecs % 60}s"
-                    else -> "${uptimeSecs / 3600}h ${(uptimeSecs % 3600) / 60}m"
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    onClick = { if (runStatus.state == ServerRunState.RUNNING) showPlayersDialog = true },
-                    enabled = runStatus.state == ServerRunState.RUNNING,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        if (runStatus.onlinePlayers > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Outlined.Memory, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text(ramLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Icon(Icons.Outlined.People, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                        val playerSummary = if (runStatus.onlinePlayerNames.isNotEmpty()) {
-                            "${runStatus.onlinePlayers}/${server.world.maxPlayers} (${runStatus.onlinePlayerNames.take(3).joinToString()}) · Manage"
-                        } else {
-                            "${runStatus.onlinePlayers}/${server.world.maxPlayers} players · Manage"
-                        }
-                        Text(
-                            text = playerSummary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(uptimeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            val publicEndpoint = if (isThisServerActive && runStatus.publicAddress != null) {
-                runStatus.publicAddress
-            } else {
-                server.publicIp.takeIf { it.enabled }?.publicEndpoint()
-            }
-            if (publicEndpoint != null) {
-                val isTunnelErr = isThisServerActive && runStatus.tunnelState == TunnelState.ERROR
-                val tunnelColor = when {
-                    !isThisServerActive -> MaterialTheme.colorScheme.onSurfaceVariant
-                    runStatus.tunnelState == TunnelState.CONNECTED -> MaterialTheme.colorScheme.primary
-                    isTunnelErr -> MaterialTheme.colorScheme.error
-                    else -> ConsoleAmber
-                }
-                val tunnelLabel = when {
-                    !isThisServerActive -> "Public IP configured: $publicEndpoint"
-                    runStatus.tunnelState == TunnelState.CONNECTED -> "Public IP live: $publicEndpoint (click to copy)"
-                    isTunnelErr -> "Tunnel error · Click for details"
-                    runStatus.tunnelState == TunnelState.CONNECTING -> "Connecting Public IP ($publicEndpoint)…"
-                    else -> "Public IP: $publicEndpoint"
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    onClick = {
-                        if (isTunnelErr) {
-                            showTunnelErrorDialog = true
-                        } else {
-                            clipboard.setText(AnnotatedString(publicEndpoint))
-                            appMessage("Copied Public IP: $publicEndpoint")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isTunnelErr) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, tunnelColor.copy(alpha = 0.45f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = if (isTunnelErr) Icons.Outlined.ErrorOutline else Icons.Outlined.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = tunnelColor,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = tunnelLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tunnelColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!isTunnelErr) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy IP", modifier = Modifier.size(14.dp), tint = tunnelColor)
-                        }
-                    }
-                }
-            }
-
-            state.automationNote?.takeIf { state.lastStartedId == server.id }?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (isThisServerActive) "● Live Terminal" else stringResource(Res.string.console_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isThisServerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = {
-                        clipboard.setText(
-                            AnnotatedString(displayLines.joinToString("\n") { if (it.timestamp.isNotEmpty()) "[${it.timestamp}] ${it.text}" else it.text }),
-                        )
-                        appMessage("Copied ${displayLines.size} log line(s) to clipboard.")
-                    },
-                    enabled = displayLines.isNotEmpty(),
-                ) {
-                    Icon(
-                        Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(Res.string.console_copy),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (displayLines.isNotEmpty()) 1f else 0.38f),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF0A0E0A),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                if (displayLines.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (isThisServerBusy) {
-                                stringResource(Res.string.platform_waiting_output, server.name)
-                            } else {
-                                stringResource(Res.string.platform_no_output, server.name)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8EA184),
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                } else {
-                    SelectionContainer {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            items(displayLines) { line ->
-                                val textColor = when {
-                                    line.isError -> Color(0xFFFF8A80)
-                                    line.text.startsWith("> ") -> Color(0xFFB4F04A)
-                                    line.text.startsWith(APP_PREFIX) || line.text.startsWith("[Pocket Hoster]") -> Color(0xFF80D8FF)
-                                    line.text.startsWith("[frpc]") -> Color(0xFF9CCC65)
-                                    line.text.startsWith("[bootstrap]") -> Color(0xFFB0BEC5)
-                                    line.text.startsWith("[mono") || line.text.startsWith("[tph-mono]") -> Color(0xFFFFCC80)
-                                    else -> Color(0xFFE3ECE0)
-                                }
-                                Text(
-                                    text = if (line.timestamp.isNotEmpty()) "[${line.timestamp}] ${line.text}" else line.text,
-                                    color = textColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                QuickCommands.forEach { cmd ->
-                    AssistChip(
-                        onClick = { dispatchCommand(cmd) },
-                        enabled = canAcceptInput,
-                        label = { Text(cmd, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium) },
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = commandText,
-                    onValueChange = { commandText = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .onPreviewKeyEvent { ev ->
-                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (ev.key) {
-                                Key.Enter, Key.NumPadEnter -> {
-                                    dispatchCommand()
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    if (commandHistory.isEmpty()) return@onPreviewKeyEvent false
-                                    historyCursor = if (historyCursor < 0) {
-                                        commandHistory.lastIndex
-                                    } else {
-                                        (historyCursor - 1).coerceAtLeast(0)
-                                    }
-                                    commandText = commandHistory[historyCursor]
-                                    true
-                                }
-                                Key.DirectionDown -> {
-                                    if (commandHistory.isEmpty() || historyCursor < 0) return@onPreviewKeyEvent false
-                                    if (historyCursor >= commandHistory.lastIndex) {
-                                        historyCursor = -1
-                                        commandText = ""
-                                    } else {
-                                        historyCursor++
-                                        commandText = commandHistory[historyCursor]
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text("Type command and press Enter (e.g. help, playing, save, dawn)…", style = MaterialTheme.typography.bodySmall) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = { dispatchCommand() },
-                        onDone = { dispatchCommand() },
-                    ),
-                )
-                Button(
-                    onClick = { dispatchCommand() },
-                    enabled = commandText.isNotBlank(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.height(52.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(Res.string.console_send), modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-    }
-
-    if (showPlayersDialog && isThisServerActive && runStatus.state == ServerRunState.RUNNING) {
-        ConsolePlayersDialog(
+    if (showPlayersDialog && isThisServerActive) {
+        PlayersModerationDialog(
             serverName = server.name,
             onlinePlayers = runStatus.onlinePlayers,
             maxPlayers = server.world.maxPlayers,
             playerNames = runStatus.onlinePlayerNames,
-            onSendCommand = { cmd -> dispatchCommand(cmd) },
+            onSendCommand = { cmd -> state.send(cmd) },
             onDismiss = { showPlayersDialog = false },
         )
     }
 
-    if (showTunnelErrorDialog) {
-        val fullErr = runStatus.tunnelDetail ?: "Unable to connect to the configured Public IP relay."
-        AlertDialog(
-            onDismissRequest = { showTunnelErrorDialog = false },
-            containerColor = readableDialogContainerColor(),
-            title = { Text("Public IP Tunnel Error") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(fullErr, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    val key = installKey(server)
+    val installed = state.isInstalled(key)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Header bar
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface)
+            }
+            if (pixel) {
+                PixelToolHeading(
+                    title = server.name,
+                    icon = Res.drawable.pixel_terminal,
+                    detail = if (isThisServerActive) (runStatus.statusDetail ?: runState.name) else "Stopped",
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(server.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "Local LAN hosting still works. Restart the server or check Server Settings → Network.",
+                        text = if (isThisServerActive) (runStatus.statusDetail ?: runState.name) else "Stopped",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTunnelErrorDialog = false }) { Text("Close") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(fullErr))
-                        showTunnelErrorDialog = false
-                    },
-                ) { Text("Copy") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ConsolePlayersDialog(
-    serverName: String,
-    onlinePlayers: Int,
-    maxPlayers: Int,
-    playerNames: List<String>,
-    onSendCommand: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var broadcast by remember { mutableStateOf("") }
-    var kickTarget by remember { mutableStateOf<String?>(null) }
-    var kickReason by remember { mutableStateOf("") }
-    var banTarget by remember { mutableStateOf<String?>(null) }
-    var msgTarget by remember { mutableStateOf<String?>(null) }
-    var directMsg by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = readableDialogContainerColor(),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Online Players ($onlinePlayers/$maxPlayers)", fontWeight = FontWeight.Bold)
-                    Text(serverName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { onSendCommand("playing") }) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
                 }
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            IconButton(onClick = { state.detailsServerId = server.id }) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Server Settings", tint = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+
+        // Action Buttons Row
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { state.start(server) },
+                enabled = controls.showStart && !anyOtherRunning && installed,
+                shape = RoundedCornerShape(12.dp),
             ) {
-                if (playerNames.isEmpty()) {
-                    Text(
-                        if (onlinePlayers > 0) "$onlinePlayers player(s) online. Click Refresh to sync names."
-                        else "No players connected right now.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    playerNames.forEach { player ->
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(Res.string.action_start), fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = { state.stop() },
+                enabled = isThisServerActive && controls.stopEnabled,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(Res.string.action_stop))
+            }
+            OutlinedButton(
+                onClick = { state.restart(server) },
+                enabled = isThisServerActive && controls.restartEnabled,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Icon(Icons.Filled.RestartAlt, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(Res.string.action_restart))
+            }
+            if (state.platform.forceStopSupported) {
+                OutlinedButton(
+                    onClick = { state.forceStop() },
+                    enabled = isThisServerBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Force stop")
+                }
+            }
+        }
+
+        // Install card when runtime isn't installed yet
+        if (!installed && key != null) {
+            InstallCard(state = state, version = key)
+        }
+
+        // Public IP / Telemetry Bar
+        val addr = runStatus.publicAddress?.takeIf { isThisServerActive && it.isNotBlank() }
+            ?: server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
+        if (addr != null || (isThisServerActive && runState == ServerRunState.RUNNING)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (addr != null) {
+                    Surface(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(addr))
+                            copiedNotice = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Outlined.Public, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(if (copiedNotice) "Copied $addr" else "Public IP: $addr", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (isThisServerActive && runState == ServerRunState.RUNNING) {
+                    val ramText = if (runStatus.rssBytes > 0L) {
+                        val cap = if (runStatus.memoryLimitMb > 0) " / ${memoryLabel(runStatus.memoryLimitMb)}" else ""
+                        "${formatRamShort(runStatus.rssBytes)}$cap"
+                    } else "Measuring…"
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Outlined.Memory, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(ramText, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Surface(
+                        onClick = { showPlayersDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    ) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Outlined.Groups, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("${runStatus.onlinePlayers}/${server.world.maxPlayers} Players", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (runStatus.startedAtMillis > 0L) {
+                        val sec = ((nowMs - runStatus.startedAtMillis) / 1000L).coerceAtLeast(0L)
+                        val up = if (sec < 60) "${sec}s" else if (sec < 3600) "${sec / 60}m" else "${sec / 3600}h ${(sec % 3600) / 60}m"
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(player, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { msgTarget = player; directMsg = "" }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Message", modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
-                                }
-                                IconButton(onClick = { kickTarget = player; kickReason = "" }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Outlined.PersonRemove, contentDescription = "Kick", modifier = Modifier.size(17.dp))
-                                }
-                                IconButton(onClick = { banTarget = player }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Outlined.Block, contentDescription = "Ban", modifier = Modifier.size(17.dp), tint = ConsoleDangerRed)
-                                }
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Outlined.Schedule, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(up, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = broadcast,
-                        onValueChange = { broadcast = it },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Broadcast (say)…", style = MaterialTheme.typography.bodySmall) },
+            }
+        }
+
+        // Terminal toolbar (Live Terminal + Search + Errors-only + Clear + Copy All)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isThisServerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant),
+            )
+            Text("Live Terminal", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.weight(1f))
+            FilterChip(
+                selected = errorsOnly,
+                onClick = { errorsOnly = !errorsOnly },
+                label = { Text("Errors only", fontSize = 12.sp) },
+            )
+            IconButton(onClick = {
+                showSearch = !showSearch
+                if (!showSearch) filterQuery = ""
+            }) {
+                Icon(if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search, contentDescription = "Filter console", modifier = Modifier.size(19.dp))
+            }
+            IconButton(onClick = { clearedCount = (lines + localLines).size }) {
+                Icon(Icons.Outlined.ClearAll, contentDescription = "Clear view", modifier = Modifier.size(19.dp))
+            }
+            IconButton(
+                onClick = {
+                    val dump = displayLines.joinToString("\n") { "[${it.timestamp}] ${it.text}" }
+                    clipboard.setText(AnnotatedString(dump))
+                    copiedNotice = true
+                },
+            ) {
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy console", modifier = Modifier.size(19.dp))
+            }
+        }
+
+        if (showSearch) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = { Text("Filter console lines (e.g. error, joined, Calamity)…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (filterQuery.isNotEmpty()) {
+                        IconButton(onClick = { filterQuery = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear filter")
+                        }
+                    }
+                },
+            )
+        }
+
+        // Terminal output box
+        Surface(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = ConsoleBg,
+            border = BorderStroke(1.dp, ConsoleBorder),
+        ) {
+            if (displayLines.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (filterQuery.isNotBlank() || errorsOnly) "No log lines match the active filter." else "Press Start to boot ${server.name} and stream live logs here.",
+                        color = ConsoleDim,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
                     )
-                    IconButton(
-                        onClick = {
-                            val clean = sanitizeConsoleArg(broadcast)
-                            if (clean.isNotEmpty()) {
-                                broadcast = ""
-                                onSendCommand("say $clean")
-                            }
-                        },
-                        enabled = broadcast.isNotBlank(),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(displayLines) { line ->
+                        val color = when {
+                            line.isError -> ConsoleError
+                            line.text.startsWith(">") -> ConsoleCommand
+                            line.text.startsWith("[Pocket Hoster]") || line.text.startsWith("[Cloud Sync]") -> ConsoleHoster
+                            else -> ConsoleText
+                        }
+                        Text(
+                            text = "[${line.timestamp}] ${line.text}",
+                            color = color,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
 
-    kickTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { kickTarget = null },
-            containerColor = readableDialogContainerColor(),
-            title = { Text("Kick $target?") },
-            text = {
-                OutlinedTextField(
-                    value = kickReason,
-                    onValueChange = { kickReason = it },
-                    singleLine = true,
-                    label = { Text("Reason (optional)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val n = sanitizeConsoleArg(target)
-                        val r = sanitizeConsoleArg(kickReason)
-                        if (n.isNotEmpty()) onSendCommand(if (r.isEmpty()) "kick $n" else "kick $n $r")
-                        kickTarget = null
-                    },
-                ) { Text("Kick") }
-            },
-            dismissButton = { TextButton(onClick = { kickTarget = null }) { Text("Cancel") } },
-        )
-    }
+        // Quick command chips
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            QUICK_COMMANDS.forEach { cmd ->
+                Surface(
+                    onClick = { submitCommand(cmd) },
+                    enabled = isThisServerActive && runState == ServerRunState.RUNNING,
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Text(
+                        text = cmd,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (isThisServerActive && runState == ServerRunState.RUNNING) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    )
+                }
+            }
+        }
 
-    banTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { banTarget = null },
-            containerColor = readableDialogContainerColor(),
-            title = { Text("Ban $target?") },
-            text = { Text("Adds $target to banlist.txt and disconnects them immediately.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val n = sanitizeConsoleArg(target)
-                        if (n.isNotEmpty()) onSendCommand("ban $n")
-                        banTarget = null
+        // Command input with Enter-to-send & Up/Down command history
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = commandText,
+                onValueChange = { commandText = it },
+                placeholder = { Text("Type command and press Enter (e.g. help, playing, save, dawn)…") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitCommand() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.Enter, Key.NumPadEnter -> {
+                                submitCommand()
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                if (commandHistory.isNotEmpty()) {
+                                    val next = (historyIndex + 1).coerceAtMost(commandHistory.lastIndex)
+                                    historyIndex = next
+                                    commandText = commandHistory[next]
+                                }
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                if (historyIndex > 0) {
+                                    historyIndex--
+                                    commandText = commandHistory[historyIndex]
+                                } else {
+                                    historyIndex = -1
+                                    commandText = ""
+                                }
+                                true
+                            }
+                            else -> false
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ConsoleDangerRed),
-                ) { Text("Ban") }
-            },
-            dismissButton = { TextButton(onClick = { banTarget = null }) { Text("Cancel") } },
-        )
-    }
-
-    msgTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { msgTarget = null },
-            containerColor = readableDialogContainerColor(),
-            title = { Text("Message @$target") },
-            text = {
-                OutlinedTextField(
-                    value = directMsg,
-                    onValueChange = { directMsg = it },
-                    singleLine = true,
-                    label = { Text("Message") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val n = sanitizeConsoleArg(target)
-                        val m = sanitizeConsoleArg(directMsg)
-                        if (n.isNotEmpty() && m.isNotEmpty()) onSendCommand("say @$n $m")
-                        msgTarget = null
-                    },
-                    enabled = directMsg.isNotBlank(),
-                ) { Text("Send") }
-            },
-            dismissButton = { TextButton(onClick = { msgTarget = null }) { Text("Cancel") } },
-        )
+            )
+            Surface(
+                onClick = { submitCommand() },
+                enabled = commandText.isNotBlank() && isThisServerActive && runState == ServerRunState.RUNNING,
+                modifier = Modifier.size(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primary,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send command", tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun InstallCard(state: AppState, version: String) {
-    val installing = version in state.installing
     val progress = state.installing[version]
+    val inProgress = version in state.installing
+    val error = state.installErrors[version]
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (version == TML_KEY) needsInstallText(TML_KEY) else stringResource(Res.string.platform_needs_install, version),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Button(onClick = { state.install(version) }, enabled = !installing && version.isNotEmpty()) {
-                Icon(Icons.Outlined.Download, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    when {
-                        installing -> stringResource(Res.string.platform_installing_plain)
-                        version == TML_KEY -> "Install tModLoader (official GitHub release)"
-                        else -> stringResource(Res.string.platform_install_server, version)
-                    },
-                )
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (version == TML_KEY) "tModLoader runtime required" else "Terraria $version required",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = progress?.stage ?: if (inProgress) "Downloading…" else "Download once and reuse across all servers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Button(onClick = { state.install(version) }, enabled = !inProgress) {
+                    Text(if (inProgress) "Installing…" else "Install")
+                }
             }
-            if (progress != null && progress.bytesTotal > 0) {
-                LinearProgressIndicator(
-                    progress = { (progress.bytesDone.toFloat() / progress.bytesTotal).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    stringResource(Res.string.platform_installing, mb(progress.bytesDone), mb(progress.bytesTotal)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (inProgress) {
+                val total = progress?.bytesTotal ?: 0L
+                val done = progress?.bytesDone ?: 0L
+                if (total > 0L) {
+                    LinearProgressIndicator(progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    Text("${mb(done)} / ${mb(total)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
-            state.installErrors[version]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            if (error != null) {
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
 
 internal fun mb(bytes: Long): String {
-    val tenths = (bytes * 10 + 524_288) / 1_048_576
+    val tenths = (bytes * 10L) / (1024L * 1024L)
     return "${tenths / 10}.${tenths % 10} MB"
 }

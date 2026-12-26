@@ -1,6 +1,15 @@
 package com.tml.pockethoster.desktop
 
+import com.tml.pockethoster.desktop.mods.DesktopModRepository
+import com.tml.pockethoster.desktop.mods.TmodReader
+import com.tml.pockethoster.desktop.sync.DesktopSyncCoordinator
+import com.tml.pockethoster.desktop.sync.SyncStore
+import com.tml.pockethoster.domain.DependencyReport
 import com.tml.pockethoster.domain.FreeFrpRelay
+import com.tml.pockethoster.domain.InstalledModInfo
+import com.tml.pockethoster.domain.ModDependencyResolver
+import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.ui.app.HomeSyncBadge
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigText
 import com.tml.pockethoster.storage.ServerProfileCodec
@@ -36,6 +45,7 @@ import javax.swing.SwingUtilities
 class DesktopAppPlatform(
     private val paths: DesktopPaths,
     totalSystemRamBytes: Long = DesktopLaunchBuilder.detectSystemRamBytes(),
+    private val syncCoordinator: DesktopSyncCoordinator? = null,
 ) : AppPlatform {
     override val displayName: String = paths.os.displayName
     override val tModLoaderSupported: Boolean = true
@@ -49,6 +59,194 @@ class DesktopAppPlatform(
     override val worldSnapshotsSupported: Boolean = true
     override val importExportSupported: Boolean = true
     override val openInSystemExplorerSupported: Boolean = true
+    override val zipSupported: Boolean = true
+    override val tmlZipImportSupported: Boolean = true
+
+    override fun enabledModCount(serverId: String): Int? = runCatching {
+        val repo = DesktopModRepository(paths.modsDir(serverId), paths.sharedModsLibraryDir)
+        repo.readEnabledIds().size
+    }.getOrNull()
+
+    override fun checkModDependencies(server: ServerConfig): DependencyReport {
+        if (server.software != ServerSoftware.TMODLOADER) return DependencyReport.EMPTY
+        return runCatching {
+            val srvModsDir = paths.modsDir(server.id)
+            val libDir = paths.sharedModsLibraryDir
+            val repo = DesktopModRepository(srvModsDir, libDir)
+            val enabledSet = repo.readEnabledIds().map { it.lowercase() }.toSet()
+            if (enabledSet.isEmpty()) return DependencyReport.EMPTY
+
+            val installed = mutableListOf<InstalledModInfo>()
+            val seenFiles = HashSet<String>()
+            listOf(srvModsDir, libDir).forEach { dir ->
+                dir.listFiles()?.filter { it.isFile && it.name.endsWith(".tmod", ignoreCase = true) }?.forEach { file ->
+                    if (!seenFiles.add(file.canonicalPath)) return@forEach
+                    val meta = runCatching { TmodReader.readCached(file) }.getOrNull()
+                    val modName = meta?.name?.ifBlank { file.nameWithoutExtension } ?: file.nameWithoutExtension
+                    installed += InstalledModInfo(
+                        name = modName,
+                        version = meta?.version.orEmpty(),
+                        enabled = modName.lowercase() in enabledSet,
+                        displayName = meta?.cleanTitle ?: modName,
+                        modReferences = meta?.dependencies.orEmpty(),
+                        weakReferences = meta?.optionalDependencies.orEmpty(),
+                    )
+                }
+            }
+            ModDependencyResolver.check(installed)
+        }.getOrDefault(DependencyReport.EMPTY)
+    }
+
+    override fun enableMods(server: ServerConfig, modIds: List<String>): String? = runCatching {
+        val repo = DesktopModRepository(paths.modsDir(server.id), paths.sharedModsLibraryDir)
+        modIds.forEach { repo.setModEnabled(it, true) }
+        repo.syncEnabledModsToServerDir()
+        null
+    }.getOrElse { it.message ?: "Failed to enable dependency mods." }
+
+    override fun loadHomeSyncBadges(): Map<String, HomeSyncBadge> = runCatching {
+        val store = syncCoordinator?.store ?: SyncStore(paths.syncRootDir)
+        store.loadAllLinks().associate { link ->
+            link.serverId to HomeSyncBadge(
+                groupId = link.groupId,
+                groupName = link.groupName,
+                syncIntervalMinutes = link.syncIntervalMinutes,
+            )
+        }
+    }.getOrDefault(emptyMap())
+
+    override fun refreshHomeSyncBadges(onDone: (Map<String, HomeSyncBadge>) -> Unit) {
+        val coord = syncCoordinator ?: run {
+            onDone(loadHomeSyncBadges())
+            return
+        }
+        Thread({
+            val store = coord.store
+            val links = store.loadAllLinks()
+            val session = store.loadSession()
+            if (links.isEmpty() || session == null) {
+                onDone(loadHomeSyncBadges())
+                return@Thread
+            }
+            val remoteById = runCatching { coord.api.listGroups().associateBy { it.id } }.getOrDefault(emptyMap())
+            val badges = links.associate { link ->
+                val remote = remoteById[link.groupId]
+                val host = remote?.host?.takeIf { it.active && it.userId != session.user.id }
+                link.serverId to HomeSyncBadge(
+                    groupId = link.groupId,
+                    groupName = remote?.name ?: link.groupName,
+                    hostedByOtherUsername = host?.username,
+                    hostedByOtherAddress = host?.address,
+                    syncIntervalMinutes = link.syncIntervalMinutes,
+                )
+            }
+            onDone(badges)
+        }, "desktop-sync-badges").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    override fun createZipArchive(
+        serverId: String,
+        parent: List<String>,
+        itemNames: List<String>,
+        archiveName: String,
+    ): String? {
+        if (itemNames.isEmpty()) return "Select at least one file or folder."
+        val safeArchiveName = archiveName.trim().let { if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip" }
+        val outFile = resolveConfined(serverId, parent + safeArchiveName) ?: return "Invalid archive name."
+        if (outFile.exists()) return "A file named '$safeArchiveName' already exists."
+        return runCatching {
+            outFile.parentFile?.mkdirs()
+            ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+                fun addRecursive(file: File, basePrefix: String) {
+                    val entryName = if (basePrefix.isEmpty()) file.name else "$basePrefix/${file.name}"
+                    if (file.isDirectory) {
+                        val kids = file.listFiles().orEmpty()
+                        if (kids.isEmpty()) {
+                            zos.putNextEntry(ZipEntry("$entryName/"))
+                            zos.closeEntry()
+                        } else {
+                            kids.forEach { addRecursive(it, entryName) }
+                        }
+                    } else if (file.isFile && file.canonicalPath != outFile.canonicalPath) {
+                        zos.putNextEntry(ZipEntry(entryName))
+                        FileInputStream(file).use { it.copyTo(zos) }
+                        zos.closeEntry()
+                    }
+                }
+                itemNames.forEach { name ->
+                    val target = resolveConfined(serverId, parent + name) ?: return@forEach
+                    if (target.exists()) addRecursive(target, "")
+                }
+            }
+            null
+        }.getOrElse {
+            outFile.delete()
+            it.message ?: "Failed to create ZIP archive."
+        }
+    }
+
+    override fun extractZipArchive(serverId: String, path: List<String>): String? {
+        val zipFile = resolveConfined(serverId, path) ?: return "Invalid ZIP file path."
+        if (!zipFile.isFile) return "ZIP file not found."
+        val destDir = zipFile.parentFile ?: return "Invalid target folder."
+        val destCanonical = destDir.canonicalFile
+        return runCatching {
+            ZipFile(zipFile).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val cleanName = entry.name.replace('\\', '/').trimStart('/')
+                    if (cleanName.isEmpty() || cleanName.contains("..")) continue
+                    val out = File(destCanonical, cleanName).canonicalFile
+                    if (!out.path.startsWith(destCanonical.path + File.separator) && out != destCanonical) {
+                        throw SecurityException("Blocked unsafe ZIP path: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        out.mkdirs()
+                    } else {
+                        out.parentFile?.mkdirs()
+                        zf.getInputStream(entry).use { input ->
+                            FileOutputStream(out).use { output -> input.copyTo(output) }
+                        }
+                    }
+                }
+            }
+            null
+        }.getOrElse { it.message ?: "Failed to extract ZIP archive." }
+    }
+
+    override fun importTmlZip(onDone: (String?) -> Unit) {
+        SwingUtilities.invokeLater {
+            val chooser = JFileChooser().apply {
+                dialogTitle = "Select custom tModLoader.zip"
+                fileSelectionMode = JFileChooser.FILES_ONLY
+                isMultiSelectionEnabled = false
+            }
+            val result = chooser.showOpenDialog(null)
+            if (result != JFileChooser.APPROVE_OPTION) {
+                onDone(null)
+                return@invokeLater
+            }
+            val chosen = chooser.selectedFile
+            Thread({
+                val err = runCatching {
+                    if (!chosen.isFile || !chosen.name.endsWith(".zip", ignoreCase = true)) {
+                        return@runCatching "Please choose a valid .zip archive."
+                    }
+                    paths.ensureBaseDirs()
+                    chosen.copyTo(paths.tmlImportZip, overwrite = true)
+                    null
+                }.getOrElse { it.message ?: "Failed to import tModLoader.zip." }
+                onDone(err)
+            }, "desktop-import-tml-zip").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
 
     override fun openInSystemExplorer(serverId: String, path: List<String>): String? {
         val target = resolveConfined(serverId, path) ?: return "Invalid folder path."

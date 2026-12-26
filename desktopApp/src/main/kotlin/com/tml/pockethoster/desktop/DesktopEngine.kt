@@ -2,6 +2,8 @@ package com.tml.pockethoster.desktop
 
 import com.tml.pockethoster.desktop.mods.DesktopModMemoryStore
 import com.tml.pockethoster.desktop.mods.DesktopModRepository
+import com.tml.pockethoster.desktop.sync.DesktopActiveSyncSession
+import com.tml.pockethoster.desktop.sync.DesktopSyncCoordinator
 import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.FrpcConfigText
 import com.tml.pockethoster.domain.PublicIpPorts
@@ -40,6 +42,7 @@ class DesktopEngine(
     private val paths: DesktopPaths,
     private val installers: DesktopInstallers = DesktopInstallers(paths),
     private val onBeforeStart: () -> Unit = {},
+    private val syncCoordinator: DesktopSyncCoordinator? = null,
 ) : Engine {
     override val kind: EngineKind = EngineKind.DESKTOP
     override val displayName: String = "${paths.os.displayName} native engine"
@@ -67,6 +70,7 @@ class DesktopEngine(
     @Volatile private var latestLogWriter: BufferedWriter? = null
     @Volatile private var monitorStop = AtomicBoolean(false)
     @Volatile private var lowPowerPolling: Boolean = false
+    @Volatile private var activeSyncSession: DesktopActiveSyncSession? = null
 
     fun setLowPowerPolling(enabled: Boolean) {
         lowPowerPolling = enabled
@@ -228,6 +232,18 @@ class DesktopEngine(
             val logsDir = paths.logsDir(server.id).apply { mkdirs() }
             openLogFile(File(logsDir, "latest.log"))
 
+            val expectedPublicAddr = server.publicIp.takeIf { it.enabled }?.publicEndpoint(server.world.port)
+            if (syncCoordinator != null) {
+                try {
+                    activeSyncSession = syncCoordinator.prepareForHost(server, expectedPublicAddr) { msg, err ->
+                        appendLine(msg, isError = err, scope = scope)
+                    }
+                } catch (e: Throwable) {
+                    failStart(server, e.message ?: "Cloud Sync blocked server startup.")
+                    return
+                }
+            }
+
             if (server.software == ServerSoftware.TMODLOADER) {
                 runCatching {
                     val modRepo = DesktopModRepository(modsDir, paths.sharedModsLibraryDir)
@@ -356,6 +372,16 @@ class DesktopEngine(
             monitorStop.set(true)
             telemetryThread?.interrupt()
             stopFrpTunnel()
+            val finishedSync = activeSyncSession
+            activeSyncSession = null
+            if (finishedSync != null && syncCoordinator != null) {
+                syncCoordinator.uploadWorldAndMods(finishedSync, includeMods = true) { msg, err ->
+                    appendLine(msg, isError = err, scope = scope)
+                }
+                syncCoordinator.releaseSession(finishedSync) { msg, err ->
+                    appendLine(msg, isError = err, scope = scope)
+                }
+            }
             runCatching { gameStdin?.close() }
             gameStdin = null
             gameProcess = null
@@ -394,6 +420,20 @@ class DesktopEngine(
                             scope = scope,
                         )
                         writeStdin("save")
+                    }
+                }
+                val syncSess = activeSyncSession
+                if (syncSess != null && syncCoordinator != null && _state.value.runState == EngineRunState.RUNNING) {
+                    val dueUpload = syncCoordinator.heartbeatAndCheckPeriodicUpload(
+                        session = syncSess,
+                        publicAddress = _state.value.publicAddress,
+                    ) { msg, err -> appendLine(msg, isError = err, scope = scope) }
+                    if (dueUpload) {
+                        writeStdin("save")
+                        runCatching { Thread.sleep(3_000L) }
+                        syncCoordinator.uploadWorldAndMods(syncSess, includeMods = false) { msg, err ->
+                            appendLine(msg, isError = err, scope = scope)
+                        }
                     }
                 }
             }

@@ -7,7 +7,7 @@ import org.json.JSONObject
 /**
  * Multi-process-safe file persistence for Cloud Sync under `<filesDir>/sync/`.
  *
- * Stored outside `filesDir/servers/` so `ServerDocumentsProvider`
+ * Stored outside `filesDir/servers/` so [com.tml.pockethoster.provider.ServerDocumentsProvider]
  * can never expose auth tokens or refresh tokens to other apps, and uses atomic temp-file renames
  * so the UI process and `:server` process always see consistent snapshots.
  */

@@ -46,6 +46,13 @@ import com.tml.pockethoster.ui.theme.GlassAccentPreset
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Palette
@@ -114,48 +121,34 @@ internal fun ProfileTab(
     onOpenCloudSync: (() -> Unit)? = null,
 ) {
     val wide = LocalIsWideLayout.current
+    val pixel = appearance.style == AppThemeStyle.PIXEL
+    var showLicenses by remember { mutableStateOf(false) }
+
+    if (showLicenses) {
+        OpenSourceLicensesDialog(onDismiss = { showLicenses = false })
+    }
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = if (wide) 960.dp else 680.dp).fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { ScreenHeader(title = stringResource(Res.string.settings_title), subtitle = stringResource(Res.string.settings_subtitle)) }
             item {
                 WorldBannerCard(
-                    title = appearance.style.label,
-                    detail = "${appearance.mode.label}  ·  ${appearance.accent.label}",
-                    cover = WorldCoverId.BLOSSOM,
+                    title = stringResource(Res.string.settings_title),
+                    detail = "${stringResource(Res.string.app_name)} · ${state.platform.displayName} Edition v0.14.0",
+                    cover = WorldCoverId.MILL,
                 )
             }
-            item {
-                val pixel = appearance.style == AppThemeStyle.PIXEL
-                ListRow(
-                    leading = {
-                        if (pixel) PixelIcon(Res.drawable.pixel_chest, Modifier.size(24.dp))
-                        else Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary)
-                    },
-                    title = stringResource(Res.string.installations_title),
-                    subtitle = stringResource(Res.string.platform_installations_description),
-                    onClick = { state.showInstallations = true },
-                )
-            }
-            if (onOpenCloudSync != null) {
-                item {
-                    val pixel = appearance.style == AppThemeStyle.PIXEL
-                    ListRow(
-                        leading = {
-                            if (pixel) PixelIcon(Res.drawable.pixel_cloud, Modifier.size(24.dp))
-                            else Icon(Icons.Outlined.CloudSync, null, tint = MaterialTheme.colorScheme.primary)
-                        },
-                        title = "Cloud Sync & Groups",
-                        subtitle = "Share worlds and mods across your PC and Android devices",
-                        onClick = onOpenCloudSync,
-                    )
-                }
-            }
+            item { PixelSectionLabel(title = "Preferences") }
             item {
                 SettingsCard(Icons.Outlined.Palette, stringResource(Res.string.platform_appearance)) {
+                    WorldBannerCard(
+                        title = appearance.style.label,
+                        detail = "${appearance.mode.label}  ·  ${appearance.accent.label}",
+                        cover = WorldCoverId.BLOSSOM,
+                    )
                     Text(stringResource(Res.string.platform_theme_style), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppThemeStyle.entries.forEach { style ->
@@ -208,6 +201,31 @@ internal fun ProfileTab(
                     }
                 }
             }
+            item { PixelSectionLabel(title = "Hosting") }
+            item {
+                ListRow(
+                    leading = {
+                        if (pixel) PixelIcon(Res.drawable.pixel_chest, Modifier.size(24.dp))
+                        else Icon(Icons.Outlined.Inventory2, null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    title = stringResource(Res.string.installations_title),
+                    subtitle = stringResource(Res.string.platform_installations_description),
+                    onClick = { state.showInstallations = true },
+                )
+            }
+            if (onOpenCloudSync != null) {
+                item {
+                    ListRow(
+                        leading = {
+                            if (pixel) PixelIcon(Res.drawable.pixel_cloud, Modifier.size(24.dp))
+                            else Icon(Icons.Outlined.CloudSync, null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        title = "Shared Servers & Cloud Sync",
+                        subtitle = "Friend hosting, automatic world sync, and custom mod sync",
+                        onClick = onOpenCloudSync,
+                    )
+                }
+            }
             if (!state.platform.tModLoaderSupported) {
                 item {
                     ListRow(
@@ -219,8 +237,122 @@ internal fun ProfileTab(
                     )
                 }
             }
+            item { PixelSectionLabel(title = "Community & About") }
+            item { CommunityAndSupportCard() }
+            item {
+                ListRow(
+                    leading = {
+                        if (pixel) PixelIcon(Res.drawable.pixel_book, Modifier.size(24.dp))
+                        else Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    title = stringResource(Res.string.oss_title),
+                    subtitle = stringResource(Res.string.oss_entry_description),
+                    onClick = { showLicenses = true },
+                )
+            }
         }
     }
+}
+
+private const val COMMUNITY_DISCORD_URL = "https://discord.gg/96U5MwkqQG"
+private const val COMMUNITY_QQ_URL = "https://qm.qq.com/q/260HNI4rsU"
+private const val SUPPORT_PATREON_URL = "https://www.patreon.com/cw/tMLPocketLauncher"
+private const val SUPPORT_AFDIAN_URL = "https://ifdian.net/a/FireworkSky"
+
+@Composable
+private fun CommunityAndSupportCard() {
+    val uriHandler = LocalUriHandler.current
+    fun open(url: String) {
+        runCatching { uriHandler.openUri(url) }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "${stringResource(Res.string.community)} & ${stringResource(Res.string.support_us_title)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(Res.string.support_us_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { open(COMMUNITY_DISCORD_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.community_discord), maxLines = 1)
+                }
+                OutlinedButton(onClick = { open(COMMUNITY_QQ_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.community_qq), maxLines = 1)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { open(SUPPORT_PATREON_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.support_us_patreon), maxLines = 1)
+                }
+                OutlinedButton(onClick = { open(SUPPORT_AFDIAN_URL) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.support_us_afdian), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private data class OssItem(val name: String, val license: String, val usage: String, val source: String)
+
+private val SHARED_OSS_ITEMS = listOf(
+    OssItem("tML Pocket Hoster", "GPL-3.0", "Free software under GNU GPL v3 (same license as tML Pocket Launcher).", "https://github.com/ItzOliverGuys/tML-Pocket-Hoster"),
+    OssItem("JetBrains Compose Multiplatform & Kotlin", "Apache-2.0", "Cross-platform UI framework, Material 3, coroutines, and Kotlin runtime.", "https://github.com/JetBrains/compose-multiplatform"),
+    OssItem("Apache Commons Compress 1.28.0", "Apache-2.0", "Extracts .tar.gz archives (frpc & Microsoft .NET 8 runtime) preserving Unix permissions.", "https://commons.apache.org/proper/commons-compress/"),
+    OssItem("SteamKit2 (Workshop Bridge)", "LGPL-2.1", "Anonymous Steam Workshop query, collection lookup, and depot download helper.", "https://github.com/SteamRE/SteamKit"),
+    OssItem("Jersey 10 Font", "SIL OFL 1.1", "Pixel display typeface used by the Pixel Worlds theme.", "https://fonts.google.com/specimen/Jersey+10"),
+    OssItem("Microsoft .NET 8 Runtime (downloaded on demand)", "MIT", "Runs tModLoader dedicated servers and the Steam Workshop helper natively.", "https://github.com/dotnet/runtime"),
+    OssItem("frp / frpc (downloaded on demand)", "Apache-2.0", "Public IP TCP tunnel client via freefrp.com.", "https://github.com/fatedier/frp"),
+    OssItem("tModLoader (downloaded on demand)", "MIT", "Open-source mod loader for Terraria dedicated servers.", "https://github.com/tModLoader/tModLoader"),
+)
+
+@Composable
+private fun OpenSourceLicensesDialog(onDismiss: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = readableDialogContainerColor(),
+        title = { Text(stringResource(Res.string.oss_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SHARED_OSS_ITEMS.forEachIndexed { idx, item ->
+                    if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("${item.name} · ${item.license}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(item.usage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = item.source,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri(item.source) } },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.oss_close)) }
+        },
+    )
 }
 
 /** Installations: the Terraria server versions on this device, and tModLoader (not on every platform). */
@@ -229,15 +361,44 @@ internal fun InstallationsScreen(state: AppState, onBack: () -> Unit) {
     val wide = LocalIsWideLayout.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(modifier = Modifier.widthIn(max = if (wide) 960.dp else 680.dp).fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 10.dp)) {
+        var importNote by remember { mutableStateOf<String?>(null) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back), tint = MaterialTheme.colorScheme.onSurface) }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(Res.string.installations_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(stringResource(Res.string.platform_installations_description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            PixelToolHeading(
+                title = stringResource(Res.string.installations_title),
+                icon = Res.drawable.pixel_chest,
+                detail = stringResource(Res.string.platform_installations_description),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (importNote != null) {
+            Spacer(Modifier.height(6.dp))
+            NoteCard(Icons.Outlined.Info, importNote!!)
         }
         Spacer(Modifier.height(8.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (state.platform.tmlZipImportSupported) {
+                item {
+                    ListRow(
+                        leading = { Icon(Icons.Outlined.UploadFile, null, tint = MaterialTheme.colorScheme.primary) },
+                        title = "Import custom tModLoader.zip",
+                        subtitle = "Install or replace tModLoader from a local .zip archive on your PC",
+                        onClick = {
+                            state.platform.importTmlZip { err ->
+                                state.onMain {
+                                    if (err == null) {
+                                        importNote = "Custom tModLoader.zip imported! Click Install / Reinstall on tModLoader below to apply it."
+                                        state.installRevision++
+                                    } else {
+                                        importNote = err
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            item { PixelSectionLabel(title = "Server Runtimes") }
             item {
                 if (!state.platform.tModLoaderSupported) {
                     ListRow(

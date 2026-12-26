@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -198,6 +199,7 @@ internal fun HomeTab(
                         startEnabled = !anyActive,
                         animate = motion,
                         wide = wide,
+                        onOpenCloudSync = onOpenCloudSync,
                     )
                 }
 
@@ -360,6 +362,7 @@ private fun FeaturedServerHeroCard(
     startEnabled: Boolean,
     animate: Boolean,
     wide: Boolean,
+    onOpenCloudSync: (() -> Unit)? = null,
 ) {
     val isThisServer = runStatus.activeServerId == server.id
     val runState = if (isThisServer) runStatus.state else ServerRunState.STOPPED
@@ -375,13 +378,19 @@ private fun FeaturedServerHeroCard(
     val coverRev = coverStore?.revision ?: 0
     val cover = WorldCoverId.fromKey(coverStore?.getCoverKey(server.id))
 
+    val syncBadge = state.syncBadges[server.id]
+    val friendHost = syncBadge?.hostedByOtherUsername?.takeIf { status == ServerCardStatus.OFFLINE }
+    val enabledModCount = remember(server.id, state.filesRevision) {
+        if (server.software == ServerSoftware.TMODLOADER) state.platform.enabledModCount(server.id) else null
+    }
     val statusAccent = when {
         runState == ServerRunState.ERROR -> colors.error
-        status == ServerCardStatus.ONLINE -> colors.primary
+        status == ServerCardStatus.ONLINE || friendHost != null -> colors.primary
         status == ServerCardStatus.STARTING || status == ServerCardStatus.STOPPING || installing -> StatusAmber
         else -> colors.onSurfaceVariant
     }
     val statusLabel = when {
+        friendHost != null -> "Hosted by $friendHost"
         runState == ServerRunState.ERROR -> stringResource(Res.string.status_error)
         installing -> stringResource(Res.string.platform_installing_plain)
         else -> stringResource(status.label())
@@ -443,10 +452,15 @@ private fun FeaturedServerHeroCard(
     ) {
         Column(if (animate) Modifier.animateContentSize(tween(220)) else Modifier) {
             // Illustrated Biome Hero Header
-            val softwareLabel = if (server.software == ServerSoftware.TMODLOADER) {
+            val softwareBase = if (server.software == ServerSoftware.TMODLOADER) {
                 "tModLoader"
             } else {
                 listOfNotNull("Terraria", server.version).joinToString(" ")
+            }
+            val softwareLabel = if (enabledModCount != null) {
+                "$softwareBase  ·  $enabledModCount ${if (enabledModCount == 1) "mod" else "mods"}"
+            } else {
+                softwareBase
             }
             BoxWithConstraints(
                 modifier = Modifier
@@ -513,7 +527,7 @@ private fun FeaturedServerHeroCard(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val live = status == ServerCardStatus.ONLINE
+                            val live = status == ServerCardStatus.ONLINE || friendHost != null
                             val pulse = if (live && animate) {
                                 rememberInfiniteTransition(label = "Hosting").animateFloat(
                                     0f,
@@ -555,13 +569,13 @@ private fun FeaturedServerHeroCard(
             }
 
             // 3-Column Pixel Metrics Strip
-            HeroMetricsRow(server = server, activeRun = activeRun, runState = runState)
+            HeroMetricsRow(server = server, activeRun = activeRun, runState = runState, onSendCommand = { state.send(it) })
 
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (readinessHint != null) {
+                if (readinessHint != null && friendHost == null) {
                     Text(
                         text = readinessHint,
                         color = if (runState == ServerRunState.ERROR) colors.error else colors.onSurfaceVariant,
@@ -569,7 +583,35 @@ private fun FeaturedServerHeroCard(
                     )
                 }
 
+                if (syncBadge != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = onOpenCloudSync != null) { onOpenCloudSync?.invoke() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PixelIcon(Res.drawable.pixel_cloud, Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = "Shared · ${syncBadge.groupName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onOpenCloudSync != null) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.primary)
+                        }
+                    }
+                }
+
+                val friendAddress = syncBadge?.hostedByOtherAddress?.takeIf { friendHost != null && it.isNotBlank() }
                 when {
+                    friendAddress != null -> AddressBar(address = friendAddress, isPublic = true)
                     livePublic != null -> AddressBar(address = livePublic, isPublic = true)
                     lanAddress != null -> AddressBar(address = lanAddress, isPublic = false)
                     configuredPublic != null -> AddressBar(address = configuredPublic, isPublic = true)
@@ -589,7 +631,7 @@ private fun FeaturedServerHeroCard(
                             icon = Icons.Filled.PlayArrow,
                             title = "Start server",
                             modifier = Modifier.weight(1f),
-                            enabled = startEnabled && !installing,
+                            enabled = startEnabled && !installing && friendHost == null,
                             background = colors.primary,
                             foreground = colors.onPrimary,
                             onClick = { if (installed) state.start(server) else state.consoleServerId = server.id },
@@ -663,8 +705,10 @@ private fun HeroMetricsRow(
     server: ServerConfig,
     activeRun: ServerRunStatus?,
     runState: ServerRunState,
+    onSendCommand: (String) -> Unit,
 ) {
     val live = activeRun != null && runState == ServerRunState.RUNNING
+    var showRoster by remember(server.id, runState) { mutableStateOf(false) }
     var nowMs by remember(activeRun?.startedAtMillis) {
         mutableLongStateOf(Clock.System.now().toEpochMilliseconds())
     }
@@ -688,11 +732,23 @@ private fun HeroMetricsRow(
                 uptimeSecs < 3600 -> "${uptimeSecs / 60}m ${uptimeSecs % 60}s"
                 else -> "${uptimeSecs / 3600}h ${(uptimeSecs % 3600) / 60}m"
             }
-            MetricItem(Res.drawable.pixel_players, "Players", "${activeRun.onlinePlayers} / ${server.world.maxPlayers}")
+            MetricItem(Res.drawable.pixel_players, "Players", "${activeRun.onlinePlayers} / ${server.world.maxPlayers}") {
+                showRoster = true
+            }
             MetricDivider()
             MetricItem(Res.drawable.pixel_ram, "Memory", if (activeRun.rssBytes > 0L) formatRamShort(activeRun.rssBytes) else "—")
             MetricDivider()
             MetricItem(Res.drawable.pixel_time, "Uptime", uptime)
+            if (showRoster) {
+                PlayersModerationDialog(
+                    serverName = server.name,
+                    onlinePlayers = activeRun.onlinePlayers,
+                    maxPlayers = server.world.maxPlayers,
+                    playerNames = activeRun.onlinePlayerNames,
+                    onSendCommand = onSendCommand,
+                    onDismiss = { showRoster = false },
+                )
+            }
         } else {
             val worldLabel = when (server.world.worldSize) {
                 WorldSize.SMALL -> "Small"
@@ -714,9 +770,18 @@ private fun MetricDivider() {
 }
 
 @Composable
-private fun RowScope.MetricItem(icon: DrawableResource, label: String, value: String) {
+private fun RowScope.MetricItem(
+    icon: DrawableResource,
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+) {
     Column(
-        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+        modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -730,15 +795,20 @@ private fun RowScope.MetricItem(icon: DrawableResource, label: String, value: St
             )
         }
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = value,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (onClick != null) {
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
 
@@ -883,8 +953,10 @@ private fun CompactServerRowCard(
         )
     }
 
+    val syncBadge = state.syncBadges[server.id]
+    val friendHost = syncBadge?.hostedByOtherUsername?.takeIf { status == ServerCardStatus.OFFLINE }
     val softwareShort = if (server.software == ServerSoftware.TMODLOADER) "tModLoader" else "Terraria"
-    val startAllowed = startEnabled && !installing && controls.showStart
+    val startAllowed = startEnabled && !installing && controls.showStart && friendHost == null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -920,7 +992,7 @@ private fun CompactServerRowCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${stringResource(status.label())} · $softwareShort",
+                            text = "${friendHost?.let { "Hosted by $it" } ?: stringResource(status.label())} · $softwareShort" + (syncBadge?.let { " · ${it.groupName}" } ?: ""),
                             color = colors.onSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1,
