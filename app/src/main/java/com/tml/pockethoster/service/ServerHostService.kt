@@ -1048,9 +1048,8 @@ class ServerHostService : Service() {
         // Prefer the frpc that matches freefrp.com's frps version (see FrpcVersion).
         val frpInstall = FrpcVersion.pick(frpInstalls.map { it.version })
             ?.let { picked -> frpInstalls.firstOrNull { it.version == picked } }
-            ?: frpInstalls.firstOrNull()
         if (frpInstall == null) {
-            skipTunnel("frp Tunnel Client (frpc) is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
+            skipTunnel("frpc ${FreeFrpRelay.FRPC_VERSION} is not installed, so Public IP is off for this run. Install it in Settings → Installations.")
             return null
         }
         val frpcBinary = FrpClientLocator.findBinary(File(filesDir, frpInstall.relativePath))

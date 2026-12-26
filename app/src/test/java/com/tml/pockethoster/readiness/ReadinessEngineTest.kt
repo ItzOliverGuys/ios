@@ -232,7 +232,7 @@ class ReadinessEngineTest {
         assertEquals(ReadinessState.NEEDS_INSTALLATION, missingFrp.state)
 
         val withFrp = ReadinessEngine.evaluate(
-            input(installed = everything + installed(ComponentId.FRP_CLIENT, "0.72.1")).copy(publicIpEnabled = true),
+            input(installed = everything + installed(ComponentId.FRP_CLIENT, "0.68.1")).copy(publicIpEnabled = true),
         )
         assertEquals(CheckStatus.PASSED, withFrp.check("frpc").status)
         assertEquals(ReadinessState.UNVERIFIED, withFrp.state)

@@ -191,7 +191,7 @@ object TModLoaderSource : CatalogSource {
     fun parseReleases(json: String): List<RemoteArtifact> {
         val releases = JSONArray(json)
         return (0 until releases.length()).map { releases.getJSONObject(it) }
-            .filter { !it.optBoolean("draft") }
+            .filter { !it.optBoolean("draft") && it.optString("tag_name").removePrefix("v") == FreeFrpRelay.FRPC_VERSION }
             .mapNotNull { release ->
                 val assets = release.getJSONArray("assets")
                 val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
@@ -272,7 +272,8 @@ internal val GITHUB_HEADERS = mapOf("Accept" to "application/vnd.github+json", "
 open class FrpCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : CatalogSource {
     override val component = ComponentId.FRP_CLIENT
 
-    override fun fetch(http: HttpClient): List<RemoteArtifact> = parseReleases(http.getText(RELEASES, GITHUB_HEADERS), targetArch)
+    override fun fetch(http: HttpClient): List<RemoteArtifact> =
+        parseReleases("[" + http.getText(RELEASES, GITHUB_HEADERS) + "]", targetArch)
 
     fun parseReleases(json: String, arch: GuestArch = targetArch): List<RemoteArtifact> {
         val assetName = Regex("""^frp_[^_]+_${Regex.escape(arch.frpAssetArch)}\.tar\.gz$""")
@@ -313,7 +314,8 @@ open class FrpCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : Catal
     }
 
     companion object {
-        const val RELEASES = "https://api.github.com/repos/fatedier/frp/releases?per_page=15"
+        /** Only the one frpc version the app uses ([FreeFrpRelay.FRPC_VERSION]). */
+        const val RELEASES = "https://api.github.com/repos/fatedier/frp/releases/tags/v${FreeFrpRelay.FRPC_VERSION}"
     }
 }
 

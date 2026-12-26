@@ -235,8 +235,8 @@ class FrpLinuxLaunchTest {
         assertTrue(FrpcVersion.sameMinor("v0.68.0"))
         assertFalse(FrpcVersion.sameMinor("0.72.1"))
         assertEquals("0.68.1", FrpcVersion.pick(listOf("0.72.1", "0.68.0", "0.68.1")))
-        assertEquals("0.67.0", FrpcVersion.pick(listOf("0.72.1", "0.67.0")))
-        assertEquals("0.70.1", FrpcVersion.pick(listOf("0.72.1", "0.70.1")))
+        assertNull(FrpcVersion.pick(listOf("0.72.1", "0.67.0")))
+        assertNull(FrpcVersion.pick(listOf("0.72.1", "0.68.0")))
         assertNull(FrpcVersion.pick(emptyList()))
 
         assertNull(FrpcVersion.note("0.68.1"))

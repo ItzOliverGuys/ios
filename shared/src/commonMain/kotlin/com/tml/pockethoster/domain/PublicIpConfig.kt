@@ -25,6 +25,9 @@ object FreeFrpRelay {
     /** The frps version freefrp.com reports on its page; frpc of the same minor is preferred. */
     const val FRPS_VERSION = "0.68.0"
 
+    /** The one frpc version the app installs and runs (Android and the iOS in-app library): same line as the relay's frps. */
+    const val FRPC_VERSION = "0.68.1"
+
     /** Storage keys of relays earlier builds offered; profiles naming them move to freefrp.com. */
     val LEGACY_STORAGE_KEYS: Set<String> = setOf("wo25", "freefrp_net", "custom")
 

@@ -126,11 +126,8 @@ object FrpcVersion {
      * otherwise the newest one that is not newer than the relay, otherwise the oldest.
      */
     fun pick(installed: List<String>, frps: String = FreeFrpRelay.FRPS_VERSION): String? {
-        if (installed.isEmpty()) return null
-        val cmp = Comparator<String> { x, y -> compare(x, y) }
-        installed.filter { sameMinor(it, frps) }.maxWithOrNull(cmp)?.let { return it }
-        installed.filter { compare(it, frps) <= 0 }.maxWithOrNull(cmp)?.let { return it }
-        return installed.minWithOrNull(cmp)
+        // Only the one pinned version is used; other installed versions are ignored.
+        return installed.firstOrNull { it == FreeFrpRelay.FRPC_VERSION }
     }
 
     /** A console note when [frpc] is not the relay's version; null when it matches. */

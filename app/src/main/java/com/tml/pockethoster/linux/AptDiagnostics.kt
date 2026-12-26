@@ -22,11 +22,11 @@ object AptDiagnostics {
 
     fun updateFailed(r: GuestResult): Boolean = !r.ok || failedList.containsMatchIn(r.stderr) || failedList.containsMatchIn(r.stdout)
 
-    private val expired = Regex("""(?i)release file .* is expired""")
+    private val stale = Regex("""(?i)(release file .* is expired|file has unexpected size|hash sum mismatch|mirror sync in progress)""")
 
-    /** apt rejected a Release file as expired (stale mirror or caching proxy copy, or a wrong clock). */
-    fun releaseExpired(r: GuestResult): Boolean = !r.timedOut && !r.cancelled && r.startError == null &&
-        (expired.containsMatchIn(r.stderr) || expired.containsMatchIn(r.stdout))
+    /** apt got an out-of-date index from the mirror path (usually a caching proxy on plain HTTP). */
+    fun staleIndex(r: GuestResult): Boolean = !r.timedOut && !r.cancelled && r.startError == null &&
+        (stale.containsMatchIn(r.stderr) || stale.containsMatchIn(r.stdout))
 
     fun ipv6RouteFailed(r: GuestResult): Boolean = !r.timedOut && !r.cancelled && r.startError == null &&
         (r.stderr.lineSequence() + r.stdout.lineSequence()).any { ipv6Unreachable.containsMatchIn(it) && ipv6Address.containsMatchIn(it) }

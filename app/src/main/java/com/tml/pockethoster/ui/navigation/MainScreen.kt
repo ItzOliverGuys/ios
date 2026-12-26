@@ -54,6 +54,7 @@ import com.tml.pockethoster.data.ModRepository
 import com.tml.pockethoster.data.PrivateServerStorage
 import com.tml.pockethoster.data.ServerRepository
 import com.tml.pockethoster.data.ServerRuntimePaths
+import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.DependencyReport
 import com.tml.pockethoster.domain.ModDependencyResolver
 import com.tml.pockethoster.domain.ServerConfig
@@ -497,7 +498,7 @@ fun MainScreen(
         if (!installs.loaded || frpAutoTried) return@LaunchedEffect
         val wantsFrp = servers.orEmpty().any { it.publicIp.enabled }
         if (!wantsFrp) return@LaunchedEffect
-        val hasFrp = installs.installed.any { it.component == ComponentId.FRP_CLIENT }
+        val hasFrp = installs.installed.any { it.component == ComponentId.FRP_CLIENT && it.version == FreeFrpRelay.FRPC_VERSION }
         val frpJob = installs.jobs.any { it.isArchive && it.component == ComponentId.FRP_CLIENT && it.phase.active }
         if (hasFrp || frpJob) return@LaunchedEffect
         if (catalog.entries == null) {

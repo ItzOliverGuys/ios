@@ -179,9 +179,7 @@ object LinuxSetup {
             ?.filter { it.notInstallableReason == null }
             .orEmpty()
         val byVersion = Comparator<RemoteArtifact> { a, b -> VersionOrder.compare(a.version, b.version) }
-        return list.filter { !it.prerelease && FrpcVersion.sameMinor(it.version) }.maxWithOrNull(byVersion)
-            ?: list.filter { !it.prerelease }.maxWithOrNull(byVersion)
-            ?: list.maxWithOrNull(byVersion)
+        return list.filter { it.version == FreeFrpRelay.FRPC_VERSION }.maxWithOrNull(byVersion)
     }
 
     fun state(
@@ -234,7 +232,11 @@ object LinuxSetup {
         val frp = if (includeFrp) {
             archiveStep(
                 LinuxSetupStepId.FRP_CLIENT,
-                CreateServerRequirements.state(ComponentId.FRP_CLIENT, installed, jobs),
+                CreateServerRequirements.state(
+                    ComponentId.FRP_CLIENT,
+                    installed.filter { it.component != ComponentId.FRP_CLIENT || it.version == FreeFrpRelay.FRPC_VERSION },
+                    jobs,
+                ),
                 jobs.filter { it.isArchive && it.component == ComponentId.FRP_CLIENT },
                 frpArtifact(catalog)?.sizeBytes,
             )

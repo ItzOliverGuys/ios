@@ -211,9 +211,10 @@ class AptDependencyInstaller(
         onProgress(DependencyProgress(DependencyPhase.UPDATING_INDEXES, null, null))
         val marker = updateMarker(rootfs)
         if (marker.isFile && !marker.delete()) throw DependencyInstallException("Could not invalidate the package index timestamp")
-        // A stale "Release file ... is expired" usually comes from a caching proxy between the phone and the
-        // Debian mirror (plain HTTP), not from the clock. First ask caches for a fresh copy, then, if the
-        // mirror itself still serves an expired file, skip only the staleness check (signatures are still verified).
+        // A stale index ("Release file ... is expired", "File has unexpected size", "Hash Sum mismatch") comes
+        // from a caching proxy between the phone and the Debian mirror on plain HTTP, not from the clock.
+        // First ask caches for a fresh copy; if a proxy ignores that, switch the mirrors to HTTPS, which
+        // no proxy can cache (using Android's own CA certificates until Debian's ca-certificates is installed).
         var staleRetry = emptyList<String>()
         var staleAttempts = 0
         while (true) {
@@ -227,9 +228,17 @@ class AptDependencyInstaller(
             }
             if (r.cancelled) stopped(r)
             if (!AptDiagnostics.updateFailed(r)) break
-            if (AptDiagnostics.releaseExpired(r) && staleAttempts < STALE_RETRIES.size) {
-                staleRetry = STALE_RETRIES[staleAttempts++]
-                log("Release file reported expired; retrying with ${staleRetry.joinToString(" ")}")
+            if (AptDiagnostics.staleIndex(r) && staleAttempts < 2) {
+                staleAttempts++
+                if (staleAttempts == 1) {
+                    staleRetry = NO_CACHE
+                    log("Debian mirror served a stale package index; retrying without HTTP caches")
+                } else {
+                    val https = DebianHttps.enable(rootfs, log)
+                    if (!https) throw AptDiagnostics.failure("apt-get update failed", r)
+                    staleRetry = NO_CACHE + listOf("-o", "Acquire::https::CAInfo=${DebianHttps.BUNDLE_GUEST_PATH}")
+                    log("Still stale; retrying over HTTPS")
+                }
                 continue
             }
             if (ipv4Only || !AptDiagnostics.ipv6RouteFailed(r)) throw AptDiagnostics.failure("apt-get update failed", r)
@@ -388,11 +397,8 @@ class AptDependencyInstaller(
 
         val APT_GET = listOf("apt-get", "-o", "APT::Sandbox::User=root", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3")
         val UPDATE_OPTIONS = listOf("-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Languages=none")
-        /** Tried in order when apt reports an expired Release file: bypass HTTP caches, then skip only the Valid-Until check. */
-        val STALE_RETRIES = listOf(
-            listOf("-o", "Acquire::http::No-Cache=true"),
-            listOf("-o", "Acquire::http::No-Cache=true", "-o", "Acquire::Check-Valid-Until=false"),
-        )
+        /** Asks HTTP caches between the phone and the mirror for a fresh copy. */
+        val NO_CACHE = listOf("-o", "Acquire::http::No-Cache=true")
         val DPKG_OPTIONS = listOf("-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold")
     }
 }
