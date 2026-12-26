@@ -129,6 +129,7 @@ class AptDependencyInstaller(
         onProgress(DependencyProgress(DependencyPhase.PREPARING, null, null))
         val prepared = RootfsPreparer.prepare(rootfs)
         if (prepared.changed.isNotEmpty()) log("Prepared ${prepared.changed.joinToString()}")
+        DebianHttps.ensure(rootfs, log)
         checkArchitecture(cancel)
 
         repairIfInterrupted(cancel, onProgress)
@@ -217,6 +218,8 @@ class AptDependencyInstaller(
         // no proxy can cache (using Android's own CA certificates until Debian's ca-certificates is installed).
         var staleRetry = emptyList<String>()
         var staleAttempts = 0
+        var httpsReverted = false
+        DebianHttps.ensure(rootfs, log)
         while (true) {
             if (abort.isCancelled()) throw DependencyInterruptedException("stopped before updating indexes")
             if (cancel.isCancelled()) throw DependencyCancelledException()
@@ -228,6 +231,12 @@ class AptDependencyInstaller(
             }
             if (r.cancelled) stopped(r)
             if (!AptDiagnostics.updateFailed(r)) break
+            if (!httpsReverted && AptDiagnostics.tlsVerifyFailed(r)) {
+                httpsReverted = true
+                DebianHttps.disable(rootfs, log)
+                staleRetry = NO_CACHE
+                continue
+            }
             if (AptDiagnostics.staleIndex(r) && staleAttempts < 2) {
                 staleAttempts++
                 if (staleAttempts == 1) {
