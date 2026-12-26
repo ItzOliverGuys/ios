@@ -191,7 +191,7 @@ object TModLoaderSource : CatalogSource {
     fun parseReleases(json: String): List<RemoteArtifact> {
         val releases = JSONArray(json)
         return (0 until releases.length()).map { releases.getJSONObject(it) }
-            .filter { !it.optBoolean("draft") && it.optString("tag_name").removePrefix("v") == FreeFrpRelay.FRPC_VERSION }
+            .filter { !it.optBoolean("draft") }
             .mapNotNull { release ->
                 val assets = release.getJSONArray("assets")
                 val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
@@ -279,7 +279,7 @@ open class FrpCatalogSource(val targetArch: GuestArch = GuestArch.ARM64) : Catal
         val assetName = Regex("""^frp_[^_]+_${Regex.escape(arch.frpAssetArch)}\.tar\.gz$""")
         val releases = JSONArray(json)
         return (0 until releases.length()).map { releases.getJSONObject(it) }
-            .filter { !it.optBoolean("draft") }
+            .filter { !it.optBoolean("draft") && it.optString("tag_name").removePrefix("v") == FreeFrpRelay.FRPC_VERSION }
             .mapNotNull { release ->
                 val assets = release.getJSONArray("assets")
                 val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
