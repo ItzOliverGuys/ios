@@ -218,12 +218,13 @@ class DesktopSyncCoordinator(
         val installedWids = libMem.workshopRecords.values.map { it.workshopId }.toSet()
 
         val missingWids = manifest.workshopIds.filter { it.isNotBlank() && it !in installedWids }
-        if (missingWids.isNotEmpty() && workshop != null && workshop.isBridgeAvailable()) {
+        val bridge = workshop
+        if (missingWids.isNotEmpty() && bridge != null && bridge.isBridgeAvailable()) {
             missingWids.forEachIndexed { idx, wid ->
                 log("[Cloud Sync] Downloading Workshop mod #${wid} (${idx + 1}/${missingWids.size})…", false)
                 runCatching {
-                    val dl = workshop.download(DesktopWorkshopBridge.APP_TMODLOADER, wid) { msg, _ -> log("[Cloud Sync] Mod #$wid: $msg", false) }
-                    workshop.installDownload(dl, server.id, isPlugin = false, autoEnable = false)
+                    val dl = bridge.download(DesktopWorkshopBridge.APP_TMODLOADER, wid) { msg, _ -> log("[Cloud Sync] Mod #$wid: $msg", false) }
+                    bridge.installDownload(dl, server.id, isPlugin = false, autoEnable = false)
                 }.onFailure { err ->
                     log("[Cloud Sync] Workshop mod #$wid skipped: ${err.message}", true)
                 }
