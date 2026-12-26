@@ -28,7 +28,6 @@ import com.tml.pockethoster.ui.res.Res
 import com.tml.pockethoster.ui.res.ic_brand_logo
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import javax.swing.SwingUtilities
-import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 
 fun main() {
@@ -115,25 +114,30 @@ fun main() {
             height = 800.dp,
             position = WindowPosition(Alignment.Center),
         )
+
+        val handleClose: () -> Unit = {
+            if (isTraySupported && serverActive) {
+                windowVisible = false
+                trayState.sendNotification(
+                    Notification(
+                        title = "tML Pocket Hoster",
+                        message = "${engineState.serverName ?: "Server"} is running in the tray to save RAM. Double-click the tray icon to reopen.",
+                        type = Notification.Type.Info,
+                    ),
+                )
+            } else {
+                workshop.shutdown()
+                engine.shutdown()
+                exitApplication()
+            }
+        }
+
         Window(
-            onCloseRequest = {
-                if (isTraySupported && serverActive) {
-                    windowVisible = false
-                    trayState.sendNotification(
-                        Notification(
-                            title = "tML Pocket Hoster",
-                            message = "${engineState.serverName ?: "Server"} is running in the tray to save RAM. Double-click the tray icon to reopen.",
-                            type = Notification.Type.Info,
-                        ),
-                    )
-                } else {
-                    workshop.shutdown()
-                    engine.shutdown()
-                    exitApplication()
-                }
-            },
+            onCloseRequest = handleClose,
             visible = windowVisible,
             state = windowState,
+            undecorated = true,
+            resizable = true,
             title = "tML Pocket Hoster (${paths.os.displayName})",
             icon = appIcon,
         ) {
@@ -153,52 +157,55 @@ fun main() {
             LaunchedEffect(currentAppearance, resolvedDark, windowVisible) {
                 if (!windowVisible) return@LaunchedEffect
                 SwingUtilities.invokeLater {
-                    DesktopWindowChrome.apply(window, paths.os, currentAppearance, resolvedDark)
-                }
-                if (!window.isDisplayable) {
-                    delay(80L)
-                    SwingUtilities.invokeLater {
-                        DesktopWindowChrome.apply(window, paths.os, currentAppearance, resolvedDark)
-                    }
+                    DesktopWindowChrome.applyTaskbarSafeMaximizedBounds(window)
+                    DesktopWindowChrome.applyAwtBackdrop(window, currentAppearance, resolvedDark)
                 }
             }
 
-            PocketHosterApp(
-                engine = hostEngine,
-                platform = hostPlatform,
-                initialAppearance = initialAppearance,
-                onAppearanceSaved = { next ->
-                    currentAppearance = next
-                    appearanceStore.save(next)
-                },
-                worldCoverStore = hostCovers,
-                worldCoverRenderer = { coverKey, play, mod ->
-                    DesktopGifCoverArt(
-                        coverKey = coverKey,
-                        play = play && windowVisible,
-                        modifier = mod,
-                    )
-                },
-                modsTabContent = { servers, openEditor, openFiles ->
-                    DesktopModsTab(
-                        paths = paths,
-                        platform = hostPlatform,
-                        workshop = hostWorkshop,
-                        servers = servers,
-                        onOpenConfigEditor = openEditor,
-                        onOpenServerFiles = openFiles,
-                    )
-                },
-                cloudSyncTabContent = { servers, reloadServers ->
-                    DesktopCloudSyncTab(
-                        paths = paths,
-                        workshop = hostWorkshop,
-                        servers = servers,
-                        onServersChanged = reloadServers,
-                        coordinator = syncCoordinator,
-                    )
-                },
-            )
+            DesktopThemedWindowFrame(
+                osDisplayName = paths.os.displayName,
+                appearance = currentAppearance,
+                engineState = engineState,
+                windowState = windowState,
+                onCloseRequest = handleClose,
+            ) {
+                PocketHosterApp(
+                    engine = hostEngine,
+                    platform = hostPlatform,
+                    initialAppearance = initialAppearance,
+                    onAppearanceSaved = { next ->
+                        currentAppearance = next
+                        appearanceStore.save(next)
+                    },
+                    worldCoverStore = hostCovers,
+                    worldCoverRenderer = { coverKey, play, mod ->
+                        DesktopGifCoverArt(
+                            coverKey = coverKey,
+                            play = play && windowVisible,
+                            modifier = mod,
+                        )
+                    },
+                    modsTabContent = { servers, openEditor, openFiles ->
+                        DesktopModsTab(
+                            paths = paths,
+                            platform = hostPlatform,
+                            workshop = hostWorkshop,
+                            servers = servers,
+                            onOpenConfigEditor = openEditor,
+                            onOpenServerFiles = openFiles,
+                        )
+                    },
+                    cloudSyncTabContent = { servers, reloadServers ->
+                        DesktopCloudSyncTab(
+                            paths = paths,
+                            workshop = hostWorkshop,
+                            servers = servers,
+                            onServersChanged = reloadServers,
+                            coordinator = syncCoordinator,
+                        )
+                    },
+                )
+            }
         }
     }
 }

@@ -66,8 +66,6 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     // Parses GitHub, Steam Workshop, Cloud Sync, and Microsoft .NET 8 release metadata JSON.
     implementation("org.json:json:20250517")
-    // Native Windows DWM title bar theming (dark mode + exact theme caption colors on Win 10/11).
-    implementation("net.java.dev.jna:jna:5.15.0")
 
     testImplementation("junit:junit:4.13.2")
 }

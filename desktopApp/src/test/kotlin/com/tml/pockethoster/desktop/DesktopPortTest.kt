@@ -22,6 +22,8 @@ import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
 import com.tml.pockethoster.ui.theme.AppThemeStyle
 import com.tml.pockethoster.ui.theme.GlassAccentPreset
+import java.awt.Insets
+import java.awt.Rectangle
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
@@ -284,18 +286,29 @@ class DesktopPortTest {
     }
 
     @Test
-    fun windowChromeResolvesThemeColorsAndWin32ColorRef() {
-        val pixelDark = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = true)
-        assertTrue(pixelDark.dark)
-        assertEquals(0x12182E, pixelDark.captionRgb)
-        assertEquals(0x2E1812, DesktopWindowChrome.rgbToColorRef(pixelDark.captionRgb))
+    fun customWindowChromeComputesTaskbarSafeBoundsResizeAndBackdrop() {
+        // Taskbar-safe work area (1920x1080 with 40px bottom Windows taskbar)
+        val work = DesktopWindowChrome.computeWorkAreaBounds(
+            screenBounds = Rectangle(0, 0, 1920, 1080),
+            insets = Insets(0, 0, 40, 0),
+        )
+        assertEquals(Rectangle(0, 0, 1920, 1040), work)
 
-        val pixelLight = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = false)
-        assertFalse(pixelLight.dark)
-        assertEquals(0xE8EEFC, pixelLight.captionRgb)
+        // Bottom-right resize + minimum size clamping
+        val start = Rectangle(100, 100, 900, 600)
+        val grown = DesktopWindowChrome.computeResizedBounds(start, WindowResizeEdge.BOTTOM_RIGHT, dx = 120, dy = 80)
+        assertEquals(Rectangle(100, 100, 1020, 680), grown)
 
-        val tmlDark = DesktopWindowChrome.resolveColors(AppAppearanceConfig(style = AppThemeStyle.TML_CLASSIC), dark = true)
-        assertEquals(0x1B2444, tmlDark.captionRgb)
+        val clamped = DesktopWindowChrome.computeResizedBounds(start, WindowResizeEdge.TOP_LEFT, dx = 500, dy = 400)
+        assertEquals(DesktopWindowChrome.MIN_WINDOW_WIDTH, clamped.width)
+        assertEquals(DesktopWindowChrome.MIN_WINDOW_HEIGHT, clamped.height)
+        assertEquals(100 + (900 - DesktopWindowChrome.MIN_WINDOW_WIDTH), clamped.x)
+        assertEquals(100 + (600 - DesktopWindowChrome.MIN_WINDOW_HEIGHT), clamped.y)
+
+        // Theme backdrops
+        assertEquals(0x0E1222, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = true))
+        assertEquals(0xF1F4FF, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = false))
+        assertEquals(0x131B37, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.TML_CLASSIC), dark = true))
     }
 
     private fun sampleServer(memoryLimitMb: Int?): ServerConfig = ServerConfig(
