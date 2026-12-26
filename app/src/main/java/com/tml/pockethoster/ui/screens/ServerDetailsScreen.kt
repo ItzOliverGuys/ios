@@ -1,6 +1,9 @@
 package com.tml.pockethoster.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.CoverArt
+import com.tml.pockethoster.ui.components.rememberCover
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -284,7 +287,8 @@ private fun ServerDetailsContent(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ServerIdentityCard(server)
+            ServerIdentityCard(server, if (isActiveServer) runState else ServerRunState.STOPPED,
+                setupReady = linuxReady && (!server.software.supportsMods || hasTmlInstalled))
             if (server.software.hostable) {
                 ServerHostingActionsCard(
                     showMods = server.software.supportsMods,
@@ -411,7 +415,15 @@ private fun ServerDetailsContent(
 }
 
 @Composable
-private fun ServerIdentityCard(server: ServerConfig) {
+private fun ServerIdentityCard(server: ServerConfig, state: ServerRunState, setupReady: Boolean) {
+    val status = when {
+        !server.software.hostable -> stringResource(R.string.runtime_unavailable)
+        state == ServerRunState.ERROR -> stringResource(R.string.status_error)
+        state == ServerRunState.STARTING -> stringResource(R.string.status_starting)
+        state == ServerRunState.STOPPING -> stringResource(R.string.status_stopping)
+        state == ServerRunState.RUNNING -> stringResource(R.string.status_running)
+        else -> stringResource(R.string.card_menu_status_offline)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -424,18 +436,11 @@ private fun ServerIdentityCard(server: ServerConfig) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(width = 90.dp, height = 60.dp),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = server.software.icon(),
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    CoverArt(rememberCover(server.id), Modifier.fillMaxSize())
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -462,17 +467,22 @@ private fun ServerIdentityCard(server: ServerConfig) {
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant),
+                        .background(when (state) {
+                            ServerRunState.RUNNING -> MaterialTheme.colorScheme.primary
+                            ServerRunState.ERROR -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.runtime_unavailable),
+                    text = status,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Text(
-                text = stringResource(R.string.runtime_unavailable_profile_note),
+            if (!server.software.hostable || (state == ServerRunState.STOPPED && !setupReady)) Text(
+                text = if (server.software.hostable) "Check Readiness below for setup and installation details."
+                    else stringResource(R.string.runtime_unavailable_profile_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -553,15 +563,7 @@ private fun DetailsTopBar(
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        ToolHeading(title, R.drawable.pixel_servers, Modifier.weight(1f))
     }
 }
 
@@ -587,7 +589,14 @@ private fun EditServerScreen(
     var saveFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = isSaving) {}
+    val leave = guardedServerExit(
+        dirty = name != server.name || worldName != server.world.worldName ||
+            worldSize != server.world.worldSize || difficulty != server.world.difficulty ||
+            seed != server.world.seed || maxPlayersText != server.world.maxPlayers.toString() ||
+            portText != server.world.port.toString(),
+        saving = isSaving,
+        onExit = onCancel,
+    )
 
     val nameIssue = ServerConfigValidator.validateName(name)
     val worldNameIssue = ServerConfigValidator.validateWorldName(worldName)
@@ -643,7 +652,7 @@ private fun EditServerScreen(
     ) {
         DetailsTopBar(
             title = stringResource(R.string.edit_server_title),
-            onBack = onCancel,
+            onBack = leave,
         )
         Column(
             modifier = Modifier
@@ -866,7 +875,7 @@ private fun EditServerScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(
-                onClick = onCancel,
+                onClick = leave,
                 enabled = !isSaving,
                 modifier = Modifier.weight(1f),
             ) {

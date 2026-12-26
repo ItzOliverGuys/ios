@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.R
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.WorldBanner
+import com.tml.pockethoster.ui.components.WorldCover
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -171,27 +175,32 @@ fun CloudSyncScreen(
         bannerIsError = isError
     }
 
-    fun refreshAll() {
-        links = store.loadAllLinks()
-        if (store.loadSession() == null) {
-            groups = emptyList()
-            session = null
-            return
-        }
-        scope.launch {
-            busy = true
-            busyLabel = "Refreshing shared servers…"
+    // Keep the refresh in the action that requested it. Otherwise that action can re-enable
+    // sign-out while an older group list is still in flight.
+    suspend fun refreshAll() {
+        busy = true
+        busyLabel = "Refreshing shared servers…"
+        try {
+            links = withContext(Dispatchers.IO) { store.loadAllLinks() }
+            val account = withContext(Dispatchers.IO) { store.loadSession() }
+            session = account
+            if (account == null) {
+                groups = emptyList()
+                return
+            }
             runCatching { withContext(Dispatchers.IO) { api.listGroups() } }
                 .onSuccess {
-                    groups = it
-                    session = store.loadSession()
-                    links = store.loadAllLinks()
+                    session = withContext(Dispatchers.IO) { store.loadSession() }
+                    groups = if (session?.user?.id == account.user.id) it else emptyList()
                     onSyncStateChanged()
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     session = store.loadSession()
+                    if (session?.user?.id != account.user.id) groups = emptyList()
                     setBanner(err.message ?: "Could not load shared servers", isError = true)
                 }
+        } finally {
             busy = false
             busyLabel = null
         }
@@ -230,21 +239,10 @@ fun CloudSyncScreen(
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Shared Servers",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Friend hosting · anyone can start, world & mods sync",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                ToolHeading("Shared Servers", R.drawable.pixel_cloud, Modifier.weight(1f),
+                    session?.let { "@${it.user.username}  ·  ${groups.size} shared" })
                 if (session != null) {
-                    IconButton(onClick = { refreshAll() }, enabled = !busy) {
+                    IconButton(onClick = { scope.launch { refreshAll() } }, enabled = !busy) {
                         Icon(
                             Icons.Outlined.Refresh,
                             contentDescription = "Refresh",
@@ -259,7 +257,11 @@ fun CloudSyncScreen(
                 contentPadding = PaddingValues(horizontal = UiTokens.ScreenPadding, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(UiTokens.SectionGap),
             ) {
-                if (busy && busyLabel != null) {
+                if (session == null) item(key = "shared-cover") {
+                    WorldBanner("Host together", "Share worlds and mods with friends", WorldCover.HARBOR)
+                }
+                val loadingMessage = busyLabel
+                if (busy && loadingMessage != null) {
                     item(key = "busy-banner") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -273,7 +275,7 @@ fun CloudSyncScreen(
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Text(
-                                    text = busyLabel!!,
+                                    text = loadingMessage,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
@@ -282,7 +284,8 @@ fun CloudSyncScreen(
                     }
                 }
 
-                if (bannerMessage != null) {
+                val notice = bannerMessage
+                if (notice != null) {
                     item(key = "status-banner") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -294,7 +297,7 @@ fun CloudSyncScreen(
                             },
                         ) {
                             Text(
-                                text = bannerMessage!!,
+                                text = notice,
                                 modifier = Modifier.padding(12.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (bannerIsError) {
@@ -342,12 +345,12 @@ fun CloudSyncScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
                                     selected = !isRegisterMode,
-                                    onClick = { isRegisterMode = false; setBanner(null) },
+                                    onClick = { if (!busy) { isRegisterMode = false; setBanner(null) } },
                                     label = { Text("Sign In") },
                                 )
                                 FilterChip(
                                     selected = isRegisterMode,
-                                    onClick = { isRegisterMode = true; setBanner(null) },
+                                    onClick = { if (!busy) { isRegisterMode = true; setBanner(null) } },
                                     label = { Text("Create Account") },
                                 )
                             }
@@ -379,24 +382,28 @@ fun CloudSyncScreen(
                             Spacer(modifier = Modifier.height(14.dp))
                             Button(
                                 onClick = {
+                                    val register = isRegisterMode
+                                    val user = username.trim()
+                                    val secret = password
+                                    busy = true
                                     scope.launch {
-                                        busy = true
-                                        busyLabel = if (isRegisterMode) "Creating account…" else "Signing in…"
+                                        busyLabel = if (register) "Creating account…" else "Signing in…"
                                         setBanner(null)
                                         runCatching {
                                             withContext(Dispatchers.IO) {
-                                                if (isRegisterMode) api.register(username, password) else api.login(username, password)
+                                                if (register) api.register(user, secret) else api.login(user, secret)
                                             }
                                         }.onSuccess { signedIn ->
                                             session = signedIn
                                             password = ""
+                                            showPassword = false
                                             onSyncStateChanged()
                                             refreshAll()
                                         }.onFailure { err ->
                                             setBanner(err.message ?: "Authentication failed", isError = true)
+                                            busy = false
+                                            busyLabel = null
                                         }
-                                        busy = false
-                                        busyLabel = null
                                     }
                                 },
                                 enabled = !busy && username.trim().length >= 3 && password.length >= 8,
@@ -1202,21 +1209,7 @@ fun ServerCloudSyncPage(
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Friend Access & Sync",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = server.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ToolHeading("Friend Access & Sync", R.drawable.pixel_cloud, Modifier.weight(1f), server.name)
             IconButton(onClick = { reload() }, enabled = !busy) {
                 Icon(
                     Icons.Outlined.Refresh,
@@ -1233,7 +1226,8 @@ fun ServerCloudSyncPage(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (busy && progressText != null) {
+            val progress = progressText
+            if (busy && progress != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -1246,7 +1240,7 @@ fun ServerCloudSyncPage(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Text(
-                            text = progressText!!,
+                            text = progress,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -1254,14 +1248,15 @@ fun ServerCloudSyncPage(
                 }
             }
 
-            if (statusMessage != null) {
+            val status = statusMessage
+            if (status != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 ) {
                     Text(
-                        text = statusMessage!!,
+                        text = status,
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,

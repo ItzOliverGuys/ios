@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.ToolBadge
+import com.tml.pockethoster.ui.components.PixelIcon
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -151,6 +153,7 @@ fun ConsoleScreen(
     var commandText by rememberSaveable(server.id) { mutableStateOf("") }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var confirmForceStop by remember { mutableStateOf(false) }
+    var deleteLog by remember(server.id) { mutableStateOf<String?>(null) }
     var showTunnelErrorDialog by remember { mutableStateOf(false) }
     var showPlayersSheet by remember { mutableStateOf(false) }
 
@@ -203,14 +206,17 @@ fun ConsoleScreen(
     }
 
     LaunchedEffect(server.id, selectedSessionId, sessionsRefreshTick) {
+        sessionLines = emptyList()
         if (selectedSessionId.isNotEmpty() && selectedSessionId != LIVE_SESSION_KEY) {
+            val requested = selectedSessionId
             sessionLines = withContext(Dispatchers.IO) {
-                sessionStore.readSessionLines(selectedSessionId)
+                sessionStore.readSessionLines(requested)
             }
         }
     }
 
     val viewingLive = selectedSessionId == LIVE_SESSION_KEY && isThisServerActive
+    val archivedWhileRunning = isThisServerBusy && !viewingLive
     val displayLines = if (viewingLive) activeLines else sessionLines
 
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -218,12 +224,14 @@ fun ConsoleScreen(
         if (imeOpen && displayLines.isNotEmpty()) listState.scrollToItem(displayLines.lastIndex)
     }
 
-    LaunchedEffect(displayLines.size, viewingLive) {
+    var firstOutput by remember(server.id, selectedSessionId) { mutableStateOf(true) }
+    LaunchedEffect(displayLines.size, displayLines.lastOrNull(), viewingLive, selectedSessionId) {
         if (displayLines.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = displayLines.size <= 30 || (displayLines.lastIndex - lastVisible) <= 8
-            if (nearBottom || !viewingLive) {
+            val nearBottom = (displayLines.lastIndex - lastVisible) <= 3
+            if (firstOutput || nearBottom) {
                 listState.scrollToItem(displayLines.lastIndex)
+                firstOutput = false
             }
         }
     }
@@ -258,7 +266,8 @@ fun ConsoleScreen(
                         contentDescription = stringResource(R.string.back),
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                ToolBadge(R.drawable.pixel_terminal, small = true)
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -277,9 +286,12 @@ fun ConsoleScreen(
                         )
                     }
                     Text(
-                        text = runStatus.statusDetail
-                            ?.takeIf { isThisServerActive }
-                            ?: if (sessions.isNotEmpty()) "${sessions.size} saved session(s)" else stringResource(R.string.console_subtitle),
+                        text = when {
+                            archivedWhileRunning -> "Saved log · read only"
+                            viewingLive -> runStatus.statusDetail ?: "Live console"
+                            sessions.isNotEmpty() -> "Console · ${sessions.size} saved"
+                            else -> "Console · Offline"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isThisServerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -369,13 +381,7 @@ fun ConsoleScreen(
                                 if (viewingLive) {
                                     onClearConsole()
                                 } else if (selectedSessionId.isNotEmpty()) {
-                                    val idToDelete = selectedSessionId
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { sessionStore.deleteSession(idToDelete) }
-                                        sessionLines = emptyList()
-                                        selectedSessionId = ""
-                                        sessionsRefreshTick++
-                                    }
+                                    deleteLog = selectedSessionId
                                 }
                             },
                         )
@@ -681,16 +687,21 @@ fun ConsoleScreen(
                             .padding(20.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = if (isThisServerBusy) {
-                                "Waiting for output from ${server.name}…"
-                            } else {
-                                "No saved console session for ${server.name} yet. Tap Start to launch."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8EA184),
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PixelIcon(R.drawable.pixel_terminal, Modifier.size(44.dp))
+                            Text(
+                                text = when {
+                                    !viewingLive && selectedSessionId.isNotEmpty() -> "No output in this saved log."
+                                    isThisServerBusy -> "Waiting for server output…"
+                                    anyOtherRunning -> "Another server is running."
+                                    else -> "Start the server to see output."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA8CABC),
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                 } else {
                     SelectionContainer {
@@ -764,6 +775,7 @@ fun ConsoleScreen(
             }
 
             fun dispatchCommand() {
+                if (archivedWhileRunning) return
                 val trimmed = commandText.trim()
                 if (trimmed.isEmpty()) return
                 commandText = ""
@@ -791,13 +803,14 @@ fun ConsoleScreen(
             ) {
                 OutlinedTextField(
                     value = commandText,
+                    enabled = !archivedWhileRunning,
                     onValueChange = { commandText = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     placeholder = {
                         Text(
-                            text = stringResource(R.string.console_command_placeholder),
+                            text = if (archivedWhileRunning) "Select Live to send commands" else stringResource(R.string.console_command_placeholder),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     },
@@ -806,10 +819,10 @@ fun ConsoleScreen(
                 )
                 Surface(
                     onClick = { dispatchCommand() },
-                    enabled = commandText.isNotBlank(),
+                    enabled = !archivedWhileRunning && commandText.isNotBlank(),
                     modifier = Modifier.size(48.dp),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (commandText.isNotBlank()) {
+                    color = if (!archivedWhileRunning && commandText.isNotBlank()) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
@@ -820,7 +833,7 @@ fun ConsoleScreen(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = stringResource(R.string.console_send),
                             modifier = Modifier.size(20.dp),
-                            tint = if (commandText.isNotBlank()) {
+                            tint = if (!archivedWhileRunning && commandText.isNotBlank()) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
@@ -839,6 +852,25 @@ fun ConsoleScreen(
                 onForceKillServer()
             },
             onDismiss = { confirmForceStop = false },
+        )
+    }
+
+    deleteLog?.let { id ->
+        AlertDialog(
+            onDismissRequest = { deleteLog = null },
+            title = { Text("Delete saved log?") },
+            text = { Text("This removes one console log for ${server.name}. It cannot be undone.") },
+            dismissButton = { TextButton(onClick = { deleteLog = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                TextButton(enabled = id != runStatus.activeSessionId || !isThisServerBusy, onClick = {
+                    deleteLog = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { sessionStore.deleteSession(id) }
+                        if (selectedSessionId == id) selectedSessionId = ""
+                        sessionsRefreshTick++
+                    }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
         )
     }
 

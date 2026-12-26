@@ -4,6 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.ToolHeading
+import com.tml.pockethoster.ui.components.CoverArt
+import com.tml.pockethoster.ui.components.WorldCover
+import com.tml.pockethoster.ui.components.rememberCover
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -134,8 +140,8 @@ fun ModsScreen(
     var subTab by rememberSaveable {
         mutableStateOf(if (openOnWorkshop || workshopSearch != null) ModsSubTab.STEAM_MODS else ModsSubTab.INSTALLED)
     }
-    LaunchedEffect(openOnWorkshop, workshopSearch) {
-        if (openOnWorkshop || workshopSearch != null) {
+    LaunchedEffect(openOnWorkshop, workshopSearch, isTabActive) {
+        if (isTabActive && (openOnWorkshop || workshopSearch != null)) {
             subTab = ModsSubTab.STEAM_MODS
         }
     }
@@ -165,8 +171,8 @@ fun ModsScreen(
     var allServerConfigs by remember { mutableStateOf<List<ModConfigFile>>(emptyList()) }
     var showAllConfigsDialog by remember { mutableStateOf(false) }
 
-    if (onBack != null) {
-        BackHandler { onBack() }
+    BackHandler(enabled = isTabActive && (onBack != null || (subTab == ModsSubTab.INSTALLED && searchQuery.isNotEmpty()))) {
+        if (searchQuery.isNotEmpty()) searchQuery = "" else onBack?.invoke()
     }
 
     val filesDir = context.filesDir
@@ -358,7 +364,7 @@ fun ModsScreen(
                 .fillMaxSize()
                 .padding(horizontal = UiTokens.ScreenPadding, vertical = 10.dp),
         ) {
-            // Row 1: Compact title + server dropdown pill + Import + Overflow actions menu
+            // Keep the global library actions separate from this server's enabled selection.
             val enabledCount = mods.count { it.enabled }
             val hasWorkshopMods = mods.any { !it.workshopId.isNullOrBlank() }
 
@@ -375,70 +381,8 @@ fun ModsScreen(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
-                Text(
-                    text = stringResource(R.string.mods_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-
-                if (servers.isNotEmpty() && selectedServer != null) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        Surface(
-                            onClick = { if (servers.size > 1) showServerMenu = true },
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${selectedServer.name} · $enabledCount/${mods.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (servers.size > 1) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ArrowDropDown,
-                                        contentDescription = "Switch server",
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showServerMenu,
-                            onDismissRequest = { showServerMenu = false },
-                        ) {
-                            servers.forEach { server ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = server.name,
-                                            fontWeight = if (server.id == selectedServer.id) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (server.id == selectedServer.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    onClick = {
-                                        showServerMenu = false
-                                        onSelectServer(server)
-                                        feedbackBanner = null
-                                    },
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
+                ToolHeading(stringResource(R.string.mods_title), R.drawable.pixel_mods, Modifier.weight(1f),
+                    detail = if (selectedServer == null) "Shared library" else null)
 
                 IconButton(
                     onClick = { importModsLauncher.launch(arrayOf("*/*")) },
@@ -560,7 +504,46 @@ fun ModsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Row 2: Clean 3-way segmented bar (Installed · Steam Mods · Steam Plugins)
+            if (selectedServer != null) {
+                val canSwitch = servers.size > 1 && !isApplyingUpdates && !isDownloadingDeps && !isCheckingUpdates
+                Box {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.then(if (canSwitch) Modifier.clickable { showServerMenu = true } else Modifier)
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(shape = RoundedCornerShape(9.dp)) {
+                                CoverArt(rememberCover(selectedServer.id), Modifier.size(70.dp, 42.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(selectedServer.name, style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                                Text("$enabledCount enabled · ${mods.size} in library", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (canSwitch) Icon(Icons.Filled.ArrowDropDown, contentDescription = "Switch server")
+                        }
+                    }
+                    DropdownMenu(expanded = showServerMenu && canSwitch, onDismissRequest = { showServerMenu = false }) {
+                        servers.filterNot { it.id == selectedServer.id }.forEach { server ->
+                            DropdownMenuItem(text = { Text(server.name) }, onClick = {
+                                showServerMenu = false
+                                onSelectServer(server)
+                            })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            // Installed · Steam Mods · Steam Plugins
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -886,7 +869,7 @@ fun ModsScreen(
 
                     if (mods.isEmpty()) {
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                             shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -894,16 +877,11 @@ fun ModsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                                    .padding(bottom = 20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Extension,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(46.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
+                                CoverArt(WorldCover.SPORES, Modifier.fillMaxWidth().height(100.dp), play = false)
+                                Spacer(modifier = Modifier.height(16.dp))
                                 Text(
                                     text = stringResource(R.string.mods_empty_list_title),
                                     style = MaterialTheme.typography.titleMedium,
@@ -912,7 +890,8 @@ fun ModsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Download mods from Steam Mods / Steam Plugins or import local .tmod files. Every server shares your library and picks its own active mods.",
+                                    text = "Download from Steam or import a .tmod file. Choose which mods run on each server.",
+                                    modifier = Modifier.padding(horizontal = 24.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
