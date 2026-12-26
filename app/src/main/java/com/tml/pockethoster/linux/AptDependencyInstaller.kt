@@ -237,16 +237,19 @@ class AptDependencyInstaller(
                 staleRetry = NO_CACHE
                 continue
             }
-            if (AptDiagnostics.staleIndex(r) && staleAttempts < 2) {
+            if (AptDiagnostics.staleIndex(r) && staleAttempts < 3) {
                 staleAttempts++
                 if (staleAttempts == 1) {
                     staleRetry = NO_CACHE
                     log("Debian mirror served a stale package index; retrying without HTTP caches")
-                } else {
-                    val https = DebianHttps.enable(rootfs, log)
-                    if (!https) throw AptDiagnostics.failure("apt-get update failed", r)
+                } else if (staleAttempts == 2 && DebianHttps.enable(rootfs, log)) {
                     staleRetry = NO_CACHE + listOf("-o", "Acquire::https::CAInfo=${DebianHttps.BUNDLE_GUEST_PATH}")
                     log("Still stale; retrying over HTTPS")
+                } else {
+                    // What worked before: accept an expired Release file (signatures are still verified).
+                    staleAttempts = 3
+                    staleRetry = staleRetry.ifEmpty { NO_CACHE } + listOf("-o", "Acquire::Check-Valid-Until=false")
+                    log("Still stale; retrying without the Valid-Until check")
                 }
                 continue
             }
