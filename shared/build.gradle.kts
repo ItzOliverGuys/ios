@@ -96,6 +96,12 @@ kotlin {
         }
     }
 
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target: KotlinNativeTarget ->
         val rid = monoRids.getValue(target.name)
         val nativeDir = monoNativeDir(rid)

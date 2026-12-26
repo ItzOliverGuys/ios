@@ -42,13 +42,30 @@ using var shutdownCts = new CancellationTokenSource();
 void TouchActivity() => Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
 
 using var steam = new AnonymousSteamSession();
-using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-
-if (File.Exists(endpoint)) File.Delete(endpoint);
-listener.Bind(new UnixDomainSocketEndPoint(endpoint));
-listener.Listen(12);
-File.WriteAllText(endpoint + ".ready", "ok");
-Console.WriteLine($"[WorkshopBridge] Listening on {endpoint} (idle shutdown after {(int)idleTimeout.TotalSeconds}s)");
+bool useTcp = endpoint.StartsWith("tcp://", StringComparison.OrdinalIgnoreCase);
+Socket listener;
+if (useTcp)
+{
+    var hostPort = endpoint.Substring("tcp://".Length);
+    var colonIdx = hostPort.LastIndexOf(':');
+    var port = colonIdx >= 0 && int.TryParse(hostPort.Substring(colonIdx + 1), out var p) ? p : 0;
+    listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+    listener.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port));
+    listener.Listen(12);
+    var boundPort = ((System.Net.IPEndPoint)listener.LocalEndPoint!).Port;
+    Console.WriteLine($"[WorkshopBridge] READY_TCP:{boundPort}");
+    Console.WriteLine($"[WorkshopBridge] Listening on 127.0.0.1:{boundPort} (idle shutdown after {(int)idleTimeout.TotalSeconds}s)");
+}
+else
+{
+    listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+    if (File.Exists(endpoint)) File.Delete(endpoint);
+    listener.Bind(new UnixDomainSocketEndPoint(endpoint));
+    listener.Listen(12);
+    File.WriteAllText(endpoint + ".ready", "ok");
+    Console.WriteLine($"[WorkshopBridge] Listening on {endpoint} (idle shutdown after {(int)idleTimeout.TotalSeconds}s)");
+}
+using var listenerGuard = listener;
 
 // Background idle watchdog: releases PRoot + .NET 8 + SteamKit2 RAM when Workshop is not in use.
 _ = Task.Run(async () =>
@@ -89,8 +106,11 @@ catch (OperationCanceledException)
 }
 finally
 {
-    try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* ignore */ }
-    try { if (File.Exists(endpoint + ".ready")) File.Delete(endpoint + ".ready"); } catch { /* ignore */ }
+    if (!useTcp)
+    {
+        try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* ignore */ }
+        try { if (File.Exists(endpoint + ".ready")) File.Delete(endpoint + ".ready"); } catch { /* ignore */ }
+    }
 }
 
 return 0;
