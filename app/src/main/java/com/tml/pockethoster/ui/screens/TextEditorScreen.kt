@@ -7,6 +7,8 @@ import android.provider.DocumentsContract
 import android.text.format.DateUtils
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
+import com.tml.pockethoster.ui.components.LocalTabVisible
+import com.tml.pockethoster.ui.components.ToolBadge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -234,7 +236,7 @@ internal fun TextEditorScreen(
     }
 
     fun updateText(next: TextFieldValue) {
-        if (!editing) return
+        if (!editing || saving) return
         if (next.text != value.text) {
             history.record(next.text, System.currentTimeMillis())
             syncHistoryFlags()
@@ -262,10 +264,18 @@ internal fun TextEditorScreen(
         val current = load as? EditorLoad.Ready ?: return
         if (saving || readOnly) return
         val text = value.text
+        val expected = original
         saving = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { files.writeText(path, text, current.format) }
+                runCatching {
+                    // Another editor or a server can change the same config through the document provider.
+                    val disk = files.readText(path) as? TextFileRead.Loaded
+                    check(disk != null && disk.text == expected && disk.format == current.format) {
+                        "File changed on disk. Copy your edits before reopening the file."
+                    }
+                    files.writeText(path, text, current.format)
+                }
             }
             saving = false
             result.onSuccess { saved ->
@@ -312,6 +322,7 @@ internal fun TextEditorScreen(
     }
 
     fun handleBack(fromSystem: Boolean) {
+        if (saving) return
         val action = TextScreenModes.onBack(
             mode = if (editing) TextScreenMode.Edit else TextScreenMode.View,
             dirty = dirty,
@@ -325,7 +336,7 @@ internal fun TextEditorScreen(
         }
     }
 
-    BackHandler { handleBack(fromSystem = true) }
+    BackHandler(enabled = LocalTabVisible.current) { handleBack(fromSystem = true) }
 
     val subtitle = run {
         val parts = ArrayList<String>(3)
@@ -361,7 +372,7 @@ internal fun TextEditorScreen(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
         ) {
             FileTopBar(
-                fileName = fileName,
+                fileName = if (dirty) "• $fileName" else fileName,
                 subtitle = if (editing) stringResource(R.string.editor_editing_subtitle, subtitle) else subtitle,
                 editing = editing,
                 canEdit = canEdit,
@@ -425,11 +436,11 @@ internal fun TextEditorScreen(
                         editing = editing,
                         wrap = wrap || wrapForced,
                         wrapToggleEnabled = !wrapForced,
-                        canUndo = canUndo,
-                        canRedo = canRedo,
+                        canUndo = canUndo && !saving,
+                        canRedo = canRedo && !saving,
                         onToggleWrap = { wrap = !wrap },
-                        onUndo = { applyHistory(history.undo()) },
-                        onRedo = { applyHistory(history.redo()) },
+                        onUndo = { if (!saving) applyHistory(history.undo()) },
+                        onRedo = { if (!saving) applyHistory(history.redo()) },
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     if (editing) {
@@ -658,13 +669,15 @@ private fun FileTopBar(
     onSave: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) {
+        IconButton(onClick = onBack, enabled = !saving) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = stringResource(R.string.editor_close),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
+        ToolBadge(R.drawable.pixel_scribe, small = true)
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = fileName,

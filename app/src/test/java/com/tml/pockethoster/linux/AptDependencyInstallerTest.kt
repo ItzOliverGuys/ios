@@ -105,6 +105,69 @@ class AptDependencyInstallerTest {
     }
 
     @Test
+    fun exit100PropagatesCauseWithoutCommandOrCredentials() {
+        writeStatus(stanza("libc6", "installed"))
+        val runner = FakeRunner { cmd, _, _ ->
+            base(cmd) ?: GuestResult(cmd, 100, "Err:1 mirror", "E: Failed to fetch https://user:password@deb.debian.org/dists/file?token=secret Temporary failure resolving 'deb.debian.org'")
+        }
+        val failure = runCatching { AptDependencyInstaller(root, "debian-13", runner).install(mono) }.exceptionOrNull() as DependencyInstallException
+        assertTrue(failure.message!!.contains("exit 100"))
+        assertTrue(failure.message!!.contains("DNS"))
+        assertFalse(failure.message!!.contains("Sandbox"))
+        assertFalse(failure.message!!.contains("password"))
+        assertFalse(failure.output.contains("secret"))
+        assertEquals(1, commands.count { apt(it, "update") })
+        assertFalse(AptDependencyInstaller.updateMarker(root).exists())
+    }
+
+    @Test
+    fun partialIndexFailureWithZeroExitNeverBecomesFresh() {
+        writeStatus(stanza("libc6", "installed"))
+        val runner = FakeRunner { cmd, _, _ ->
+            base(cmd) ?: GuestResult(cmd, 0, "Hit:1 mirror", "W: Some index files failed to download. They have been ignored.")
+        }
+        val failure = runCatching { AptDependencyInstaller(root, "debian-13", runner).install(mono) }.exceptionOrNull()
+        assertTrue(failure is DependencyInstallException)
+        assertFalse(AptDependencyInstaller.updateMarker(root).exists())
+        assertFalse(commands.any { apt(it, "install") })
+    }
+
+    @Test
+    fun ipv6RouteFailureRetriesOnlyOnceAndPreservesVerification() {
+        writeStatus(stanza("libc6", "installed"))
+        val runner = FakeRunner { cmd, _, _ ->
+            base(cmd) ?: GuestResult(cmd, 100, "", "E: Cannot initiate the connection to deb.debian.org:80 (2a04:4e42::644). Network is unreachable")
+        }
+        val error = runCatching { AptDependencyInstaller(root, "debian-13", runner).install(mono) }.exceptionOrNull()
+        assertTrue(error is DependencyInstallException)
+        val updates = commands.filter { apt(it, "update") }
+        assertEquals(2, updates.size)
+        assertFalse("Acquire::ForceIPv4=true" in updates.first())
+        assertTrue("Acquire::ForceIPv4=true" in updates.last())
+        assertTrue(updates.all { "APT::Update::Error-Mode=any" in it })
+    }
+
+    @Test
+    fun addressResolutionIsScopedAndFailsOpenToNormalGuestDns() {
+        val hosts = DebianMirrorHosts.generate { host ->
+            if (host == "security.debian.org") throw java.net.UnknownHostException()
+            arrayOf(java.net.InetAddress.getByName("192.0.2.1"), java.net.InetAddress.getByName("127.0.0.1"))
+        }!!
+        assertTrue(hosts.contains("localhost"))
+        assertTrue(hosts.contains("192.0.2.1 deb.debian.org"))
+        assertFalse(hosts.contains("127.0.0.1 deb.debian.org"))
+        assertTrue(DebianMirrorHosts.generate { emptyArray() } == null)
+    }
+
+    @Test
+    fun oldLogRecoversClockAndStorageErrorsWithoutMisdiagnosingOtherFailures() {
+        assertTrue(AptDiagnostics.summary("E: Release file for trixie is not valid yet\n== Failed: apt-get update failed (Exit code 100)")!!.contains("date and time"))
+        assertTrue(AptDiagnostics.summary("E: Write error (28: No space left on device)")!!.contains("storage"))
+        assertTrue(AptDiagnostics.summary("== Failed: apt-get update failed (Exit code 100)") == null)
+        assertFalse(AptDiagnostics.updateFailed(result(listOf("apt-get"), "W: harmless warning")))
+    }
+
+    @Test
     fun installsMissingPackagesAfterUpdate() {
         writeStatus(stanza("libc6", "installed"))
         val runner = FakeRunner { cmd, _, onLine ->
@@ -178,12 +241,24 @@ class AptDependencyInstallerTest {
         }
     }
 
-    @Test
-    fun cancelBeforeDpkgStartsIsACleanCancel() {
+    private fun seedFreshIndexes() {
         writeStatus()
         File(root, "var/lib/apt/lists").mkdirs()
         File(root, "var/lib/apt/lists/x_Packages").writeText("x")
-        AptDependencyInstaller.updateMarker(root).apply { parentFile.mkdirs(); writeText("0") }
+        AptDependencyInstaller.updateMarker(root).apply { parentFile.mkdirs(); writeText("1000"); check(setLastModified(1000L)) }
+    }
+
+    @Test
+    fun clockCorrectionDoesNotLeaveFutureIndexesFresh() {
+        seedFreshIndexes()
+        val runner = FakeRunner { cmd, _, _ -> result(cmd) }
+        assertTrue(AptDependencyInstaller(root, "debian-13", runner, clock = { 1000L }).indexesFresh())
+        assertFalse(AptDependencyInstaller(root, "debian-13", runner, clock = { 500L }).indexesFresh())
+    }
+
+    @Test
+    fun cancelBeforeDpkgStartsIsACleanCancel() {
+        seedFreshIndexes()
         val cancelled = AtomicBoolean(false)
         val runner = FakeRunner { cmd, cancel, _ ->
             base(cmd) ?: when {
@@ -201,10 +276,7 @@ class AptDependencyInstallerTest {
 
     @Test
     fun abortDuringDpkgIsAnInterruption() {
-        writeStatus()
-        File(root, "var/lib/apt/lists").mkdirs()
-        File(root, "var/lib/apt/lists/x_Packages").writeText("x")
-        AptDependencyInstaller.updateMarker(root).apply { parentFile.mkdirs(); writeText("0") }
+        seedFreshIndexes()
         val abort = AtomicBoolean(false)
         val runner = FakeRunner { cmd, cancel, onLine ->
             base(cmd) ?: when {
@@ -229,10 +301,7 @@ class AptDependencyInstallerTest {
 
     @Test
     fun userCancelIsIgnoredOnceDpkgUnpacks() {
-        writeStatus()
-        File(root, "var/lib/apt/lists").mkdirs()
-        File(root, "var/lib/apt/lists/x_Packages").writeText("x")
-        AptDependencyInstaller.updateMarker(root).apply { parentFile.mkdirs(); writeText("0") }
+        seedFreshIndexes()
         val cancel = AtomicBoolean(false)
         var cancelSeenDuringDpkg = true
         val runner = FakeRunner { cmd, c, onLine ->

@@ -91,10 +91,9 @@ class LinuxSetupTest {
     }
 
     @Test
-    fun allThreeDetectedClosesTheDialog() {
+    fun allThreeDetectedDoNotQueueAnything() {
         val s = state(installed = listOf(debian, dotnet8), db = allDeps)
         assertTrue(s.allInstalled)
-        assertFalse(LinuxSetup.shouldShowDialog(loaded = true, allInstalled = s.allInstalled, serverActive = false))
         assertTrue(LinuxSetup.nextActions(s, catalog, retry = true).isEmpty())
     }
 
@@ -152,10 +151,11 @@ class LinuxSetupTest {
     }
 
     @Test
-    fun dialogNeverShownWhileServerRunsOrBeforeLoad() {
-        assertFalse(LinuxSetup.shouldShowDialog(loaded = true, allInstalled = false, serverActive = true))
-        assertFalse(LinuxSetup.shouldShowDialog(loaded = false, allInstalled = false, serverActive = false))
-        assertTrue(LinuxSetup.shouldShowDialog(loaded = true, allInstalled = false, serverActive = false))
+    fun failedVerificationCannotShowReadyJustBecauseDpkgListedEveryPackage() {
+        val s = state(installed = listOf(debian, dotnet8), db = allDeps, jobs = listOf(depsJob(JobPhase.FAILED, "ICU did not load")))
+        assertFalse(s.allInstalled)
+        assertTrue(LinuxSetup.nextActions(s, catalog, retry = false).isEmpty())
+        assertEquals(listOf(LinuxSetupAction.InstallDependencies), LinuxSetup.nextActions(s, catalog, retry = true))
     }
 
     @Test

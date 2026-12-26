@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.tml.pockethoster.linux.AptDiagnostics
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -161,7 +163,7 @@ internal fun DependencyDetailsSheet(
     val context = LocalContext.current.applicationContext
     var log by remember(line.job?.id, line.job?.phase) { mutableStateOf<String?>(null) }
     LaunchedEffect(line.job?.id, line.job?.phase) {
-        line.job?.let { job -> InstallationsController.jobLog(context, job.id) { log = it } }
+        line.job?.let { job -> InstallationsController.jobLog(context, job.id) { log = AptDiagnostics.sanitize(it) } }
     }
     Column(
         modifier = Modifier
@@ -182,6 +184,11 @@ internal fun DependencyDetailsSheet(
                 DepKeyValue(stringResource(R.string.deps_added), stringResource(R.string.deps_added_value, r.addedPackages.size, Bytes.format(r.addedSizeBytes)))
             }
             DepKeyValue(stringResource(R.string.deps_verified_at), DateFormat.getDateTimeInstance().format(Date(r.verifiedAtMillis)))
+        }
+        // Older jobs persisted the command instead of the actual APT error. Recover it from
+        // the existing job's output, before Retry replaces that job.
+        if (line.job?.error?.contains("Exit code") == true) {
+            remember(log) { AptDiagnostics.summary(log.orEmpty()) }?.let { DepText(it, error = true) }
         }
         line.notes.forEach { DepText(it) }
 
@@ -214,12 +221,14 @@ internal fun DependencyDetailsSheet(
             val text = log
             if (!text.isNullOrBlank()) {
                 Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                    Text(
-                        text = text.takeLast(6000),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(10.dp),
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = text.takeLast(6000),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
                 }
             }
         }

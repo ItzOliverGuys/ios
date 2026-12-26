@@ -175,7 +175,7 @@ class LinuxSelfTest(
         }
 
         if (input.includeNetwork) {
-            guest(AptDependencyInstaller.APT_GET + "update", timeout = 10 * 60_000L) { evaluateAptUpdate(it) }
+            guest(AptDependencyInstaller.APT_GET + AptDependencyInstaller.UPDATE_OPTIONS + "update", timeout = 10 * 60_000L) { evaluateAptUpdate(it) }
         } else {
             val (id, title) = next()
             add(skip(id, title, "Not run: you chose not to use data for this test"))

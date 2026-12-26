@@ -6,7 +6,9 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
+import com.tml.pockethoster.ui.components.LocalTabVisible
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,7 +64,10 @@ import androidx.compose.ui.unit.dp
 import com.tml.pockethoster.R
 import com.tml.pockethoster.sync.SyncStore
 import com.tml.pockethoster.ui.components.BackgroundAccessCard
-import com.tml.pockethoster.ui.components.ScreenHeader
+import com.tml.pockethoster.ui.components.WorldBanner
+import com.tml.pockethoster.ui.components.WorldCover
+import com.tml.pockethoster.ui.components.ToolBadge
+import com.tml.pockethoster.ui.components.ToolHeading
 import com.tml.pockethoster.ui.rust.RustBackdropBridge
 import com.tml.pockethoster.ui.theme.AppAppearanceConfig
 import com.tml.pockethoster.ui.theme.AppThemeMode
@@ -74,8 +86,29 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val syncSession = remember(context, syncRefreshTick) { SyncStore(context.filesDir).loadSession() }
-    var showNotices by remember { mutableStateOf(false) }
+    val account by produceState<String?>(null, context, syncRefreshTick) {
+        value = withContext(Dispatchers.IO) { SyncStore(context.filesDir).loadSession()?.user?.username }
+    }
+    var showNotices by rememberSaveable { mutableStateOf(false) }
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    if (showAppearance) {
+        val close = { showAppearance = false }
+        androidx.activity.compose.BackHandler(enabled = LocalTabVisible.current, onBack = close)
+        LazyColumn(modifier.widthIn(max = UiTokens.MaxContentWidth).fillMaxSize(), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = close) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                    ToolHeading("Appearance", R.drawable.pixel_leaf, Modifier.weight(1f))
+                }
+            }
+            item { WorldBanner(appearance.style.label, "${appearance.mode.label}  ·  ${appearance.accent.label}", WorldCover.BLOSSOM) }
+            item { AppearanceCard(appearance, onAppearanceChange) }
+        }
+        return
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -94,43 +127,39 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(UiTokens.SectionGap),
         ) {
             item {
-                ScreenHeader(
-                    title = stringResource(R.string.settings_title),
-                    subtitle = stringResource(R.string.settings_subtitle),
+                WorldBanner(
+                    stringResource(R.string.settings_title),
+                    stringResource(R.string.settings_app_version, stringResource(R.string.app_name), com.tml.pockethoster.BuildConfig.VERSION_NAME),
+                    WorldCover.MILL,
                 )
             }
 
-            item { UiSectionLabel(title = "System & Runtimes") }
+            item { UiSectionLabel(title = "Preferences") }
+            item {
+                SettingsNavCard(R.drawable.pixel_leaf, "Appearance",
+                    "${appearance.style.label}  ·  ${appearance.mode.label}  ·  ${appearance.accent.label}") { showAppearance = true }
+            }
+            item { UiSectionLabel(title = "Hosting") }
 
             item {
                 SettingsNavCard(
-                    icon = Icons.Outlined.Inventory2,
+                    icon = R.drawable.pixel_chest,
                     title = stringResource(R.string.installations_title),
-                    subtitle = stringResource(R.string.installations_entry_description),
+                    subtitle = "Linux, runtimes and server software",
                     onClick = onOpenInstallations,
                 )
             }
 
             item {
                 SettingsNavCard(
-                    icon = Icons.Outlined.CloudSync,
-                    title = "Shared Servers (Friend Access)",
-                    subtitle = syncSession?.let { "Signed in as @${it.user.username} · Aternos-style friend hosting" }
-                        ?: "Let friends start your server & sync worlds/mods automatically",
+                    icon = R.drawable.pixel_cloud,
+                    title = "Shared Servers",
+                    subtitle = account?.let { "Signed in as @$it" } ?: "Friend access and world sync",
                     onClick = onOpenCloudSync,
                 )
             }
 
             item { BackgroundAccessCard() }
-
-            item { UiSectionLabel(title = "Appearance") }
-
-            item {
-                AppearanceCard(
-                    appearance = appearance,
-                    onAppearanceChange = onAppearanceChange,
-                )
-            }
 
             item { UiSectionLabel(title = "Community & About") }
 
@@ -138,17 +167,18 @@ fun SettingsScreen(
 
             item {
                 SettingsNavCard(
-                    icon = Icons.Outlined.Description,
+                    icon = R.drawable.pixel_book,
                     title = stringResource(R.string.oss_title),
                     subtitle = stringResource(R.string.oss_entry_description),
                     onClick = { showNotices = true },
                 )
             }
         }
-        if (showNotices) OpenSourceNoticesDialog(onDismiss = { showNotices = false })
+        if (showNotices && LocalTabVisible.current) OpenSourceNoticesDialog(onDismiss = { showNotices = false })
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceCard(
     appearance: AppAppearanceConfig,
@@ -177,7 +207,11 @@ private fun AppearanceCard(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                 ) {
                     Text(
-                        text = if (RustBackdropBridge.isAvailable) "Rust GLES3" else "Static",
+                        text = when {
+                            appearance.style == AppThemeStyle.PIXEL -> "Pixel"
+                            RustBackdropBridge.isAvailable -> "Rust GLES3"
+                            else -> "Static"
+                        },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -193,12 +227,7 @@ private fun AppearanceCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppThemeStyle.entries.forEach { style ->
                     FilterChip(
                         selected = appearance.style == style,
@@ -212,6 +241,20 @@ private fun AppearanceCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(appearance.animatedWorlds, role = Role.Switch,
+                    onValueChange = { onAppearanceChange(appearance.copy(animatedWorlds = it)) }).padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pixel_motion), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.pixel_motion_hint), style = MaterialTheme.typography.bodySmall)
+                }
+                androidx.compose.material3.Switch(
+                    checked = appearance.animatedWorlds,
+                    onCheckedChange = null,
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -220,7 +263,7 @@ private fun AppearanceCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppThemeMode.entries.forEach { mode ->
                     FilterChip(
                         selected = appearance.mode == mode,
@@ -237,19 +280,17 @@ private fun AppearanceCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GlassAccentPreset.entries.forEach { preset ->
                     val selected = appearance.accent == preset
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable { onAppearanceChange(appearance.copy(accent = preset)) },
+                            .selectable(selected = selected, role = Role.RadioButton) { onAppearanceChange(appearance.copy(accent = preset)) },
                         shape = RoundedCornerShape(50),
                         color = if (selected) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -262,7 +303,7 @@ private fun AppearanceCard(
                         ),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -403,7 +444,7 @@ private fun CommunityAndSupportCard() {
 
 @Composable
 private fun SettingsNavCard(
-    icon: ImageVector,
+    icon: Int,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -419,20 +460,7 @@ private fun SettingsNavCard(
             modifier = Modifier.padding(15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                modifier = Modifier.size(38.dp),
-                shape = RoundedCornerShape(UiTokens.InnerRadius),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
+            ToolBadge(icon)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
