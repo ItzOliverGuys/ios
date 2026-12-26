@@ -82,7 +82,7 @@ class DesktopSyncCoordinator(
                 try {
                     val dl = api.downloadWorld(
                         groupId = link.groupId,
-                        destZip = tmpZip,
+                        destFile = tmpZip,
                         ifNoneMatchSha256 = if (localWorldExists) localSha else null,
                     )
                     if (!dl.notModified && tmpZip.isFile) {
@@ -222,7 +222,7 @@ class DesktopSyncCoordinator(
             missingWids.forEachIndexed { idx, wid ->
                 log("[Cloud Sync] Downloading Workshop mod #${wid} (${idx + 1}/${missingWids.size})…", false)
                 runCatching {
-                    val dl = workshop.download(DesktopWorkshopBridge.APP_TMODLOADER, wid)
+                    val dl = workshop.download(DesktopWorkshopBridge.APP_TMODLOADER, wid) { msg, _ -> log("[Cloud Sync] Mod #$wid: $msg", false) }
                     workshop.installDownload(dl, server.id, isPlugin = false, autoEnable = false)
                 }.onFailure { err ->
                     log("[Cloud Sync] Workshop mod #$wid skipped: ${err.message}", true)
@@ -280,7 +280,7 @@ class DesktopSyncCoordinator(
                     if (sha != null) {
                         log("[Cloud Sync] Uploading custom mod ${modFile.name}…", false)
                         runCatching {
-                            api.uploadCustomMod(groupId, leaseToken, modFile.name, sha, modFile)
+                            api.uploadCustomMod(groupId = groupId, file = modFile, sha256 = sha, leaseToken = leaseToken)
                             customMods += SyncCustomMod(name = modFile.name, sha256 = sha, sizeBytes = modFile.length())
                         }.onFailure { err ->
                             log("[Cloud Sync] Custom mod ${modFile.name} skipped: ${err.message}", true)

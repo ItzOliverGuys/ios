@@ -557,7 +557,7 @@ internal fun InstallCard(state: AppState, version: String) {
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = progress?.stage ?: if (inProgress) "Downloading…" else "Download once and reuse across all servers.",
+                        text = progress?.file?.takeIf { it.isNotBlank() }?.let { "Downloading $it…" } ?: if (inProgress) "Downloading…" else "Download once and reuse across all servers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
