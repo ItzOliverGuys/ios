@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,8 +31,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.FrameWindowScope
@@ -74,11 +77,14 @@ import java.awt.Color as AwtColor
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Frame
+import java.awt.GraphicsEnvironment
 import java.awt.Insets
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
 
 /** Edge or corner being dragged to resize an undecorated desktop window. */
@@ -95,13 +101,16 @@ enum class WindowResizeEdge(val awtCursorType: Int) {
 
 /**
  * Pure-Kotlin geometry and chrome helpers for the undecorated Compose Desktop window:
- * - Taskbar-safe maximize bounds on Windows 10/11 & Linux
- * - 8-direction edge/corner resize clamping
- * - Theme-matched AWT backdrop color (prevents white flashes during resize)
+ * - Screen-aware initial startup sizing so 768p / 125%–150% laptops never overflow behind the taskbar
+ * - Taskbar-safe maximize bounds + true taskbar-hiding Fullscreen toggle (F11 / title bar button)
+ * - Drag-to-restore anchor math when dragging the title bar out of Maximized or Fullscreen
+ * - 8-direction edge/corner resize clamping without overlapping the Close button
  */
 object DesktopWindowChrome {
-    const val MIN_WINDOW_WIDTH = 760
-    const val MIN_WINDOW_HEIGHT = 540
+    const val MIN_WINDOW_WIDTH = 640
+    const val MIN_WINDOW_HEIGHT = 480
+    const val PREFERRED_WINDOW_WIDTH = 1220
+    const val PREFERRED_WINDOW_HEIGHT = 800
 
     /** Computes the screen's usable work area excluding taskbar/dock insets. */
     fun computeWorkAreaBounds(screenBounds: Rectangle, insets: Insets): Rectangle = Rectangle(
@@ -111,14 +120,59 @@ object DesktopWindowChrome {
         (screenBounds.height - insets.top - insets.bottom).coerceAtLeast(MIN_WINDOW_HEIGHT),
     )
 
+    /**
+     * Fits the initial floating window size inside the primary monitor's usable work area so
+     * compact or HiDPI-scaled laptops (e.g. 1366x768 at 125%) open cleanly above the taskbar.
+     */
+    fun computeInitialWindowSize(workAreaWidth: Int, workAreaHeight: Int): Dimension {
+        val maxW = (workAreaWidth * 0.94).roundToInt().coerceAtLeast(1)
+        val maxH = (workAreaHeight * 0.92).roundToInt().coerceAtLeast(1)
+        val w = PREFERRED_WINDOW_WIDTH.coerceAtMost(maxW).coerceAtLeast(MIN_WINDOW_WIDTH.coerceAtMost(workAreaWidth))
+        val h = PREFERRED_WINDOW_HEIGHT.coerceAtMost(maxH).coerceAtLeast(MIN_WINDOW_HEIGHT.coerceAtMost(workAreaHeight))
+        return Dimension(w, h)
+    }
+
+    /** Detects a laptop-safe initial window size in logical dp for `rememberWindowState`. */
+    fun detectInitialWindowSizeDp(): DpSize = runCatching {
+        val gc = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+        val insets = Toolkit.getDefaultToolkit().getScreenInsets(gc)
+        val work = computeWorkAreaBounds(gc.bounds, insets)
+        val dim = computeInitialWindowSize(work.width, work.height)
+        DpSize(dim.width.dp, dim.height.dp)
+    }.getOrElse {
+        DpSize(PREFERRED_WINDOW_WIDTH.dp, PREFERRED_WINDOW_HEIGHT.dp)
+    }
+
     /** Ensures `WindowPlacement.Maximized` on an undecorated Frame never covers the Windows taskbar. */
     fun applyTaskbarSafeMaximizedBounds(frame: Frame) {
         runCatching {
             val gc = frame.graphicsConfiguration ?: return
             val insets = Toolkit.getDefaultToolkit().getScreenInsets(gc)
-            frame.maximizedBounds = computeWorkAreaBounds(gc.bounds, insets)
-            frame.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+            val work = computeWorkAreaBounds(gc.bounds, insets)
+            frame.maximizedBounds = work
+            frame.minimumSize = Dimension(
+                MIN_WINDOW_WIDTH.coerceAtMost(work.width),
+                MIN_WINDOW_HEIGHT.coerceAtMost(work.height),
+            )
         }
+    }
+
+    /**
+     * Computes the restored floating window top-left position when dragging out of Maximized or
+     * Fullscreen so the cursor remains anchored at the same relative spot on the title bar.
+     */
+    fun computeDragRestoreLocation(
+        mouseX: Int,
+        mouseY: Int,
+        anchorRatioX: Float,
+        restoredWidth: Int,
+        titleBarHalfHeight: Int = 19,
+        minY: Int = 0,
+    ): Point {
+        val ratio = anchorRatioX.coerceIn(0.1f, 0.9f)
+        val x = mouseX - (restoredWidth * ratio).roundToInt()
+        val y = (mouseY - titleBarHalfHeight).coerceAtLeast(minY)
+        return Point(x, y)
     }
 
     /** Computes new window bounds for an edge/corner drag while enforcing minimum dimensions. */
@@ -178,11 +232,15 @@ object DesktopWindowChrome {
     }
 }
 
+private val TITLE_BAR_HEIGHT = 38.dp
+private val CAPTION_BUTTON_WIDTH = 46.dp
+private val CAPTION_BUTTONS_TOTAL_WIDTH = CAPTION_BUTTON_WIDTH * 4
+
 /**
  * Wraps the entire app inside a custom-styled, theme-reactive desktop window frame:
  * - Styled title bar adapting live to Pixel Worlds, tML Classic, Pocket Grid, Frosted & Liquid Glass
- * - Native drag-to-move, double-click to maximize/restore, taskbar-safe maximize
- * - 8-direction invisible edge & corner resize handles when floating
+ * - Taskbar-safe Maximize (`□`), true taskbar-hiding Fullscreen (`⛶` / `F11`), and drag-to-restore
+ * - Unobstructed Close (`✕`) button + edge/corner resize handles while floating
  */
 @Composable
 fun FrameWindowScope.DesktopThemedWindowFrame(
@@ -190,6 +248,7 @@ fun FrameWindowScope.DesktopThemedWindowFrame(
     appearance: AppAppearanceConfig,
     engineState: EngineState,
     windowState: WindowState,
+    onToggleFullscreen: () -> Unit,
     onCloseRequest: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -200,10 +259,48 @@ fun FrameWindowScope.DesktopThemedWindowFrame(
         AppThemeMode.LIGHT -> false
     }
     val isMaximized = windowState.placement == WindowPlacement.Maximized
+    val isFullscreen = windowState.placement == WindowPlacement.Fullscreen
+    val isExpanded = isMaximized || isFullscreen
+
+    var lastFloatingSize by remember {
+        mutableStateOf(
+            Dimension(
+                windowState.size.width.value.roundToInt().coerceAtLeast(DesktopWindowChrome.MIN_WINDOW_WIDTH),
+                windowState.size.height.value.roundToInt().coerceAtLeast(DesktopWindowChrome.MIN_WINDOW_HEIGHT),
+            ),
+        )
+    }
+
+    LaunchedEffect(windowState.placement, windowState.size) {
+        if (windowState.placement == WindowPlacement.Floating) {
+            val w = windowState.size.width.value.roundToInt()
+            val h = windowState.size.height.value.roundToInt()
+            if (w >= DesktopWindowChrome.MIN_WINDOW_WIDTH && h >= DesktopWindowChrome.MIN_WINDOW_HEIGHT) {
+                lastFloatingSize = Dimension(w, h)
+            }
+        }
+    }
 
     fun toggleMaximize() {
         DesktopWindowChrome.applyTaskbarSafeMaximizedBounds(window)
         windowState.placement = if (isMaximized) WindowPlacement.Floating else WindowPlacement.Maximized
+    }
+
+    fun restoreToFloatingAtCursor(anchorRatioX: Float): Point? {
+        val mouse = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull() ?: return null
+        val gcBoundsY = runCatching { window.graphicsConfiguration?.bounds?.y ?: 0 }.getOrDefault(0)
+        val restoredW = lastFloatingSize.width.coerceAtLeast(DesktopWindowChrome.MIN_WINDOW_WIDTH)
+        val restoredH = lastFloatingSize.height.coerceAtLeast(DesktopWindowChrome.MIN_WINDOW_HEIGHT)
+        val target = DesktopWindowChrome.computeDragRestoreLocation(
+            mouseX = mouse.x,
+            mouseY = mouse.y,
+            anchorRatioX = anchorRatioX,
+            restoredWidth = restoredW,
+            minY = gcBoundsY,
+        )
+        windowState.placement = WindowPlacement.Floating
+        window.setBounds(target.x, target.y, restoredW, restoredH)
+        return Point(mouse.x - target.x, mouse.y - target.y)
     }
 
     TMLPocketHosterTheme(appearance = appearance) {
@@ -213,7 +310,7 @@ fun FrameWindowScope.DesktopThemedWindowFrame(
                 .fillMaxSize()
                 .background(colors.background)
                 .then(
-                    if (!isMaximized) {
+                    if (!isExpanded) {
                         Modifier.border(1.dp, colors.outlineVariant.copy(alpha = 0.85f))
                     } else {
                         Modifier
@@ -227,8 +324,11 @@ fun FrameWindowScope.DesktopThemedWindowFrame(
                     dark = dark,
                     engineState = engineState,
                     isMaximized = isMaximized,
+                    isFullscreen = isFullscreen,
                     onMinimize = { windowState.isMinimized = true },
                     onToggleMaximize = ::toggleMaximize,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onDragRestoreFromExpanded = ::restoreToFloatingAtCursor,
                     onClose = onCloseRequest,
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -236,8 +336,8 @@ fun FrameWindowScope.DesktopThemedWindowFrame(
                 }
             }
 
-            // Invisible edge & corner resize zones while floating
-            if (!isMaximized) {
+            // Invisible edge & corner resize zones while floating (never overlaps caption buttons)
+            if (!isExpanded) {
                 WindowResizeHandles(window = window)
             }
         }
@@ -251,13 +351,17 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
     dark: Boolean,
     engineState: EngineState,
     isMaximized: Boolean,
+    isFullscreen: Boolean,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onDragRestoreFromExpanded: (anchorRatioX: Float) -> Point?,
     onClose: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pixel = appearance.style == AppThemeStyle.PIXEL
     val isGlass = appearance.style.isGlassLike
+    val isExpanded = isMaximized || isFullscreen
     val serverActive = engineState.runState == EngineRunState.STARTING ||
         engineState.runState == EngineRunState.RUNNING ||
         engineState.runState == EngineRunState.STOPPING
@@ -265,7 +369,7 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp),
+            .height(TITLE_BAR_HEIGHT),
     ) {
         // Theme-specific title bar backdrop artwork
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -276,7 +380,6 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                     val top = if (dark) Color(0xFF1B1C3A) else Color(0xFFE5E6FF)
                     val bottom = if (dark) Color(0xFF12182E) else Color(0xFFE8EEFC)
                     drawRect(Brush.verticalGradient(listOf(top, bottom)))
-                    // Subtle pixel stars matching GridBackground's night sky
                     repeat(18) { i ->
                         val sx = w * ((i * 173 + 29) % 227) / 227f
                         val sy = h * ((i * 71 + 11) % 89) / 89f
@@ -289,7 +392,6 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                 }
                 AppThemeStyle.DEFAULT -> {
                     drawRect(colors.surfaceContainer)
-                    // Subtle console grid ticks along the bar
                     val spacing = 24.dp.toPx()
                     var x = spacing
                     val tickColor = colors.outlineVariant.copy(alpha = 0.45f)
@@ -302,7 +404,6 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                     val left = if (dark) Color(0xFF1B2444) else Color(0xFFEEF4FD)
                     val right = if (dark) Color(0xFF162040) else Color(0xFFE4ECF8)
                     drawRect(Brush.horizontalGradient(listOf(left, right)))
-                    // Subtle top sapphire bevel highlight
                     drawLine(
                         color = colors.primary.copy(alpha = if (dark) 0.22f else 0.16f),
                         start = Offset(0f, 0.5f),
@@ -350,36 +451,7 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Draggable + double-click-to-maximize title area
-            WindowDraggableArea(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .pointerInput(Unit) {
-                        var lastTapMs = 0L
-                        var lastTapX = 0f
-                        var lastTapY = 0f
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                if (event.type == PointerEventType.Press && event.buttons.isPrimaryPressed) {
-                                    val pos = event.changes.firstOrNull()?.position ?: continue
-                                    val now = System.currentTimeMillis()
-                                    val dx = pos.x - lastTapX
-                                    val dy = pos.y - lastTapY
-                                    if (now - lastTapMs <= 350L && (dx * dx + dy * dy) <= 64f) {
-                                        lastTapMs = 0L
-                                        onToggleMaximize()
-                                    } else {
-                                        lastTapMs = now
-                                        lastTapX = pos.x
-                                        lastTapY = pos.y
-                                    }
-                                }
-                            }
-                        }
-                    },
-            ) {
+            val titleContent: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -415,7 +487,6 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                         )
                     }
 
-                    // Subtle OS / theme badge
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = if (isGlass) colors.primary.copy(alpha = 0.16f) else colors.surfaceVariant.copy(alpha = 0.85f),
@@ -432,7 +503,6 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                         )
                     }
 
-                    // Live server indicator pill when hosting
                     if (serverActive) {
                         val isOnline = engineState.runState == EngineRunState.RUNNING
                         val dotColor = if (isOnline) colors.primary else Color(0xFFEAB308)
@@ -462,7 +532,84 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                 }
             }
 
-            // Native-style Minimize, Maximize/Restore, and Close controls
+            val doubleClickModifier = Modifier.pointerInput(isFullscreen) {
+                var lastTapMs = 0L
+                var lastTapX = 0f
+                var lastTapY = 0f
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press && event.buttons.isPrimaryPressed) {
+                            val pos = event.changes.firstOrNull()?.position ?: continue
+                            val now = System.currentTimeMillis()
+                            val dx = pos.x - lastTapX
+                            val dy = pos.y - lastTapY
+                            if (now - lastTapMs <= 350L && (dx * dx + dy * dy) <= 64f) {
+                                lastTapMs = 0L
+                                if (isFullscreen) onToggleFullscreen() else onToggleMaximize()
+                            } else {
+                                lastTapMs = now
+                                lastTapX = pos.x
+                                lastTapY = pos.y
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isExpanded) {
+                // Floating: use Compose's native WindowDraggableArea
+                WindowDraggableArea(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(doubleClickModifier),
+                ) {
+                    titleContent()
+                }
+            } else {
+                // Maximized / Fullscreen: dragging snaps cleanly back to floating under the cursor
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(doubleClickModifier)
+                        .pointerInput(isMaximized, isFullscreen) {
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var anchorRatio = 0.5f
+                            var grabOffset: Point? = null
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                    anchorRatio = if (size.width > 0) (startOffset.x / size.width.toFloat()).coerceIn(0.1f, 0.9f) else 0.5f
+                                    grabOffset = null
+                                },
+                                onDragEnd = { grabOffset = null },
+                                onDragCancel = { grabOffset = null },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val offset = grabOffset
+                                    if (offset == null) {
+                                        totalDx += dragAmount.x
+                                        totalDy += dragAmount.y
+                                        if (hypot(totalDx.toDouble(), totalDy.toDouble()) >= 8.0) {
+                                            grabOffset = onDragRestoreFromExpanded(anchorRatio)
+                                        }
+                                    } else {
+                                        val mouse = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull() ?: return@detectDragGestures
+                                        window.setLocation(mouse.x - offset.x, mouse.y - offset.y)
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    titleContent()
+                }
+            }
+
+            // Minimize, Maximize/Restore, Fullscreen (hides taskbar / F11), and Close
             TitleBarCaptionButton(
                 kind = CaptionButtonKind.MINIMIZE,
                 iconTint = colors.onSurface,
@@ -476,6 +623,13 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
                 hoverBg = colors.onSurface.copy(alpha = 0.10f),
                 hoverTint = colors.onSurface,
                 onClick = onToggleMaximize,
+            )
+            TitleBarCaptionButton(
+                kind = if (isFullscreen) CaptionButtonKind.EXIT_FULLSCREEN else CaptionButtonKind.FULLSCREEN,
+                iconTint = if (isFullscreen) colors.primary else colors.onSurface,
+                hoverBg = colors.primary.copy(alpha = 0.14f),
+                hoverTint = colors.primary,
+                onClick = onToggleFullscreen,
             )
             TitleBarCaptionButton(
                 kind = CaptionButtonKind.CLOSE,
@@ -493,7 +647,7 @@ private fun FrameWindowScope.ThemedCustomTitleBar(
     }
 }
 
-private enum class CaptionButtonKind { MINIMIZE, MAXIMIZE, RESTORE, CLOSE }
+private enum class CaptionButtonKind { MINIMIZE, MAXIMIZE, RESTORE, FULLSCREEN, EXIT_FULLSCREEN, CLOSE }
 
 @Composable
 private fun TitleBarCaptionButton(
@@ -509,7 +663,7 @@ private fun TitleBarCaptionButton(
 
     Box(
         modifier = Modifier
-            .width(46.dp)
+            .width(CAPTION_BUTTON_WIDTH)
             .fillMaxHeight()
             .background(if (hovered) hoverBg else Color.Transparent)
             .hoverable(interactionSource)
@@ -536,16 +690,48 @@ private fun TitleBarCaptionButton(
                     val shift = 2.4.dp.toPx()
                     val boxW = w - shift - 0.8f
                     val boxH = h - shift - 0.8f
-                    // Front square
                     drawRect(
                         color = tint,
                         topLeft = Offset(0.6f, shift),
                         size = Size(boxW, boxH),
                         style = Stroke(width = stroke),
                     )
-                    // Back peek (top & right edges)
                     drawLine(tint, Offset(shift, 0.6f), Offset(w - 0.6f, 0.6f), strokeWidth = stroke)
                     drawLine(tint, Offset(w - 0.6f, 0.6f), Offset(w - 0.6f, h - shift), strokeWidth = stroke)
+                }
+                CaptionButtonKind.FULLSCREEN -> {
+                    // 4 outward corner brackets (standard fullscreen glyph)
+                    val arm = w * 0.34f
+                    val p = 0.7f
+                    // Top-left
+                    drawLine(tint, Offset(p, p), Offset(p + arm, p), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(p, p), Offset(p, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Top-right
+                    drawLine(tint, Offset(w - p, p), Offset(w - p - arm, p), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(w - p, p), Offset(w - p, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Bottom-left
+                    drawLine(tint, Offset(p, h - p), Offset(p + arm, h - p), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(p, h - p), Offset(p, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Bottom-right
+                    drawLine(tint, Offset(w - p, h - p), Offset(w - p - arm, h - p), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(w - p, h - p), Offset(w - p, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+                CaptionButtonKind.EXIT_FULLSCREEN -> {
+                    // 4 inward corner brackets
+                    val arm = w * 0.34f
+                    val p = 0.7f
+                    // Top-left pointing inward
+                    drawLine(tint, Offset(p, p + arm), Offset(p + arm, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(p + arm, p), Offset(p + arm, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Top-right pointing inward
+                    drawLine(tint, Offset(w - p, p + arm), Offset(w - p - arm, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(w - p - arm, p), Offset(w - p - arm, p + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Bottom-left pointing inward
+                    drawLine(tint, Offset(p, h - p - arm), Offset(p + arm, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(p + arm, h - p), Offset(p + arm, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    // Bottom-right pointing inward
+                    drawLine(tint, Offset(w - p, h - p - arm), Offset(w - p - arm, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(w - p - arm, h - p), Offset(w - p - arm, h - p - arm), strokeWidth = stroke, cap = StrokeCap.Round)
                 }
                 CaptionButtonKind.CLOSE -> {
                     drawLine(tint, Offset(1f, 1f), Offset(w - 1f, h - 1f), strokeWidth = stroke * 1.1f, cap = StrokeCap.Round)
@@ -556,20 +742,23 @@ private fun TitleBarCaptionButton(
     }
 }
 
+/**
+ * Edge & corner resize handles that deliberately stay clear of the top-right caption buttons
+ * (Minimize / Maximize / Fullscreen / Close) so clicking Close at the very corner never misfires.
+ */
 @Composable
 private fun BoxScope.WindowResizeHandles(window: Frame) {
-    val edge = 6.dp
+    val edge = 5.dp
     val corner = 10.dp
 
-    // 4 Edges
+    // 4 Edges (TOP stops before caption buttons; RIGHT starts below the title bar)
     ResizeZone(window, WindowResizeEdge.LEFT, Modifier.align(Alignment.CenterStart).width(edge).fillMaxHeight().padding(vertical = corner))
-    ResizeZone(window, WindowResizeEdge.RIGHT, Modifier.align(Alignment.CenterEnd).width(edge).fillMaxHeight().padding(vertical = corner))
-    ResizeZone(window, WindowResizeEdge.TOP, Modifier.align(Alignment.TopCenter).height(edge).fillMaxWidth().padding(horizontal = corner))
+    ResizeZone(window, WindowResizeEdge.RIGHT, Modifier.align(Alignment.CenterEnd).width(edge).fillMaxHeight().padding(top = TITLE_BAR_HEIGHT, bottom = corner))
+    ResizeZone(window, WindowResizeEdge.TOP, Modifier.align(Alignment.TopCenter).height(edge).fillMaxWidth().padding(start = corner, end = CAPTION_BUTTONS_TOTAL_WIDTH))
     ResizeZone(window, WindowResizeEdge.BOTTOM, Modifier.align(Alignment.BottomCenter).height(edge).fillMaxWidth().padding(horizontal = corner))
 
-    // 4 Corners (on top of edges)
+    // 3 Safe Corners (TOP_RIGHT intentionally omitted so Close button owns the top-right corner)
     ResizeZone(window, WindowResizeEdge.TOP_LEFT, Modifier.align(Alignment.TopStart).size(corner))
-    ResizeZone(window, WindowResizeEdge.TOP_RIGHT, Modifier.align(Alignment.TopEnd).size(corner))
     ResizeZone(window, WindowResizeEdge.BOTTOM_LEFT, Modifier.align(Alignment.BottomStart).size(corner))
     ResizeZone(window, WindowResizeEdge.BOTTOM_RIGHT, Modifier.align(Alignment.BottomEnd).size(corner))
 }

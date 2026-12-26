@@ -144,6 +144,12 @@ fun PocketHosterApp(
             state.refreshSyncBadges()
         }
 
+        LaunchedEffect(platform) {
+            if (platform.appUpdaterSupported) {
+                state.checkForAppUpdate(silent = true)
+            }
+        }
+
         LaunchedEffect(engineState.runState, state.pendingRestartId) {
             val id = state.pendingRestartId ?: return@LaunchedEffect
             if (engineState.runState == EngineRunState.STOPPED || engineState.runState == EngineRunState.ERROR) {
@@ -453,7 +459,11 @@ private fun DesktopSidebar(
                         MainTab.Settings -> "Settings"
                     },
                     selected = selected,
-                    badge = if (tab == MainTab.Home && state.servers.isNotEmpty()) state.servers.size.toString() else null,
+                    badge = when {
+                        tab == MainTab.Home && state.servers.isNotEmpty() -> state.servers.size.toString()
+                        tab == MainTab.Settings && state.availableUpdate != null -> "Update"
+                        else -> null
+                    },
                     onClick = { navigateToTab(tab) },
                 )
             }
@@ -746,6 +756,58 @@ internal class AppState(val engine: Engine, val platform: AppPlatform) {
     var lastMessage by mutableStateOf<String?>(null)
     var missingDepsPrompt by mutableStateOf<Pair<ServerConfig, DependencyReport>?>(null)
     var syncBadges by mutableStateOf<Map<String, HomeSyncBadge>>(platform.loadHomeSyncBadges())
+    var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
+    var checkingUpdate by mutableStateOf(false)
+    var updateStatusMessage by mutableStateOf<String?>(null)
+    var updateDownloadProgress by mutableStateOf<Pair<Long, Long>?>(null)
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (!platform.appUpdaterSupported || checkingUpdate) return
+        checkingUpdate = true
+        if (!silent) updateStatusMessage = "Checking GitHub Releases…"
+        platform.checkForAppUpdate { result ->
+            onMain {
+                checkingUpdate = false
+                when (result) {
+                    is AppUpdateCheckResult.UpdateAvailable -> {
+                        availableUpdate = result.update
+                        updateStatusMessage = "Update ready: ${result.update.versionLabel}"
+                    }
+                    is AppUpdateCheckResult.UpToDate -> {
+                        availableUpdate = null
+                        if (!silent) updateStatusMessage = "You're up to date (${platform.appVersionLabel})."
+                    }
+                    is AppUpdateCheckResult.Failed -> {
+                        if (!silent) updateStatusMessage = result.reason
+                    }
+                }
+            }
+        }
+    }
+
+    fun installAvailableUpdate() {
+        val update = availableUpdate ?: return
+        if (updateDownloadProgress != null) return
+        val active = engine.currentState.runState.toServerRunState() in ACTIVE_RUN_STATES
+        if (active) {
+            updateStatusMessage = "Stop the running server first before installing an app update."
+            return
+        }
+        updateDownloadProgress = 0L to update.sizeBytes
+        updateStatusMessage = "Downloading ${update.assetName}…"
+        platform.downloadAndApplyUpdate(
+            update = update,
+            onProgress = { done, total ->
+                onMain { updateDownloadProgress = done to total }
+            },
+            onDone = { msg ->
+                onMain {
+                    updateDownloadProgress = null
+                    updateStatusMessage = msg ?: "Launching installer…"
+                }
+            },
+        )
+    }
 
     fun refreshSyncBadges() {
         syncBadges = platform.loadHomeSyncBadges()

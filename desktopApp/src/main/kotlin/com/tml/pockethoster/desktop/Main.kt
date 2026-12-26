@@ -8,10 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
@@ -46,7 +50,7 @@ fun main() {
         },
         syncCoordinator = syncCoordinator,
     )
-    val platform = DesktopAppPlatform(paths = paths, syncCoordinator = syncCoordinator)
+    val appUpdater = DesktopAppUpdater(paths)
     val appearanceStore = DesktopAppearanceStore(paths.appearanceFile)
     val worldCoverStore = DesktopWorldCoverStore(paths.worldCoversFile)
 
@@ -109,11 +113,21 @@ fun main() {
             )
         }
 
+        val initialSize = remember { DesktopWindowChrome.detectInitialWindowSizeDp() }
         val windowState = rememberWindowState(
-            width = 1220.dp,
-            height = 800.dp,
+            size = initialSize,
             position = WindowPosition(Alignment.Center),
         )
+        var placementBeforeFullscreen by remember { mutableStateOf(WindowPlacement.Floating) }
+
+        fun toggleFullscreen() {
+            if (windowState.placement == WindowPlacement.Fullscreen) {
+                windowState.placement = placementBeforeFullscreen
+            } else {
+                placementBeforeFullscreen = windowState.placement
+                windowState.placement = WindowPlacement.Fullscreen
+            }
+        }
 
         val handleClose: () -> Unit = {
             if (isTraySupported && serverActive) {
@@ -140,9 +154,28 @@ fun main() {
             resizable = true,
             title = "tML Pocket Hoster (${paths.os.displayName})",
             icon = appIcon,
+            onPreviewKeyEvent = { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
+                    toggleFullscreen()
+                    true
+                } else {
+                    false
+                }
+            },
         ) {
             val hostEngine = remember { engine }
-            val hostPlatform = remember { platform }
+            val hostPlatform = remember {
+                DesktopAppPlatform(
+                    paths = paths,
+                    syncCoordinator = syncCoordinator,
+                    appUpdater = appUpdater,
+                    onExitForUpdate = {
+                        workshop.shutdown()
+                        engine.shutdown()
+                        exitApplication()
+                    },
+                )
+            }
             val hostWorkshop = remember { workshop }
             val hostCovers = remember { worldCoverStore }
             val initialAppearance = remember { appearanceStore.load() }
@@ -167,6 +200,7 @@ fun main() {
                 appearance = currentAppearance,
                 engineState = engineState,
                 windowState = windowState,
+                onToggleFullscreen = ::toggleFullscreen,
                 onCloseRequest = handleClose,
             ) {
                 PocketHosterApp(

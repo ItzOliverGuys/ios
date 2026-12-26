@@ -11,6 +11,7 @@ import com.tml.pockethoster.domain.WorldDifficulty
 import com.tml.pockethoster.domain.WorldSettings
 import com.tml.pockethoster.domain.WorldSize
 import com.tml.pockethoster.ui.app.TerrariaWorldNameGenerator
+import com.tml.pockethoster.ui.app.AppUpdateCheckResult
 import com.tml.pockethoster.ui.app.TextFileResult
 import com.tml.pockethoster.desktop.sync.ServerSyncLink
 import com.tml.pockethoster.desktop.sync.SyncStore
@@ -305,10 +306,77 @@ class DesktopPortTest {
         assertEquals(100 + (900 - DesktopWindowChrome.MIN_WINDOW_WIDTH), clamped.x)
         assertEquals(100 + (600 - DesktopWindowChrome.MIN_WINDOW_HEIGHT), clamped.y)
 
+        // Laptop-safe initial window size (1366x768 with 40px taskbar -> fits cleanly above taskbar)
+        val laptopDim = DesktopWindowChrome.computeInitialWindowSize(workAreaWidth = 1366, workAreaHeight = 728)
+        assertTrue(laptopDim.width <= 1220)
+        assertTrue(laptopDim.height < 728)
+
+        // Large 1080p monitor keeps preferred 1220x800
+        val desktopDim = DesktopWindowChrome.computeInitialWindowSize(workAreaWidth = 1920, workAreaHeight = 1040)
+        assertEquals(1220, desktopDim.width)
+        assertEquals(800, desktopDim.height)
+
+        // Drag-to-restore keeps cursor anchored on the title bar without going above monitor top
+        val restoredPos = DesktopWindowChrome.computeDragRestoreLocation(
+            mouseX = 960,
+            mouseY = 12,
+            anchorRatioX = 0.5f,
+            restoredWidth = 1000,
+            minY = 0,
+        )
+        assertEquals(460, restoredPos.x)
+        assertEquals(0, restoredPos.y)
+
         // Theme backdrops
         assertEquals(0x0E1222, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = true))
         assertEquals(0xF1F4FF, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.PIXEL), dark = false))
         assertEquals(0x131B37, DesktopWindowChrome.backdropRgb(AppAppearanceConfig(style = AppThemeStyle.TML_CLASSIC), dark = true))
+    }
+
+    @Test
+    fun appUpdaterComparesVersionsAndParsesGitHubReleasesForWindowsAndLinux() {
+        assertTrue(DesktopAppUpdater.isNewerVersion("1.14.42", "1.14.5"))
+        assertTrue(DesktopAppUpdater.isNewerVersion("pc-v1.15.0", "1.14.99"))
+        assertFalse(DesktopAppUpdater.isNewerVersion("1.14.5", "1.14.5"))
+        assertFalse(DesktopAppUpdater.isNewerVersion("1.14.4", "1.14.5"))
+
+        val sampleJson = """
+            [
+              {
+                "tag_name": "pc-v1.14.42",
+                "name": "tML Pocket Hoster PC v0.14.5-b42",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/KinglessCrown/tML-Pocket-Hoster/releases/tag/pc-v1.14.42",
+                "body": "In-place updater and window fixes",
+                "assets": [
+                  {
+                    "name": "tML-Pocket-Hoster-1.14.42-windows-x64.exe",
+                    "browser_download_url": "https://example.invalid/win.exe",
+                    "size": 12345678
+                  },
+                  {
+                    "name": "tML-Pocket-Hoster-1.14.42-linux-amd64.deb",
+                    "browser_download_url": "https://example.invalid/linux.deb",
+                    "size": 11223344
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val winRes = DesktopAppUpdater.parseReleasesResponse(sampleJson, "1.14.5", DesktopOs.WINDOWS)
+        assertTrue(winRes is AppUpdateCheckResult.UpdateAvailable)
+        val winUpdate = (winRes as AppUpdateCheckResult.UpdateAvailable).update
+        assertEquals("tML-Pocket-Hoster-1.14.42-windows-x64.exe", winUpdate.assetName)
+        assertEquals("1.14.42", winUpdate.packageVersion)
+
+        val linuxRes = DesktopAppUpdater.parseReleasesResponse(sampleJson, "1.14.5", DesktopOs.LINUX)
+        assertTrue(linuxRes is AppUpdateCheckResult.UpdateAvailable)
+        assertEquals("tML-Pocket-Hoster-1.14.42-linux-amd64.deb", (linuxRes as AppUpdateCheckResult.UpdateAvailable).update.assetName)
+
+        val sameRes = DesktopAppUpdater.parseReleasesResponse(sampleJson, "1.14.42", DesktopOs.WINDOWS)
+        assertTrue(sameRes is AppUpdateCheckResult.UpToDate)
     }
 
     private fun sampleServer(memoryLimitMb: Int?): ServerConfig = ServerConfig(

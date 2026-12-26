@@ -9,6 +9,8 @@ import com.tml.pockethoster.domain.FreeFrpRelay
 import com.tml.pockethoster.domain.InstalledModInfo
 import com.tml.pockethoster.domain.ModDependencyResolver
 import com.tml.pockethoster.domain.ServerSoftware
+import com.tml.pockethoster.ui.app.AppUpdateCheckResult
+import com.tml.pockethoster.ui.app.AppUpdateInfo
 import com.tml.pockethoster.ui.app.HomeSyncBadge
 import com.tml.pockethoster.domain.ServerConfig
 import com.tml.pockethoster.domain.TerrariaServerConfigText
@@ -46,8 +48,39 @@ class DesktopAppPlatform(
     private val paths: DesktopPaths,
     totalSystemRamBytes: Long = DesktopLaunchBuilder.detectSystemRamBytes(),
     private val syncCoordinator: DesktopSyncCoordinator? = null,
+    private val appUpdater: DesktopAppUpdater = DesktopAppUpdater(paths),
+    private val onExitForUpdate: () -> Unit = {},
 ) : AppPlatform {
     override val displayName: String = paths.os.displayName
+    override val appVersionLabel: String = appUpdater.buildInfo.label
+    override val appUpdaterSupported: Boolean = true
+
+    override fun checkForAppUpdate(onDone: (AppUpdateCheckResult) -> Unit) {
+        Thread({
+            onDone(appUpdater.checkForUpdate())
+        }, "desktop-update-check").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    override fun downloadAndApplyUpdate(
+        update: AppUpdateInfo,
+        onProgress: (bytesDone: Long, bytesTotal: Long) -> Unit,
+        onDone: (String?) -> Unit,
+    ) {
+        Thread({
+            val msg = appUpdater.downloadAndLaunchInstaller(
+                update = update,
+                onProgress = onProgress,
+                onReadyToExit = onExitForUpdate,
+            )
+            onDone(msg)
+        }, "desktop-update-download").apply {
+            isDaemon = true
+            start()
+        }
+    }
     override val tModLoaderSupported: Boolean = true
     override val forceStopSupported: Boolean = true
     override val memoryAllocationSupported: Boolean = true

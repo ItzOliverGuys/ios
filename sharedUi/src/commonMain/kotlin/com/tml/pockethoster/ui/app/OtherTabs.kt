@@ -47,7 +47,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -137,7 +139,7 @@ internal fun ProfileTab(
             item {
                 WorldBannerCard(
                     title = stringResource(Res.string.settings_title),
-                    detail = "${stringResource(Res.string.app_name)} · ${state.platform.displayName} Edition v0.14.0",
+                    detail = "${stringResource(Res.string.app_name)} · ${state.platform.displayName} Edition ${state.platform.appVersionLabel}",
                     cover = WorldCoverId.MILL,
                 )
             }
@@ -237,6 +239,10 @@ internal fun ProfileTab(
                     )
                 }
             }
+            if (state.platform.appUpdaterSupported) {
+                item { PixelSectionLabel(title = "App Updates") }
+                item { AppUpdaterSettingsCard(state = state) }
+            }
             item { PixelSectionLabel(title = "Community & About") }
             item { CommunityAndSupportCard() }
             item {
@@ -258,6 +264,104 @@ private const val COMMUNITY_DISCORD_URL = "https://discord.gg/96U5MwkqQG"
 private const val COMMUNITY_QQ_URL = "https://qm.qq.com/q/260HNI4rsU"
 private const val SUPPORT_PATREON_URL = "https://www.patreon.com/cw/tMLPocketLauncher"
 private const val SUPPORT_AFDIAN_URL = "https://ifdian.net/a/FireworkSky"
+
+@Composable
+private fun AppUpdaterSettingsCard(state: AppState) {
+    val uriHandler = LocalUriHandler.current
+    val update = state.availableUpdate
+    val dl = state.updateDownloadProgress
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (update != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (update != null) "Update Available: ${update.versionLabel}" else "Up-to-Date In-Place Updater",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Installed: ${state.platform.appVersionLabel} · New installers upgrade in-place automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (update != null && update.releaseNotes.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                ) {
+                    Text(
+                        text = update.releaseNotes.take(420),
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (dl != null) {
+                val (done, total) = dl
+                if (total > 0L) {
+                    LinearProgressIndicator(
+                        progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("${mb(done)} / ${mb(total)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            state.updateStatusMessage?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (update != null) {
+                    Button(
+                        onClick = { state.installAvailableUpdate() },
+                        enabled = dl == null,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        val sizeLabel = if (update.sizeBytes > 0L) " (${mb(update.sizeBytes)})" else ""
+                        Text(if (dl != null) "Downloading…" else "Download & Install$sizeLabel", maxLines = 1)
+                    }
+                    if (update.releaseUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { runCatching { uriHandler.openUri(update.releaseUrl) } },
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("Release Page") }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { state.checkForAppUpdate(silent = false) },
+                        enabled = !state.checkingUpdate && dl == null,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(if (state.checkingUpdate) "Checking…" else "Check for Updates")
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CommunityAndSupportCard() {

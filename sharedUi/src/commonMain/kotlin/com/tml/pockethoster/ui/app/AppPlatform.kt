@@ -9,6 +9,15 @@ import com.tml.pockethoster.domain.ServerConfig
  */
 interface AppPlatform {
     val displayName: String
+    val appVersionLabel: String get() = "v0.14.5"
+    val appUpdaterSupported: Boolean get() = false
+    fun checkForAppUpdate(onDone: (AppUpdateCheckResult) -> Unit) =
+        onDone(AppUpdateCheckResult.UpToDate(appVersionLabel))
+    fun downloadAndApplyUpdate(
+        update: AppUpdateInfo,
+        onProgress: (bytesDone: Long, bytesTotal: Long) -> Unit,
+        onDone: (String?) -> Unit,
+    ) = onDone("In-app updates are not available on $displayName.")
     val tModLoaderSupported: Boolean
     val forceStopSupported: Boolean
     val memoryAllocationSupported: Boolean
@@ -98,3 +107,20 @@ data class WorldSnapshotInfo(
     val sizeBytes: Long,
     val fileCount: Int,
 )
+
+/** Metadata for a newer PC release discovered from GitHub Releases. */
+data class AppUpdateInfo(
+    val versionLabel: String,
+    val packageVersion: String,
+    val releaseNotes: String,
+    val assetName: String,
+    val downloadUrl: String,
+    val releaseUrl: String,
+    val sizeBytes: Long,
+)
+
+sealed class AppUpdateCheckResult {
+    data class UpToDate(val currentVersion: String) : AppUpdateCheckResult()
+    data class UpdateAvailable(val update: AppUpdateInfo) : AppUpdateCheckResult()
+    data class Failed(val reason: String) : AppUpdateCheckResult()
+}

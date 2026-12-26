@@ -2,7 +2,7 @@ name: tML Pocket Hoster PC Build (Windows & Linux)
 
 on:
   push:
-    branches: [ main, feat/* ]
+    branches: [main, feat/pc-port]
     paths:
       - 'desktopApp/**'
       - 'shared/**'
@@ -12,6 +12,7 @@ on:
       - 'build.gradle.kts'
       - '.github/workflows/desktop-build.yml'
   pull_request:
+    branches: [main]
     paths:
       - 'desktopApp/**'
       - 'shared/**'
@@ -19,11 +20,17 @@ on:
       - 'workshop-bridge/**'
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
-      - '.github/workflows/desktop-build.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+env:
+  PC_PKG_VERSION: 1.14.${{ github.run_number }}
+  PC_DISPLAY_VERSION: v0.14.5-b${{ github.run_number }}
+
 jobs:
-  desktop-tests:
+  test:
     name: Run Desktop & Shared JVM Unit Tests
     runs-on: ubuntu-latest
     steps:
@@ -34,13 +41,11 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
       - name: Run shared desktopTest and desktopApp test
-        run: |
-          chmod +x gradlew
-          ./gradlew :shared:desktopTest :desktopApp:test --no-daemon
+        run: ./gradlew :shared:desktopTest :desktopApp:test -PdesktopPackageVersion="${PC_PKG_VERSION}" -PdesktopDisplayVersion="${PC_DISPLAY_VERSION}" -PdesktopRepoSlug="${{ github.repository }}" --stacktrace
 
   build-windows:
     name: Build Windows x64 (.exe installer + portable zip)
-    needs: desktop-tests
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -53,52 +58,41 @@ jobs:
           dotnet-version: '8.0.x'
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Publish Steam Workshop bridge (.NET 8)
-        run: dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
-
-      - name: Ensure WiX Toolset 3.x is available for jpackage .exe
+      - name: Publish Workshop Bridge (.NET 8)
         shell: pwsh
         run: |
-          if (!(Get-Command candle.exe -ErrorAction SilentlyContinue)) {
-            $wixPaths = @(
-              "C:\Program Files (x86)\WiX Toolset v3.14\bin",
-              "C:\Program Files (x86)\WiX Toolset v3.11\bin"
-            )
-            $found = $wixPaths | Where-Object { Test-Path (Join-Path $_ "candle.exe") } | Select-Object -First 1
-            if ($found) {
-              echo $found | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            } else {
-              choco install wixtoolset --version=3.14.1 -y --no-progress
-              echo "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          }
+          dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
 
-      - name: Package Windows .exe installer & portable bundle
-        run: .\gradlew.bat :desktopApp:packageExe :desktopApp:createDistributable --no-daemon
-
-      - name: Archive Windows portable folder (.zip)
+      - name: Build Windows .exe installer and portable app image
         shell: pwsh
         run: |
+          .\gradlew.bat :desktopApp:packageExe :desktopApp:createDistributable `
+            "-PdesktopPackageVersion=$env:PC_PKG_VERSION" `
+            "-PdesktopDisplayVersion=$env:PC_DISPLAY_VERSION" `
+            "-PdesktopRepoSlug=${{ github.repository }}" `
+            --stacktrace
+
+      - name: Package Windows release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          $exe = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/exe" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe installer found!" }
+          Copy-Item $exe.FullName -Destination "dist-win/tML-Pocket-Hoster-${env:PC_PKG_VERSION}-windows-x64.exe"
           $appDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
-          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "tML-Pocket-Hoster-windows-x64-portable.zip" -Force
+          if (-not $appDir) { throw "No portable app image found!" }
+          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "dist-win/tML-Pocket-Hoster-${env:PC_PKG_VERSION}-windows-x64-portable.zip" -Force
+          Get-ChildItem dist-win
 
-      - name: Upload Windows .exe Installer
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: tML-Pocket-Hoster-windows-x64-installer
-          path: desktopApp/build/compose/binaries/main/exe/*.exe
-          if-no-files-found: error
-
-      - name: Upload Windows Portable ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          name: tML-Pocket-Hoster-windows-x64-portable
-          path: tML-Pocket-Hoster-windows-x64-portable.zip
-          if-no-files-found: error
+          name: tML-Pocket-Hoster-Windows-x64
+          path: dist-win/*
 
   build-linux:
     name: Build Linux x64 (.deb + portable tar.gz)
-    needs: desktop-tests
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,29 +105,69 @@ jobs:
           dotnet-version: '8.0.x'
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Publish Steam Workshop bridge (.NET 8)
-        run: dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
+      - name: Install deb packaging dependencies
+        run: sudo apt-get update && sudo apt-get install -y fakeroot binutils
 
-      - name: Package Linux .deb & portable bundle
+      - name: Publish Workshop Bridge (.NET 8)
         run: |
-          chmod +x gradlew
-          ./gradlew :desktopApp:packageDeb :desktopApp:createDistributable --no-daemon
+          dotnet publish workshop-bridge/PocketHoster.Workshop.csproj -c Release -o workshop-bridge/publish
 
-      - name: Archive Linux portable folder (.tar.gz)
+      - name: Build Linux .deb package and portable app image
         run: |
+          ./gradlew :desktopApp:packageDeb :desktopApp:createDistributable \
+            -PdesktopPackageVersion="${PC_PKG_VERSION}" \
+            -PdesktopDisplayVersion="${PC_DISPLAY_VERSION}" \
+            -PdesktopRepoSlug="${{ github.repository }}" \
+            --stacktrace
+
+      - name: Package Linux release artifacts
+        run: |
+          mkdir -p dist-linux
+          DEB=$(ls desktopApp/build/compose/binaries/main/deb/*.deb | head -n 1)
+          cp "$DEB" "dist-linux/tML-Pocket-Hoster-${PC_PKG_VERSION}-linux-amd64.deb"
           APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          tar -czf tML-Pocket-Hoster-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+          tar -C "$APP_DIR" -czf "dist-linux/tML-Pocket-Hoster-${PC_PKG_VERSION}-linux-x64-portable.tar.gz" .
+          ls -lh dist-linux
 
-      - name: Upload Linux .deb Package
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: tML-Pocket-Hoster-linux-x64-deb
-          path: desktopApp/build/compose/binaries/main/deb/*.deb
-          if-no-files-found: error
+          name: tML-Pocket-Hoster-Linux-x64
+          path: dist-linux/*
 
-      - name: Upload Linux Portable tar.gz
-        uses: actions/upload-artifact@v7
+  publish-release:
+    name: Publish GitHub Release for In-App Updater
+    needs: [build-windows, build-linux]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v5
         with:
-          name: tML-Pocket-Hoster-linux-x64-portable
-          path: tML-Pocket-Hoster-linux-x64-portable.tar.gz
-          if-no-files-found: error
+          name: tML-Pocket-Hoster-Windows-x64
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v5
+        with:
+          name: tML-Pocket-Hoster-Linux-x64
+          path: release-assets
+
+      - name: Create GitHub Release (picked up automatically by in-app updater)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="pc-v${PC_PKG_VERSION}"
+          NOTES=$(cat <<EOF
+          Automated PC build **${PC_DISPLAY_VERSION}** (package \`${PC_PKG_VERSION}\`) from branch \`${GITHUB_REF_NAME}\` (commit \`${GITHUB_SHA:0:7}\`).
+
+          - **Windows (.exe):** Upgrades over existing installs in-place automatically (no manual uninstall needed).
+          - **Windows (portable .zip):** Extract and run without installing.
+          - **Linux (.deb / .tar.gz):** Debian/Ubuntu package and portable tarball.
+          EOF
+          )
+          gh release create "$TAG" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --title "tML Pocket Hoster PC ${PC_DISPLAY_VERSION}" \
+            --notes "$NOTES" \
+            --prerelease
